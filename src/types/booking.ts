@@ -4,6 +4,9 @@ export interface CarBooking {
   id: string;
   reference: string;
 
+  // Customer Account Reference
+  customerId: string;
+
   carId: string;
   carSlug: string;
   carTitle: string;
