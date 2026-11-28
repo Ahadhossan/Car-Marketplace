@@ -1,0 +1,55 @@
+export type UsedCarCondition = "Excellent" | "Good" | "Fair";
+
+export type UsedCarFuel = "Petrol" | "Diesel" | "Hybrid" | "Electric" | "CNG";
+
+export type UsedCarTransmission = "Automatic" | "Manual";
+
+export type SellerType = "individual" | "dealer";
+
+export interface UsedCar {
+  id: string;
+  slug: string;
+
+  brand: string;
+  model: string;
+  variant: string;
+  title: string;
+
+  manufacturingYear: number;
+  registrationYear: number;
+
+  price: number;
+  negotiable: boolean;
+
+  mileage: number;
+  condition: UsedCarCondition;
+
+  fuel: UsedCarFuel;
+  transmission: UsedCarTransmission;
+  engineCC: number;
+  bodyType: string;
+
+  exteriorColor: string;
+  interiorColor: string;
+
+  description: string;
+  features: string[];
+  images: string[];
+
+  location: string;
+  address: string;
+
+  sellerType: SellerType;
+  sellerId: string;
+  sellerName: string;
+  sellerVerified: boolean;
+  phone: string;
+
+  ownership: number;
+  accidentHistory: boolean;
+  registrationStatus: string;
+
+  status: "available" | "sold" | "pending";
+
+  createdAt: string;
+}
