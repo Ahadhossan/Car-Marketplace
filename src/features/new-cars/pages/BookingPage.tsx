@@ -2,6 +2,7 @@ import { Link, useParams, Navigate } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, MapPin, ShieldCheck } from "lucide-react";
 import { newCars } from "../../../data/newCars";
 import BookingForm from "../components/BookingForm";
+import { useCustomerAuthStore } from "../../../store/customerAuthStore";
 
 function formatPrice(price: number) {
   return `৳${price.toLocaleString("en-BD")}`;
@@ -9,6 +10,10 @@ function formatPrice(price: number) {
 
 function BookingPage() {
   const { slug } = useParams<{ slug: string }>();
+
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
 
   const car = newCars.find((item) => item.slug === slug);
 
@@ -18,6 +23,17 @@ function BookingPage() {
 
   if (car.status !== "available" || car.stock <= 0) {
     return <Navigate to={`/new-cars/${car.slug}`} replace />;
+  }
+
+  // Require customer login before booking
+  if (!currentCustomer) {
+    return (
+      <Navigate
+        to="/customer/login"
+        replace
+        state={{ from: `/new-cars/${car.slug}/book` }}
+      />
+    );
   }
 
   return (

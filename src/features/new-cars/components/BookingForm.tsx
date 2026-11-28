@@ -9,6 +9,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { useBookingStore } from "../../../store/bookingStore";
+import { useCustomerAuthStore } from "../../../store/customerAuthStore";
 import type { NewCar } from "../../../types/newCar";
 import type { CarBooking } from "../../../types/booking";
 import toast from "react-hot-toast";
@@ -19,12 +20,17 @@ interface BookingFormProps {
 
 function BookingForm({ car }: BookingFormProps) {
   const navigate = useNavigate();
+
   const addBooking = useBookingStore((state) => state.addBooking);
 
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
+
   const [formData, setFormData] = useState({
-    customerName: "",
-    phone: "",
-    email: "",
+    customerName: currentCustomer?.fullName ?? "",
+    phone: currentCustomer?.phone ?? "",
+    email: currentCustomer?.email ?? "",
     preferredDate: "",
     preferredTime: "",
     message: "",
@@ -87,11 +93,22 @@ function BookingForm({ car }: BookingFormProps) {
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
+    if (!currentCustomer) {
+      toast.error("Please login to book this car.");
+
+      navigate("/customer/login", {
+        state: { from: `/new-cars/${car.slug}/book` },
+      });
+
+      return;
+    }
+
     if (!validateForm()) return;
 
     const booking: CarBooking = {
       id: crypto.randomUUID(),
       reference: `AN-${Date.now().toString().slice(-8)}`,
+      customerId: currentCustomer.id,
 
       carId: car.id,
       carSlug: car.slug,
@@ -133,7 +150,8 @@ function BookingForm({ car }: BookingFormProps) {
           Your Information
         </h2>
         <p className="mt-1 text-sm text-[var(--muted)]">
-          Enter your contact details to submit a booking request.
+          Your account information is automatically filled in. You can edit it
+          before submitting your booking request.
         </p>
       </div>
 
