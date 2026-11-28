@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import { usedCars } from "../../../data/usedCars";
+import { useUsedCarStore } from "../../../store/usedCarStore";
 import CarCard from "../../home/components/CarCard";
 
 type SortOption = "latest" | "price-low" | "price-high" | "mileage";
@@ -16,28 +17,28 @@ type SortOption = "latest" | "price-low" | "price-high" | "mileage";
 function UsedCarsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const customerCars = useUsedCarStore((state) => state.cars);
+
   const [search, setSearch] = useState("");
-
   const [brand, setBrand] = useState(searchParams.get("brand") || "");
-
   const [location, setLocation] = useState("");
   const [bodyType, setBodyType] = useState(searchParams.get("bodyType") || "");
-
   const [condition, setCondition] = useState("");
   const [fuel, setFuel] = useState("");
   const [transmission, setTransmission] = useState("");
-
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [maxMileage, setMaxMileage] = useState("");
-
   const [sortBy, setSortBy] = useState<SortOption>("latest");
-
   const [showFilters, setShowFilters] = useState(false);
 
+  // Combine demo cars and customer-posted cars
   const availableCars = useMemo(
-    () => usedCars.filter((car) => car.status === "available"),
-    [],
+    () =>
+      [...customerCars, ...usedCars].filter(
+        (car) => car.status === "available" || car.status === "approved",
+      ),
+    [customerCars],
   );
 
   const brands = useMemo(
@@ -56,7 +57,7 @@ function UsedCarsPage() {
   );
 
   const filteredCars = useMemo(() => {
-    let result = availableCars.filter((car) => {
+    const result = availableCars.filter((car) => {
       const searchText =
         `${car.title} ${car.brand} ${car.model} ${car.variant}`.toLowerCase();
 
@@ -66,15 +67,19 @@ function UsedCarsPage() {
       const matchesBrand = !brand || car.brand === brand;
       const matchesLocation = !location || car.location === location;
       const matchesBodyType = !bodyType || car.bodyType === bodyType;
-      const matchesCondition = !condition || car.condition === condition;
-      const matchesFuel = !fuel || car.fuel === fuel;
+
+      const matchesCondition =
+        !condition || car.condition === condition.toLowerCase();
+
+      const matchesFuel =
+        !fuel || car.fuel.toLowerCase() === fuel.toLowerCase();
+
       const matchesTransmission =
-        !transmission || car.transmission === transmission;
+        !transmission ||
+        car.transmission.toLowerCase() === transmission.toLowerCase();
 
       const matchesMinPrice = !minPrice || car.price >= Number(minPrice);
-
       const matchesMaxPrice = !maxPrice || car.price <= Number(maxPrice);
-
       const matchesMileage = !maxMileage || car.mileage <= Number(maxMileage);
 
       return (
@@ -259,17 +264,15 @@ function UsedCarsPage() {
                 </button>
               </div>
 
-              {/* Brand */}
               <FilterGroup label="Brand">
                 <FilterSelect
                   value={brand}
-                  onChange={(value) => setBrand(value)}
+                  onChange={setBrand}
                   placeholder="All Brands"
                   options={brands}
                 />
               </FilterGroup>
 
-              {/* Location */}
               <FilterGroup label="Location">
                 <FilterSelect
                   value={location}
@@ -279,7 +282,6 @@ function UsedCarsPage() {
                 />
               </FilterGroup>
 
-              {/* Body Type */}
               <FilterGroup label="Body Type">
                 <FilterSelect
                   value={bodyType}
@@ -289,7 +291,6 @@ function UsedCarsPage() {
                 />
               </FilterGroup>
 
-              {/* Price */}
               <FilterGroup label="Price Range (BDT)">
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -312,7 +313,6 @@ function UsedCarsPage() {
                 </div>
               </FilterGroup>
 
-              {/* Mileage */}
               <FilterGroup label="Maximum Mileage (KM)">
                 <input
                   type="number"
@@ -324,7 +324,6 @@ function UsedCarsPage() {
                 />
               </FilterGroup>
 
-              {/* Condition */}
               <FilterGroup label="Condition">
                 <FilterSelect
                   value={condition}
@@ -334,7 +333,6 @@ function UsedCarsPage() {
                 />
               </FilterGroup>
 
-              {/* Fuel */}
               <FilterGroup label="Fuel Type">
                 <FilterSelect
                   value={fuel}
@@ -344,13 +342,12 @@ function UsedCarsPage() {
                 />
               </FilterGroup>
 
-              {/* Transmission */}
               <FilterGroup label="Transmission">
                 <FilterSelect
                   value={transmission}
                   onChange={setTransmission}
                   placeholder="All Transmissions"
-                  options={["Automatic", "Manual"]}
+                  options={["Automatic", "Manual", "CVT"]}
                 />
               </FilterGroup>
             </aside>

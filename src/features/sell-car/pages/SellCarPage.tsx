@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   ArrowRight,
   BadgeCheck,
@@ -15,6 +15,8 @@ import {
   MessageCircle,
   ChevronDown,
 } from "lucide-react";
+
+import { useCustomerAuthStore } from "../../../store/customerAuthStore";
 
 const benefits = [
   {
@@ -90,6 +92,24 @@ const faqs = [
 ];
 
 function SellCarPage() {
+  const navigate = useNavigate();
+
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
+
+  const handleStartSelling = () => {
+    const destination = "/sell-car/create";
+
+    if (currentCustomer) {
+      navigate(destination);
+    } else {
+      navigate("/customer/login", {
+        state: { from: destination },
+      });
+    }
+  };
+
   return (
     <main className="overflow-hidden bg-[var(--background)]">
       {/* Hero Section */}
@@ -124,20 +144,22 @@ function SellCarPage() {
             </p>
 
             <div className="mt-9 flex flex-wrap gap-4">
-              <Link
-                to="/customer/login"
+              <button
+                type="button"
+                onClick={handleStartSelling}
                 className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-4 font-bold text-[var(--accent-foreground)] transition hover:-translate-y-1 hover:opacity-90"
               >
                 Start Selling
                 <ArrowRight size={19} />
-              </Link>
+              </button>
 
-              <Link
-                to="/cars"
+              <button
+                type="button"
+                onClick={() => navigate("/cars")}
                 className="inline-flex items-center gap-2 rounded-xl border border-white/30 px-6 py-4 font-semibold text-white transition hover:bg-white/10"
               >
                 Explore Used Cars
-              </Link>
+              </button>
             </div>
 
             <div className="mt-10 flex flex-wrap gap-6 text-sm text-white/80">
@@ -161,13 +183,16 @@ function SellCarPage() {
               <div className="flex size-14 items-center justify-center rounded-2xl bg-[var(--accent)] text-[var(--accent-foreground)]">
                 <TrendingUp size={28} />
               </div>
+
               <h2 className="mt-6 text-2xl font-bold text-white">
                 Your Car Deserves the Right Buyer
               </h2>
+
               <p className="mt-3 leading-7 text-white/70">
                 Create a detailed listing and let interested buyers discover
                 your vehicle.
               </p>
+
               <div className="mt-6 border-t border-white/20 pt-5">
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-white/65">Marketplace</span>
@@ -185,9 +210,11 @@ function SellCarPage() {
           <span className="text-sm font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
             Simple Process
           </span>
+
           <h2 className="mt-4 text-3xl font-extrabold text-[var(--text)] sm:text-4xl">
             Sell Your Car in 3 Simple Steps
           </h2>
+
           <p className="mt-4 leading-7 text-[var(--muted)]">
             Getting your vehicle in front of potential buyers starts with three
             straightforward steps.
@@ -207,6 +234,7 @@ function SellCarPage() {
                   <div className="flex size-14 items-center justify-center rounded-2xl bg-[var(--surface-secondary)] text-[var(--accent)]">
                     <Icon size={26} />
                   </div>
+
                   <span className="text-4xl font-black text-[var(--border)]">
                     {step.number}
                   </span>
@@ -215,6 +243,7 @@ function SellCarPage() {
                 <h3 className="mt-7 text-xl font-bold text-[var(--text)]">
                   {step.title}
                 </h3>
+
                 <p className="mt-3 leading-7 text-[var(--muted)]">
                   {step.description}
                 </p>
@@ -232,9 +261,11 @@ function SellCarPage() {
               <span className="text-sm font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
                 Why AutoNest
               </span>
+
               <h2 className="mt-4 text-3xl font-extrabold text-[var(--text)] sm:text-4xl">
                 A Smarter Way to Sell Your Used Car
               </h2>
+
               <p className="mt-5 leading-8 text-[var(--muted)]">
                 AutoNest brings car sellers and potential buyers together in one
                 marketplace. Our goal is to make vehicle discovery and seller
@@ -275,10 +306,12 @@ function SellCarPage() {
                   <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-secondary)] text-[var(--accent)]">
                     <CircleDollarSign size={25} />
                   </div>
+
                   <div>
                     <h3 className="font-bold text-[var(--text)]">
                       Set Your Expected Price
                     </h3>
+
                     <p className="mt-1 text-sm text-[var(--muted)]">
                       You stay in control of your asking price.
                     </p>
@@ -298,9 +331,11 @@ function SellCarPage() {
                   className="rounded-2xl border border-[var(--border)] bg-[var(--background)] p-6"
                 >
                   <Icon size={26} className="text-[var(--accent)]" />
+
                   <h3 className="mt-5 font-bold text-[var(--text)]">
                     {benefit.title}
                   </h3>
+
                   <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
                     {benefit.description}
                   </p>
@@ -317,6 +352,7 @@ function SellCarPage() {
           <span className="text-sm font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
             Need Help?
           </span>
+
           <h2 className="mt-4 text-3xl font-extrabold text-[var(--text)] sm:text-4xl">
             Frequently Asked Questions
           </h2>
@@ -330,11 +366,13 @@ function SellCarPage() {
             >
               <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-semibold text-[var(--text)]">
                 {faq.question}
+
                 <ChevronDown
                   size={20}
                   className="shrink-0 text-[var(--muted)] transition group-open:rotate-180"
                 />
               </summary>
+
               <p className="mt-4 border-t border-[var(--border)] pt-4 text-sm leading-7 text-[var(--muted)]">
                 {faq.answer}
               </p>
@@ -353,18 +391,20 @@ function SellCarPage() {
           <h2 className="mt-6 text-3xl font-extrabold text-[var(--accent-foreground)] sm:text-4xl">
             Ready to Sell Your Car?
           </h2>
+
           <p className="mx-auto mt-4 max-w-2xl leading-7 text-[var(--accent-foreground)]/75">
             Take the first step toward finding your next buyer. Start your
             selling journey with AutoNest.
           </p>
 
-          <Link
-            to="/customer/login"
+          <button
+            type="button"
+            onClick={handleStartSelling}
             className="mt-8 inline-flex items-center gap-2 rounded-xl bg-[var(--accent-foreground)] px-7 py-4 font-bold text-[var(--accent)] transition hover:-translate-y-1 hover:opacity-90"
           >
             Get Started
             <ArrowRight size={19} />
-          </Link>
+          </button>
         </div>
       </section>
     </main>

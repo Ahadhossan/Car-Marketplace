@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import {
   CalendarDays,
   CarFront,
@@ -10,36 +10,81 @@ import {
   MapPin,
   AlertTriangle,
 } from "lucide-react";
+import toast from "react-hot-toast";
+
 import { useBookingStore } from "../../../store/bookingStore";
+import { useCustomerAuthStore } from "../../../store/customerAuthStore";
+
+type BookingTab = "pending" | "cancelled";
 
 function formatPrice(price: number) {
   return `৳${price.toLocaleString("en-BD")}`;
 }
 
 function MyBookingsPage() {
+  const navigate = useNavigate();
+
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
+
   const bookings = useBookingStore((state) => state.bookings);
   const cancelBooking = useBookingStore((state) => state.cancelBooking);
 
+  const [activeTab, setActiveTab] = useState<BookingTab>("pending");
   const [bookingToCancel, setBookingToCancel] = useState<string | null>(null);
 
-  const selectedBooking = bookings.find(
+  useEffect(() => {
+    if (!currentCustomer) {
+      navigate("/customer/login", {
+        state: {
+          from: "/my-bookings",
+          accountType: "customer",
+        },
+        replace: true,
+      });
+    }
+  }, [currentCustomer, navigate]);
+
+  const customerBookings = useMemo(
+    () =>
+      bookings.filter((booking) => booking.customerId === currentCustomer?.id),
+    [bookings, currentCustomer?.id],
+  );
+
+  const pendingBookings = customerBookings.filter(
+    (booking) => booking.status === "pending",
+  );
+
+  const cancelledBookings = customerBookings.filter(
+    (booking) => booking.status === "cancelled",
+  );
+
+  const visibleBookings =
+    activeTab === "pending" ? pendingBookings : cancelledBookings;
+
+  const selectedBooking = customerBookings.find(
     (booking) => booking.id === bookingToCancel,
   );
 
   const handleCancelBooking = () => {
-    if (!bookingToCancel) return;
+    if (!bookingToCancel || !selectedBooking) return;
+
+    if (selectedBooking.status !== "pending") {
+      toast.error("This booking can no longer be cancelled.");
+      setBookingToCancel(null);
+      return;
+    }
 
     cancelBooking(bookingToCancel);
     setBookingToCancel(null);
+    toast.success("Booking cancelled successfully.");
+    setActiveTab("cancelled");
   };
 
-  const pendingCount = bookings.filter(
-    (booking) => booking.status === "pending",
-  ).length;
-
-  const cancelledCount = bookings.filter(
-    (booking) => booking.status === "cancelled",
-  ).length;
+  if (!currentCustomer) {
+    return null;
+  }
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
@@ -55,7 +100,7 @@ function MyBookingsPage() {
           </h1>
 
           <p className="mt-2 text-sm text-[var(--muted)]">
-            Manage your saved car booking requests and showroom visit details.
+            Manage your car booking requests and booking history.
           </p>
         </div>
 
@@ -68,7 +113,7 @@ function MyBookingsPage() {
 
             <div>
               <p className="text-2xl font-bold text-[var(--text)]">
-                {bookings.length}
+                {customerBookings.length}
               </p>
               <p className="text-sm text-[var(--muted)]">Total Bookings</p>
             </div>
@@ -81,7 +126,7 @@ function MyBookingsPage() {
 
             <div>
               <p className="text-2xl font-bold text-[var(--text)]">
-                {pendingCount}
+                {pendingBookings.length}
               </p>
               <p className="text-sm text-[var(--muted)]">Pending</p>
             </div>
@@ -94,41 +139,84 @@ function MyBookingsPage() {
 
             <div>
               <p className="text-2xl font-bold text-[var(--text)]">
-                {cancelledCount}
+                {cancelledBookings.length}
               </p>
               <p className="text-sm text-[var(--muted)]">Cancelled</p>
             </div>
           </div>
         </div>
 
+        {/* Booking Tabs */}
+        <div className="mb-6 flex flex-wrap gap-3 border-b border-[var(--border)]">
+          <button
+            type="button"
+            onClick={() => setActiveTab("pending")}
+            className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition ${
+              activeTab === "pending"
+                ? "border-[var(--accent)] text-[var(--accent)]"
+                : "border-transparent text-[var(--muted)] hover:text-[var(--text)]"
+            }`}
+          >
+            <Clock size={17} />
+            Pending Bookings
+            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-xs text-amber-500">
+              {pendingBookings.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("cancelled")}
+            className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition ${
+              activeTab === "cancelled"
+                ? "border-[var(--accent)] text-[var(--accent)]"
+                : "border-transparent text-[var(--muted)] hover:text-[var(--text)]"
+            }`}
+          >
+            <XCircle size={17} />
+            Cancelled Bookings
+            <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-xs text-red-500">
+              {cancelledBookings.length}
+            </span>
+          </button>
+        </div>
+
         {/* Empty State */}
-        {bookings.length === 0 ? (
+        {visibleBookings.length === 0 ? (
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-5 py-16 text-center">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[var(--surface-secondary)]">
-              <CarFront size={30} className="text-[var(--muted)]" />
+              {activeTab === "pending" ? (
+                <CarFront size={30} className="text-[var(--muted)]" />
+              ) : (
+                <XCircle size={30} className="text-[var(--muted)]" />
+              )}
             </div>
 
             <h2 className="mt-5 text-xl font-bold text-[var(--text)]">
-              No Bookings Yet
+              {activeTab === "pending"
+                ? "No Pending Bookings"
+                : "No Cancelled Bookings"}
             </h2>
 
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[var(--muted)]">
-              You haven't saved any car booking requests yet. Explore our new
-              car collection to get started.
+              {activeTab === "pending"
+                ? "You don't have any pending bookings. Explore our new car collection to book your dream car."
+                : "You haven't cancelled any bookings yet."}
             </p>
 
-            <Link
-              to="/new-cars"
-              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3 font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
-            >
-              Explore New Cars
-              <ArrowRight size={17} />
-            </Link>
+            {activeTab === "pending" && (
+              <Link
+                to="/new-cars"
+                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3 font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+              >
+                Explore New Cars
+                <ArrowRight size={17} />
+              </Link>
+            )}
           </div>
         ) : (
           <div className="space-y-5">
-            {/* Booking List */}
-            {bookings.map((booking) => (
+            {visibleBookings.map((booking) => (
               <article
                 key={booking.id}
                 className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 transition hover:border-[var(--accent)]/40 sm:p-6"
@@ -162,7 +250,6 @@ function MyBookingsPage() {
 
                 {/* Booking Information */}
                 <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-                  {/* Vehicle */}
                   <div>
                     <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
                       <CarFront size={17} />
@@ -178,7 +265,6 @@ function MyBookingsPage() {
                     </p>
                   </div>
 
-                  {/* Visit Date */}
                   <div>
                     <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
                       <CalendarDays size={17} />
@@ -195,7 +281,6 @@ function MyBookingsPage() {
                     </p>
                   </div>
 
-                  {/* Price */}
                   <div>
                     <p className="text-sm text-[var(--muted)]">Vehicle Price</p>
 
@@ -212,19 +297,16 @@ function MyBookingsPage() {
 
                 {/* Booking Actions */}
                 <div className="mt-6 flex flex-col justify-between gap-4 border-t border-[var(--border)] pt-5 sm:flex-row sm:items-center">
-                  <div>
-                    <p className="text-xs text-[var(--muted)]">
-                      Saved on{" "}
-                      {new Date(booking.createdAt).toLocaleDateString("en-BD", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </p>
-                  </div>
+                  <p className="text-xs text-[var(--muted)]">
+                    Saved on{" "}
+                    {new Date(booking.createdAt).toLocaleDateString("en-BD", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    })}
+                  </p>
 
                   <div className="flex flex-col gap-2 sm:flex-row">
-                    {/* View Details */}
                     <Link
                       to={`/booking/confirmation/${booking.reference}`}
                       className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
@@ -233,7 +315,6 @@ function MyBookingsPage() {
                       <ArrowRight size={16} />
                     </Link>
 
-                    {/* Cancel Booking */}
                     {booking.status === "pending" && (
                       <button
                         type="button"
@@ -253,7 +334,6 @@ function MyBookingsPage() {
 
         <p className="mt-8 text-center text-xs leading-5 text-[var(--muted)]">
           Demo only. Booking history is stored in this browser's localStorage.
-          It is not connected to a real dealer account.
         </p>
       </div>
 
@@ -282,8 +362,7 @@ function MyBookingsPage() {
             </h2>
 
             <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-              Are you sure you want to cancel this booking request? This action
-              cannot be undone.
+              Are you sure you want to cancel this booking request?
             </p>
 
             <div className="mt-4 rounded-xl bg-[var(--surface-secondary)] p-4">

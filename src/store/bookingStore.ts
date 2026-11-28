@@ -7,6 +7,7 @@ interface BookingState {
   addBooking: (booking: CarBooking) => void;
   cancelBooking: (id: string) => void;
   getBookingByReference: (reference: string) => CarBooking | undefined;
+  getBookingsByCustomerId: (customerId: string) => CarBooking[];
 }
 
 export const useBookingStore = create<BookingState>()(
@@ -30,6 +31,9 @@ export const useBookingStore = create<BookingState>()(
 
       getBookingByReference: (reference) =>
         get().bookings.find((booking) => booking.reference === reference),
+
+      getBookingsByCustomerId: (customerId) =>
+        get().bookings.filter((booking) => booking.customerId === customerId),
     }),
     {
       name: "autonest-bookings",
