@@ -1,23 +1,38 @@
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 
 import MainLayout from "./layouts/MainLayout";
 import HomePage from "./features/home/HomePage";
 import PlaceholderPage from "./components/common/PlaceholderPage";
 import ThemeProvider from "./app/ThemeProvider";
+
 import NewCarsPage from "./features/new-cars/pages/NewCarsPage";
 import UsedCarsPage from "./features/used-cars/pages/UsedCarsPage";
 import UsedCarDetailsPage from "./features/used-cars/pages/UsedCarDetailsPage";
 import NewCarDetailsPage from "./features/new-cars/pages/NewCarDetailsPage";
+
 import DealerDetailsPage from "./features/dealers/pages/DealerDetailsPage";
+import DealersPage from "./features/dealers/pages/DealersPage";
+
 import BookingPage from "./features/new-cars/pages/BookingPage";
 import BookingConfirmationPage from "./features/new-cars/pages/BookingConfirmationPage";
 import MyBookingsPage from "./features/new-cars/pages/MyBookingsPage";
+
 import WishlistPage from "./features/wishlist/pages/WishlistPage";
 import ComparisonPage from "./features/comparison/pages/ComparisonPage";
-import DealersPage from "./features/dealers/pages/DealersPage";
+
 import SellCarPage from "./features/sell-car/pages/SellCarPage";
+import CreateCarListingPage from "./features/sell-car/pages/CreateCarListingPage";
+
 import AboutPage from "./features/About/pages/AboutPage";
 import ContactPage from "./features/contact/pages/ContactPage";
+
+// Customer Authentication
+import CustomerLoginPage from "./features/customer/auth/pages/CustomerLoginPage";
+import CustomerRegisterPage from "./features/customer/auth/pages/CustomerRegisterPage";
+import CustomerAccountPage from "./features/customer/account/pages/CustomerAccountPage";
+
+// Dealer Authentication
+import DealerRegisterPage from "./features/dealer/auth/pages/DealerRegisterPage";
 
 function App() {
   return (
@@ -30,11 +45,14 @@ function App() {
           <Route path="/new-cars" element={<NewCarsPage />} />
           <Route path="/new-cars/:slug" element={<NewCarDetailsPage />} />
           <Route path="/new-cars/:slug/book" element={<BookingPage />} />
+
           <Route
             path="/booking/confirmation/:reference"
             element={<BookingConfirmationPage />}
           />
+
           <Route path="/my-bookings" element={<MyBookingsPage />} />
+
           {/* Car Comparison */}
           <Route path="/compare" element={<ComparisonPage />} />
 
@@ -49,11 +67,23 @@ function App() {
           <Route path="/dealers" element={<DealersPage />} />
           <Route path="/dealers/:slug" element={<DealerDetailsPage />} />
 
-          {/* Dealer Portal */}
+          {/* Common Authentication */}
+          <Route path="/customer/login" element={<CustomerLoginPage />} />
+          <Route path="/customer/register" element={<CustomerRegisterPage />} />
+
+          {/* Customer Account */}
+          <Route path="/account" element={<CustomerAccountPage />} />
+
+          {/* Dealer Registration */}
+          <Route path="/dealer/register" element={<DealerRegisterPage />} />
+
+          {/* Old Dealer Login URL */}
           <Route
-            path="/dealer/register"
-            element={<PlaceholderPage title="Dealer Registration" />}
+            path="/dealer/login"
+            element={<Navigate to="/customer/login" replace />}
           />
+
+          {/* Dealer Portal */}
           <Route
             path="/dealer/dashboard"
             element={<PlaceholderPage title="Dealer Dashboard" />}
@@ -79,12 +109,16 @@ function App() {
             element={<PlaceholderPage title="Dealer Profile Settings" />}
           />
 
-          {/* Other pages */}
+          {/* Used Car Selling */}
           <Route path="/sell-car" element={<SellCarPage />} />
+          <Route path="/sell-car/create" element={<CreateCarListingPage />} />
+
+          {/* Other Pages */}
           <Route path="/about" element={<AboutPage />} />
           <Route path="/contact" element={<ContactPage />} />
         </Route>
 
+        {/* 404 Page */}
         <Route path="*" element={<PlaceholderPage title="Page Not Found" />} />
       </Routes>
     </ThemeProvider>
