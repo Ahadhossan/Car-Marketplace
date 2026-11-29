@@ -27,15 +27,23 @@ type LoginFormData = z.infer<typeof loginSchema>;
 type AccountType = "customer" | "dealer";
 
 export default function CustomerLoginPage() {
-  const [showPassword, setShowPassword] = useState(false);
-  const [accountType, setAccountType] = useState<AccountType>("customer");
-
   const navigate = useNavigate();
   const location = useLocation();
 
-  const loginCustomer = useCustomerAuthStore((state) => state.loginCustomer);
+  const [showPassword, setShowPassword] = useState(false);
 
+  // Automatically select account type from previous navigation state
+  const [accountType, setAccountType] = useState<AccountType>(
+    location.state?.accountType === "dealer" ? "dealer" : "customer",
+  );
+
+  // Customer Authentication
+  const loginCustomer = useCustomerAuthStore((state) => state.loginCustomer);
+  const logoutCustomer = useCustomerAuthStore((state) => state.logoutCustomer);
+
+  // Dealer Authentication
   const loginDealer = useDealerAuthStore((state) => state.loginDealer);
+  const logoutDealer = useDealerAuthStore((state) => state.logoutDealer);
 
   const {
     register,
@@ -56,6 +64,13 @@ export default function CustomerLoginPage() {
     if (!result.success) {
       toast.error(result.message);
       return;
+    }
+
+    // Clear the opposite account session after successful login
+    if (accountType === "customer") {
+      logoutDealer();
+    } else {
+      logoutCustomer();
     }
 
     toast.success(result.message);
@@ -257,9 +272,11 @@ export default function CustomerLoginPage() {
                 disabled={isSubmitting}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3.5 font-semibold text-[var(--accent-foreground)] transition hover:brightness-95 disabled:opacity-60"
               >
-                {accountType === "customer"
-                  ? "Login as Customer"
-                  : "Login as Dealer"}
+                {isSubmitting
+                  ? "Logging in..."
+                  : accountType === "customer"
+                    ? "Login as Customer"
+                    : "Login as Dealer"}
 
                 <ArrowRight size={18} />
               </button>

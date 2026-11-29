@@ -33,11 +33,17 @@ import CustomerAccountPage from "./features/customer/account/pages/CustomerAccou
 
 // Dealer Authentication
 import DealerRegisterPage from "./features/dealer/auth/pages/DealerRegisterPage";
+import DealerDashboardPage from "./features/dealer/dashboard/pages/DealerDashboardPage";
+import DealerDashboardLayout from "./features/dealer/dashboard/layouts/DealerDashboardLayout";
+
+// Dealer Registration
+import DealerRegistrationCategoryPage from "./features/dealer/registration/pages/DealerRegistrationCategoryPage";
 
 function App() {
   return (
     <ThemeProvider>
       <Routes>
+        {/* Main Website Layout */}
         <Route element={<MainLayout />}>
           <Route path="/" element={<HomePage />} />
 
@@ -67,7 +73,7 @@ function App() {
           <Route path="/dealers" element={<DealersPage />} />
           <Route path="/dealers/:slug" element={<DealerDetailsPage />} />
 
-          {/* Common Authentication */}
+          {/* Customer Authentication */}
           <Route path="/customer/login" element={<CustomerLoginPage />} />
           <Route path="/customer/register" element={<CustomerRegisterPage />} />
 
@@ -83,32 +89,6 @@ function App() {
             element={<Navigate to="/customer/login" replace />}
           />
 
-          {/* Dealer Portal */}
-          <Route
-            path="/dealer/dashboard"
-            element={<PlaceholderPage title="Dealer Dashboard" />}
-          />
-          <Route
-            path="/dealer/dashboard/add-car"
-            element={<PlaceholderPage title="Add New Car" />}
-          />
-          <Route
-            path="/dealer/dashboard/inventory"
-            element={<PlaceholderPage title="Dealer Inventory" />}
-          />
-          <Route
-            path="/dealer/dashboard/inquiries"
-            element={<PlaceholderPage title="Dealer Inquiries" />}
-          />
-          <Route
-            path="/dealer/dashboard/test-drives"
-            element={<PlaceholderPage title="Test Drive Requests" />}
-          />
-          <Route
-            path="/dealer/dashboard/profile"
-            element={<PlaceholderPage title="Dealer Profile Settings" />}
-          />
-
           {/* Used Car Selling */}
           <Route path="/sell-car" element={<SellCarPage />} />
           <Route path="/sell-car/create" element={<CreateCarListingPage />} />
@@ -116,6 +96,54 @@ function App() {
           {/* Other Pages */}
           <Route path="/about" element={<AboutPage />} />
           <Route path="/contact" element={<ContactPage />} />
+        </Route>
+
+        {/* Dealer Portal Layout */}
+        <Route path="/dealer/dashboard" element={<DealerDashboardLayout />}>
+          <Route index element={<DealerDashboardPage />} />
+
+          <Route
+            path="add-car"
+            element={<PlaceholderPage title="Add New Car" />}
+          />
+
+          <Route
+            path="inventory"
+            element={<PlaceholderPage title="Dealer Inventory" />}
+          />
+
+          <Route
+            path="inquiries"
+            element={<PlaceholderPage title="Dealer Inquiries" />}
+          />
+
+          <Route
+            path="test-drives"
+            element={<PlaceholderPage title="Test Drive Requests" />}
+          />
+
+          <Route
+            path="profile"
+            element={<PlaceholderPage title="Dealer Profile Settings" />}
+          />
+
+          {/* Dealer Registration */}
+          <Route
+            path="complete-registration"
+            element={<DealerRegistrationCategoryPage />}
+          />
+
+          <Route
+            path="complete-registration/authorized-dealer"
+            element={<PlaceholderPage title="Authorized Dealer Registration" />}
+          />
+
+          <Route
+            path="complete-registration/registered-showroom"
+            element={
+              <PlaceholderPage title="Registered Showroom Registration" />
+            }
+          />
         </Route>
 
         {/* 404 Page */}

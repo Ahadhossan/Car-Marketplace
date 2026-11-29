@@ -9,31 +9,78 @@ import {
   ArrowUpRight,
   Store,
   ShieldCheck,
+  Clock,
 } from "lucide-react";
 
-import { dealers } from "../../../data/dealers";
+import { dealers as demoDealers } from "../../../data/dealers";
 import { newCars } from "../../../data/newCars";
+import { useDealerAuthStore } from "../../../store/dealerAuthStore";
 
 function DealersPage() {
   const [search, setSearch] = useState("");
   const [location, setLocation] = useState("All Locations");
   const [dealerType, setDealerType] = useState("all");
 
+  const registeredDealers = useDealerAuthStore((state) => state.dealers);
+
   const locations = useMemo(
-    () => [...new Set(dealers.map((dealer) => dealer.location))],
+    () => [...new Set(demoDealers.map((dealer) => dealer.location))],
     [],
   );
 
-  const filteredDealers = dealers.filter((dealer) => {
+  const completedRegistrations = useMemo(
+    () =>
+      registeredDealers.filter(
+        (dealer) =>
+          Boolean(dealer.registrationCompletedAt) &&
+          Boolean(dealer.registrationCategory),
+      ),
+    [registeredDealers],
+  );
+
+  const registeredDealerCards = completedRegistrations.map((dealer) => ({
+    id: dealer.id,
+    slug: "",
+    name: dealer.businessName,
+    location: dealer.address,
+    address: dealer.address,
+    phone: dealer.phone,
+    email: dealer.email,
+    type: dealer.registrationCategory!,
+    verified: dealer.registrationStatus === "approved",
+    status: dealer.registrationStatus ?? "pending",
+    description:
+      dealer.description ||
+      "A registered automotive business on the AutoNest platform.",
+    specialties: dealer.specialties ?? [],
+    logo: dealer.logo || dealer.businessName.slice(0, 2).toUpperCase(),
+    coverImage:
+      dealer.coverImage ||
+      "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=1200",
+    isRegistered: true,
+  }));
+
+  const demoDealerCards = demoDealers.map((dealer) => ({
+    ...dealer,
+    status: dealer.verified ? "approved" : "pending",
+    isRegistered: false,
+  }));
+
+  const allDealers = [...demoDealerCards, ...registeredDealerCards];
+
+  const filteredDealers = allDealers.filter((dealer) => {
+    const searchText = search.toLowerCase();
+
     const matchesSearch =
-      dealer.name.toLowerCase().includes(search.toLowerCase()) ||
-      dealer.location.toLowerCase().includes(search.toLowerCase()) ||
+      dealer.name.toLowerCase().includes(searchText) ||
+      dealer.location.toLowerCase().includes(searchText) ||
       dealer.specialties.some((item) =>
-        item.toLowerCase().includes(search.toLowerCase()),
+        item.toLowerCase().includes(searchText),
       );
 
     const matchesLocation =
-      location === "All Locations" || dealer.location === location;
+      location === "All Locations" ||
+      dealer.location.toLowerCase().includes(location.toLowerCase());
 
     const matchesType = dealerType === "all" || dealer.type === dealerType;
 
@@ -44,6 +91,18 @@ function DealersPage() {
     newCars.filter(
       (car) => car.dealerId === dealerId && car.status === "available",
     ).length;
+
+  const clearFilters = () => {
+    setSearch("");
+    setLocation("All Locations");
+    setDealerType("all");
+  };
+
+  const verifiedCount = allDealers.filter((dealer) => dealer.verified).length;
+
+  const availableVehicleCount = newCars.filter(
+    (car) => car.status === "available",
+  ).length;
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
@@ -70,7 +129,7 @@ function DealersPage() {
             <div className="mt-7 flex flex-wrap gap-6">
               <div>
                 <p className="text-3xl font-bold text-[var(--text)]">
-                  {dealers.length}+
+                  {allDealers.length}+
                 </p>
                 <p className="mt-1 text-sm text-[var(--muted)]">
                   Listed Dealers
@@ -79,7 +138,7 @@ function DealersPage() {
 
               <div>
                 <p className="text-3xl font-bold text-[var(--text)]">
-                  {dealers.filter((dealer) => dealer.verified).length}
+                  {verifiedCount}
                 </p>
                 <p className="mt-1 text-sm text-[var(--muted)]">
                   Verified Dealers
@@ -88,7 +147,7 @@ function DealersPage() {
 
               <div>
                 <p className="text-3xl font-bold text-[var(--text)]">
-                  {newCars.filter((car) => car.status === "available").length}
+                  {availableVehicleCount}
                 </p>
                 <p className="mt-1 text-sm text-[var(--muted)]">
                   Available Vehicles
@@ -162,11 +221,7 @@ function DealersPage() {
 
           <button
             type="button"
-            onClick={() => {
-              setSearch("");
-              setLocation("All Locations");
-              setDealerType("all");
-            }}
+            onClick={clearFilters}
             className="text-sm font-semibold text-[var(--accent)] hover:underline"
           >
             Clear Filters
@@ -196,16 +251,29 @@ function DealersPage() {
                     <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
 
                     <div className="absolute left-4 top-4">
-                      {dealer.verified && (
+                      {dealer.verified ? (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-bold text-white">
                           <BadgeCheck size={14} />
                           Verified
                         </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-3 py-1.5 text-xs font-bold text-white">
+                          <Clock size={14} />
+                          Pending Verification
+                        </span>
                       )}
                     </div>
 
-                    <div className="absolute bottom-4 left-4 flex h-14 w-14 items-center justify-center rounded-xl border border-white/30 bg-white text-lg font-black text-gray-900 shadow-lg">
-                      {dealer.logo}
+                    <div className="absolute bottom-4 left-4 flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl border border-white/30 bg-white text-lg font-black text-gray-900 shadow-lg">
+                      {dealer.logo.startsWith("http") ? (
+                        <img
+                          src={dealer.logo}
+                          alt={`${dealer.name} logo`}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        dealer.logo
+                      )}
                     </div>
                   </div>
 
@@ -242,7 +310,7 @@ function DealersPage() {
                           size={17}
                           className="shrink-0 text-[var(--accent)]"
                         />
-                        <span>{dealer.address}</span>
+                        <span className="line-clamp-2">{dealer.address}</span>
                       </div>
 
                       <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
@@ -275,13 +343,19 @@ function DealersPage() {
                         </span>
                       </div>
 
-                      <Link
-                        to={`/dealers/${dealer.slug}`}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-85"
-                      >
-                        View Profile
-                        <ArrowUpRight size={16} />
-                      </Link>
+                      {dealer.isRegistered ? (
+                        <span className="text-xs font-medium text-[var(--muted)]">
+                          Registration submitted
+                        </span>
+                      ) : (
+                        <Link
+                          to={`/dealers/${dealer.slug}`}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-85"
+                        >
+                          View Profile
+                          <ArrowUpRight size={16} />
+                        </Link>
+                      )}
                     </div>
                   </div>
                 </article>
@@ -299,11 +373,7 @@ function DealersPage() {
             </p>
             <button
               type="button"
-              onClick={() => {
-                setSearch("");
-                setLocation("All Locations");
-                setDealerType("all");
-              }}
+              onClick={clearFilters}
               className="mt-5 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-foreground)]"
             >
               Reset Filters
