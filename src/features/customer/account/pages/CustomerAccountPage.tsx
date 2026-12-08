@@ -213,6 +213,15 @@ function CustomerAccountPage() {
                   </button>
                 );
               })}
+
+              {/* My Bookings */}
+              <Link
+                to="/my-bookings"
+                className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium text-[var(--muted)] transition hover:bg-[var(--surface-secondary)] hover:text-[var(--text)]"
+              >
+                <CalendarDays size={18} />
+                My Bookings
+              </Link>
             </nav>
           </aside>
 
