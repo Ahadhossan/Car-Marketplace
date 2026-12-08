@@ -1,0 +1,1291 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import toast from "react-hot-toast";
+import {
+  Plus,
+  CarFront,
+  Search,
+  Trash2,
+  RotateCcw,
+  Pencil,
+  X,
+  ImagePlus,
+  ChevronDown,
+  Package,
+  AlertTriangle,
+} from "lucide-react";
+
+import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
+import { useNewCarStore } from "../../../../store/newCarStore";
+import { useUsedCarStore } from "../../../../store/usedCarStore";
+
+import type { NewCar } from "../../../../types/newCar";
+import type { UsedCar } from "../../../../types/usedCar";
+
+type ListingType = "new" | "used";
+type ListingTab = "active" | "deleted";
+
+type InventoryNavigationState = {
+  editCarId?: string;
+  listingType?: ListingType;
+};
+
+const initialForm = {
+  brand: "",
+  model: "",
+  variant: "",
+  manufacturingYear: new Date().getFullYear(),
+  modelYear: new Date().getFullYear(),
+  registrationYear: new Date().getFullYear(),
+  price: "",
+  fuel: "Petrol",
+  transmission: "Automatic",
+  engineCC: "",
+  bodyType: "Sedan",
+  exteriorColor: "",
+  interiorColor: "",
+  location: "",
+  address: "",
+  description: "",
+  mileage: "",
+  condition: "Good",
+  negotiable: true,
+  ownership: "1",
+  accidentHistory: false,
+  registrationStatus: "Registered",
+  stock: "1",
+  warranty: "No Warranty",
+  images: "",
+  features: "",
+};
+
+type FormData = typeof initialForm;
+
+const inputClass =
+  "w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)]";
+
+const labelClass = "mb-2 block text-sm font-medium text-[var(--text)]";
+
+const sectionClass =
+  "rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6";
+
+const formatPrice = (price: number) => `৳ ${price.toLocaleString("en-BD")}`;
+
+const createSlug = (brand: string, model: string, year: number) =>
+  `${brand}-${model}-${year}-${Date.now()}`
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+const AddNewCarPage = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
+  const newCars = useNewCarStore((state) => state.cars);
+  const deletedNewCars = useNewCarStore((state) => state.deletedCars);
+  const addNewCar = useNewCarStore((state) => state.addCar);
+  const deleteNewCar = useNewCarStore((state) => state.deleteCar);
+  const restoreNewCar = useNewCarStore((state) => state.restoreCar);
+  const permanentlyDeleteNewCar = useNewCarStore(
+    (state) => state.permanentlyDeleteCar,
+  );
+
+  const usedCars = useUsedCarStore((state) => state.cars);
+  const deletedUsedCars = useUsedCarStore((state) => state.deletedCars);
+  const addUsedCar = useUsedCarStore((state) => state.addCar);
+  const deleteUsedCar = useUsedCarStore((state) => state.deleteCar);
+  const restoreUsedCar = useUsedCarStore((state) => state.restoreCar);
+  const permanentlyDeleteUsedCar = useUsedCarStore(
+    (state) => state.permanentlyDeleteCar,
+  );
+
+  const [listingType, setListingType] = useState<ListingType>("new");
+  const [activeTab, setActiveTab] = useState<ListingTab>("active");
+  const [showForm, setShowForm] = useState(false);
+  const [search, setSearch] = useState("");
+  const [filterType, setFilterType] = useState<"all" | ListingType>("all");
+  const [form, setForm] = useState<FormData>(initialForm);
+
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    type: ListingType;
+    permanent: boolean;
+  } | null>(null);
+
+  const [editingCar, setEditingCar] = useState<{
+    id: string;
+    type: ListingType;
+  } | null>(null);
+
+  const dealerId = currentDealer?.id ?? "";
+  const dealerName = currentDealer?.businessName ?? "";
+  const dealerPhone = currentDealer?.phone ?? "";
+
+  const dealerVerified = currentDealer?.registrationStatus === "approved";
+
+  const myNewCars = useMemo(
+    () => newCars.filter((car) => car.dealerId === dealerId),
+    [newCars, dealerId],
+  );
+
+  const myUsedCars = useMemo(
+    () =>
+      usedCars.filter(
+        (car) => car.sellerId === dealerId && car.sellerType === "dealer",
+      ),
+    [usedCars, dealerId],
+  );
+
+  const myDeletedNewCars = useMemo(
+    () => deletedNewCars.filter((item) => item.car.dealerId === dealerId),
+    [deletedNewCars, dealerId],
+  );
+
+  const myDeletedUsedCars = useMemo(
+    () => deletedUsedCars.filter((item) => item.car.sellerId === dealerId),
+    [deletedUsedCars, dealerId],
+  );
+
+  const activeListings = useMemo(
+    () => [
+      ...myNewCars.map((car) => ({
+        id: car.id,
+        title: car.title,
+        brand: car.brand,
+        model: car.model,
+        price: car.price,
+        images: car.images,
+        status: car.status,
+        createdAt: car.createdAt,
+        type: "new" as const,
+      })),
+      ...myUsedCars.map((car) => ({
+        id: car.id,
+        title: car.title,
+        brand: car.brand,
+        model: car.model,
+        price: car.price,
+        images: car.images,
+        status: car.status,
+        createdAt: car.createdAt,
+        type: "used" as const,
+      })),
+    ],
+    [myNewCars, myUsedCars],
+  );
+
+  const deletedListings = useMemo(
+    () => [
+      ...myDeletedNewCars.map((item) => ({
+        id: item.car.id,
+        title: item.car.title,
+        brand: item.car.brand,
+        model: item.car.model,
+        price: item.car.price,
+        images: item.car.images,
+        deletedAt: item.deletedAt,
+        type: "new" as const,
+      })),
+      ...myDeletedUsedCars.map((item) => ({
+        id: item.car.id,
+        title: item.car.title,
+        brand: item.car.brand,
+        model: item.car.model,
+        price: item.car.price,
+        images: item.car.images,
+        deletedAt: item.deletedAt,
+        type: "used" as const,
+      })),
+    ],
+    [myDeletedNewCars, myDeletedUsedCars],
+  );
+
+  const visibleListings = (
+    activeTab === "active" ? activeListings : deletedListings
+  ).filter((car) => {
+    const matchesSearch = `${car.title} ${car.brand} ${car.model}`
+      .toLowerCase()
+      .includes(search.toLowerCase());
+
+    const matchesType = filterType === "all" || car.type === filterType;
+
+    return matchesSearch && matchesType;
+  });
+
+  const updateField = (field: keyof FormData, value: string | boolean) => {
+    setForm((previous) => ({
+      ...previous,
+      [field]: value,
+    }));
+  };
+
+  const resetForm = () => {
+    setForm(initialForm);
+    setEditingCar(null);
+    setShowForm(false);
+  };
+
+  const openAddForm = () => {
+    setListingType("new");
+    setForm(initialForm);
+    setEditingCar(null);
+    setShowForm(true);
+
+    window.scrollTo({
+      top: 0,
+      behavior: "smooth",
+    });
+  };
+
+  const handleEdit = useCallback(
+    (id: string, type: ListingType) => {
+      const newCar =
+        type === "new" ? myNewCars.find((car) => car.id === id) : undefined;
+
+      const usedCar =
+        type === "used" ? myUsedCars.find((car) => car.id === id) : undefined;
+
+      const car = newCar ?? usedCar;
+
+      if (!car) {
+        toast.error("Car listing not found.");
+        return;
+      }
+
+      setListingType(type);
+      setEditingCar({ id, type });
+
+      setForm({
+        ...initialForm,
+        brand: car.brand,
+        model: car.model,
+        variant: car.variant,
+        manufacturingYear: car.manufacturingYear,
+        modelYear: newCar?.modelYear ?? car.manufacturingYear,
+        registrationYear: usedCar?.registrationYear ?? car.manufacturingYear,
+        price: String(car.price),
+        fuel: car.fuel,
+        transmission: car.transmission,
+        engineCC: String(car.engineCC),
+        bodyType: car.bodyType,
+        exteriorColor: car.exteriorColor,
+        interiorColor: car.interiorColor,
+        location: car.location,
+        address: usedCar?.address ?? "",
+        description: car.description,
+        mileage: String(usedCar?.mileage ?? ""),
+        condition: usedCar?.condition ?? "Good",
+        negotiable: usedCar?.negotiable ?? true,
+        ownership: String(usedCar?.ownership ?? 1),
+        accidentHistory: usedCar?.accidentHistory ?? false,
+        registrationStatus: usedCar?.registrationStatus ?? "Registered",
+        stock: String(newCar?.stock ?? 1),
+        warranty: newCar?.warranty ?? "No Warranty",
+        images: car.images.join("\n"),
+        features: car.features.join(", "),
+      });
+
+      setShowForm(true);
+      setActiveTab("active");
+
+      window.scrollTo({
+        top: 0,
+        behavior: "smooth",
+      });
+    },
+    [myNewCars, myUsedCars],
+  );
+
+  // Inventory page থেকে Edit request গ্রহণ করা
+  useEffect(() => {
+    const navigationState = location.state as InventoryNavigationState | null;
+
+    if (!navigationState?.editCarId || !navigationState.listingType) {
+      return;
+    }
+
+    handleEdit(navigationState.editCarId, navigationState.listingType);
+
+    // State clear করা হচ্ছে, যাতে refresh করলে আবার edit trigger না হয়
+    navigate(location.pathname, {
+      replace: true,
+      state: null,
+    });
+  }, [location.key, location.pathname, location.state, navigate, handleEdit]);
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    if (!currentDealer) {
+      toast.error("Please login with your dealer account.");
+      return;
+    }
+
+    const requiredFields = [
+      form.brand,
+      form.model,
+      form.variant,
+      form.price,
+      form.location,
+      form.description,
+    ];
+
+    if (requiredFields.some((value) => !String(value).trim())) {
+      toast.error("Please fill in all required fields.");
+      return;
+    }
+
+    const price = Number(form.price);
+    const engineCC = Number(form.engineCC) || 0;
+
+    if (!Number.isFinite(price) || price <= 0) {
+      toast.error("Please enter a valid car price.");
+      return;
+    }
+
+    const images = form.images
+      .split("\n")
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+    const features = form.features
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+    const year = Number(form.manufacturingYear);
+    const now = new Date().getFullYear();
+
+    if (year < 1950 || year > now + 1) {
+      toast.error("Please enter a valid manufacturing year.");
+      return;
+    }
+
+    if (editingCar && editingCar.type !== listingType) {
+      toast.error("Listing type cannot be changed while editing.");
+      return;
+    }
+
+    if (listingType === "new") {
+      const existingCar = editingCar
+        ? myNewCars.find((item) => item.id === editingCar.id)
+        : undefined;
+
+      if (editingCar && !existingCar) {
+        toast.error("Original listing could not be found.");
+        return;
+      }
+
+      const car: NewCar = {
+        id: editingCar?.id ?? `new-car-${Date.now()}`,
+        slug: createSlug(form.brand, form.model, year),
+        brand: form.brand.trim(),
+        model: form.model.trim(),
+        variant: form.variant.trim(),
+        title: `${form.brand.trim()} ${form.model.trim()} ${form.variant.trim()}`,
+        manufacturingYear: year,
+        modelYear: Number(form.modelYear) || year,
+        price,
+        fuel: form.fuel as NewCar["fuel"],
+        transmission: form.transmission as NewCar["transmission"],
+        engineCC,
+        bodyType: form.bodyType,
+        exteriorColor: form.exteriorColor,
+        interiorColor: form.interiorColor,
+        stock: Number(form.stock) || 1,
+        warranty: form.warranty,
+        description: form.description.trim(),
+        features,
+        images,
+        location: form.location.trim(),
+        dealerId,
+        dealerName,
+        dealerVerified,
+        status: existingCar?.status ?? "available",
+        createdAt: existingCar?.createdAt ?? new Date().toISOString(),
+      };
+
+      if (editingCar) {
+        useNewCarStore.getState().updateCar(car.id, car);
+        toast.success("New car listing updated.");
+      } else {
+        addNewCar(car);
+        toast.success("New car listing added.");
+      }
+    } else {
+      const existingCar = editingCar
+        ? myUsedCars.find((item) => item.id === editingCar.id)
+        : undefined;
+
+      if (editingCar && !existingCar) {
+        toast.error("Original listing could not be found.");
+        return;
+      }
+
+      const car: UsedCar = {
+        id: editingCar?.id ?? `used-car-${Date.now()}`,
+        slug: createSlug(form.brand, form.model, year),
+        brand: form.brand.trim(),
+        model: form.model.trim(),
+        variant: form.variant.trim(),
+        title: `${form.brand.trim()} ${form.model.trim()} ${form.variant.trim()}`,
+        manufacturingYear: year,
+        registrationYear: Number(form.registrationYear) || year,
+        price,
+        negotiable: Boolean(form.negotiable),
+        mileage: Number(form.mileage) || 0,
+        condition: form.condition as UsedCar["condition"],
+        fuel: form.fuel as UsedCar["fuel"],
+        transmission: form.transmission as UsedCar["transmission"],
+        engineCC,
+        bodyType: form.bodyType,
+        exteriorColor: form.exteriorColor,
+        interiorColor: form.interiorColor,
+        description: form.description.trim(),
+        features,
+        images,
+        location: form.location.trim(),
+        address: form.address.trim() || form.location.trim(),
+        sellerType: "dealer",
+        sellerId: dealerId,
+        sellerName: dealerName,
+        sellerVerified: dealerVerified,
+        phone: dealerPhone,
+        ownership: Number(form.ownership) || 1,
+        accidentHistory: Boolean(form.accidentHistory),
+        registrationStatus: form.registrationStatus,
+        status: existingCar?.status ?? "available",
+        createdAt: existingCar?.createdAt ?? new Date().toISOString(),
+      };
+
+      if (editingCar) {
+        useUsedCarStore.getState().updateCar(car.id, car);
+        toast.success("Used car listing updated.");
+      } else {
+        addUsedCar(car);
+        toast.success("Used car listing added.");
+      }
+    }
+
+    resetForm();
+  };
+
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return;
+
+    if (deleteTarget.type === "new") {
+      if (deleteTarget.permanent) {
+        permanentlyDeleteNewCar(deleteTarget.id);
+        toast.success("Listing permanently deleted.");
+      } else {
+        deleteNewCar(deleteTarget.id);
+        toast.success("Listing moved to Deleted Listings.");
+      }
+    } else {
+      if (deleteTarget.permanent) {
+        permanentlyDeleteUsedCar(deleteTarget.id);
+        toast.success("Listing permanently deleted.");
+      } else {
+        deleteUsedCar(deleteTarget.id);
+        toast.success("Listing moved to Deleted Listings.");
+      }
+    }
+
+    setDeleteTarget(null);
+  };
+
+  const handleRestore = (id: string, type: ListingType) => {
+    if (type === "new") {
+      restoreNewCar(id);
+    } else {
+      restoreUsedCar(id);
+    }
+
+    toast.success("Listing restored successfully.");
+  };
+
+  if (!currentDealer) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-20 text-center">
+        <h2 className="text-2xl font-bold text-[var(--text)]">
+          Dealer Login Required
+        </h2>
+
+        <p className="mt-2 text-[var(--muted)]">
+          Please login to manage your car listings.
+        </p>
+
+        <Link
+          to="/customer/login"
+          state={{ accountType: "dealer" }}
+          className="mt-6 inline-flex rounded-xl bg-[var(--accent)] px-6 py-3 font-semibold text-[var(--accent-foreground)]"
+        >
+          Login as Dealer
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-7 pb-10">
+      {/* Page Header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <p className="text-sm font-medium text-[var(--muted)]">
+            Dealer Portal / Inventory
+          </p>
+
+          <h1 className="mt-1 text-2xl font-bold text-[var(--text)] sm:text-3xl">
+            Add Car
+          </h1>
+
+          <p className="mt-2 text-sm text-[var(--muted)]">
+            Add and manage your new and used car listings.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openAddForm}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+        >
+          <Plus size={18} />
+          Add Car
+        </button>
+      </div>
+
+      {/* Listing Statistics */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className={sectionClass}>
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-[var(--muted)]">Total Listings</p>
+            <CarFront className="text-[var(--accent)]" />
+          </div>
+
+          <p className="mt-3 text-3xl font-bold text-[var(--text)]">
+            {activeListings.length}
+          </p>
+        </div>
+
+        <div className={sectionClass}>
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-[var(--muted)]">New Cars</p>
+            <Package className="text-[var(--accent)]" />
+          </div>
+
+          <p className="mt-3 text-3xl font-bold text-[var(--text)]">
+            {myNewCars.length}
+          </p>
+        </div>
+
+        <div className={sectionClass}>
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-[var(--muted)]">Used Cars</p>
+            <CarFront className="text-[var(--accent)]" />
+          </div>
+
+          <p className="mt-3 text-3xl font-bold text-[var(--text)]">
+            {myUsedCars.length}
+          </p>
+        </div>
+      </div>
+
+      {/* Add / Edit Car Form */}
+      {showForm && (
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <section className={sectionClass}>
+            <div className="mb-5 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-[var(--text)]">
+                  {editingCar ? "Edit Car Listing" : "Car Information"}
+                </h2>
+
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  {editingCar
+                    ? "Update your existing car listing details."
+                    : "Enter the details of the vehicle."}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={resetForm}
+                className="rounded-lg p-2 text-[var(--muted)] hover:bg-[var(--surface-secondary)]"
+                aria-label="Close form"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Listing Type Selector */}
+            <div className="mb-5">
+              <label className={labelClass}>Listing Type</label>
+
+              <div className="grid grid-cols-2 gap-3">
+                {(["new", "used"] as const).map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    disabled={Boolean(editingCar)}
+                    onClick={() => {
+                      setListingType(type);
+                      setEditingCar(null);
+                      setForm(initialForm);
+                    }}
+                    className={`rounded-xl border px-4 py-3 text-sm font-semibold capitalize transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                      listingType === type
+                        ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--text)]"
+                        : "border-[var(--border)] text-[var(--muted)]"
+                    }`}
+                  >
+                    {type === "new" ? (
+                      <span className="inline-flex items-center gap-2">
+                        <Package size={17} />
+                        New Car
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-2">
+                        <CarFront size={17} />
+                        Used Car
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Basic Information */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className={labelClass}>Brand *</label>
+                <input
+                  className={inputClass}
+                  value={form.brand}
+                  onChange={(e) => updateField("brand", e.target.value)}
+                  placeholder="Toyota"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Model *</label>
+                <input
+                  className={inputClass}
+                  value={form.model}
+                  onChange={(e) => updateField("model", e.target.value)}
+                  placeholder="Corolla"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Variant *</label>
+                <input
+                  className={inputClass}
+                  value={form.variant}
+                  onChange={(e) => updateField("variant", e.target.value)}
+                  placeholder="Hybrid Premium"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Manufacturing Year *</label>
+                <input
+                  type="number"
+                  className={inputClass}
+                  value={form.manufacturingYear}
+                  onChange={(e) =>
+                    updateField("manufacturingYear", e.target.value)
+                  }
+                  required
+                />
+              </div>
+
+              {listingType === "new" ? (
+                <div>
+                  <label className={labelClass}>Model Year *</label>
+                  <input
+                    type="number"
+                    className={inputClass}
+                    value={form.modelYear}
+                    onChange={(e) => updateField("modelYear", e.target.value)}
+                    required
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className={labelClass}>Registration Year *</label>
+                  <input
+                    type="number"
+                    className={inputClass}
+                    value={form.registrationYear}
+                    onChange={(e) =>
+                      updateField("registrationYear", e.target.value)
+                    }
+                    required
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className={labelClass}>Price (BDT) *</label>
+                <input
+                  type="number"
+                  min="1"
+                  className={inputClass}
+                  value={form.price}
+                  onChange={(e) => updateField("price", e.target.value)}
+                  placeholder="5500000"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Fuel Type</label>
+                <select
+                  className={inputClass}
+                  value={form.fuel}
+                  onChange={(e) => updateField("fuel", e.target.value)}
+                >
+                  {["Petrol", "Diesel", "Hybrid", "Electric", "CNG"].map(
+                    (item) => (
+                      <option key={item}>{item}</option>
+                    ),
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <label className={labelClass}>Transmission</label>
+                <select
+                  className={inputClass}
+                  value={form.transmission}
+                  onChange={(e) => updateField("transmission", e.target.value)}
+                >
+                  {["Automatic", "Manual"].map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className={labelClass}>Engine CC</label>
+                <input
+                  type="number"
+                  className={inputClass}
+                  value={form.engineCC}
+                  onChange={(e) => updateField("engineCC", e.target.value)}
+                  placeholder="1500"
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Body Type</label>
+                <select
+                  className={inputClass}
+                  value={form.bodyType}
+                  onChange={(e) => updateField("bodyType", e.target.value)}
+                >
+                  {[
+                    "Sedan",
+                    "SUV",
+                    "Hatchback",
+                    "Coupe",
+                    "MPV",
+                    "Wagon",
+                    "Pickup",
+                    "Van",
+                  ].map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className={labelClass}>Exterior Color</label>
+                <input
+                  className={inputClass}
+                  value={form.exteriorColor}
+                  onChange={(e) => updateField("exteriorColor", e.target.value)}
+                  placeholder="White"
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Interior Color</label>
+                <input
+                  className={inputClass}
+                  value={form.interiorColor}
+                  onChange={(e) => updateField("interiorColor", e.target.value)}
+                  placeholder="Black"
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Location *</label>
+                <input
+                  className={inputClass}
+                  value={form.location}
+                  onChange={(e) => updateField("location", e.target.value)}
+                  placeholder="Dhaka"
+                  required
+                />
+              </div>
+
+              {/* Used Car Fields */}
+              {listingType === "used" && (
+                <>
+                  <div>
+                    <label className={labelClass}>Mileage (KM)</label>
+                    <input
+                      type="number"
+                      className={inputClass}
+                      value={form.mileage}
+                      onChange={(e) => updateField("mileage", e.target.value)}
+                      placeholder="45000"
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Condition</label>
+                    <select
+                      className={inputClass}
+                      value={form.condition}
+                      onChange={(e) => updateField("condition", e.target.value)}
+                    >
+                      {["Excellent", "Good", "Fair"].map((item) => (
+                        <option key={item}>{item}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Ownership</label>
+                    <select
+                      className={inputClass}
+                      value={form.ownership}
+                      onChange={(e) => updateField("ownership", e.target.value)}
+                    >
+                      {["1", "2", "3", "4", "5"].map((item) => (
+                        <option key={item} value={item}>
+                          {item} Owner
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Registration Status</label>
+                    <input
+                      className={inputClass}
+                      value={form.registrationStatus}
+                      onChange={(e) =>
+                        updateField("registrationStatus", e.target.value)
+                      }
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Full Address</label>
+                    <input
+                      className={inputClass}
+                      value={form.address}
+                      onChange={(e) => updateField("address", e.target.value)}
+                      placeholder="Road, Area, City"
+                    />
+                  </div>
+                </>
+              )}
+
+              {/* New Car Fields */}
+              {listingType === "new" && (
+                <>
+                  <div>
+                    <label className={labelClass}>Stock Quantity</label>
+                    <input
+                      type="number"
+                      min="1"
+                      className={inputClass}
+                      value={form.stock}
+                      onChange={(e) => updateField("stock", e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Warranty</label>
+                    <input
+                      className={inputClass}
+                      value={form.warranty}
+                      onChange={(e) => updateField("warranty", e.target.value)}
+                      placeholder="5 Years / 100,000 KM"
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Used Car Options */}
+            {listingType === "used" && (
+              <div className="mt-5 flex flex-wrap gap-5">
+                <label className="flex items-center gap-2 text-sm text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    checked={form.negotiable}
+                    onChange={(e) =>
+                      updateField("negotiable", e.target.checked)
+                    }
+                  />
+                  Price is negotiable
+                </label>
+
+                <label className="flex items-center gap-2 text-sm text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    checked={form.accidentHistory}
+                    onChange={(e) =>
+                      updateField("accidentHistory", e.target.checked)
+                    }
+                  />
+                  Accident history
+                </label>
+              </div>
+            )}
+          </section>
+
+          {/* Description and Features */}
+          <section className={sectionClass}>
+            <h2 className="mb-4 text-lg font-bold text-[var(--text)]">
+              Description & Features
+            </h2>
+
+            <div className="space-y-4">
+              <div>
+                <label className={labelClass}>Description *</label>
+                <textarea
+                  rows={4}
+                  className={inputClass}
+                  value={form.description}
+                  onChange={(e) => updateField("description", e.target.value)}
+                  placeholder="Describe the car..."
+                  required
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Features</label>
+                <input
+                  className={inputClass}
+                  value={form.features}
+                  onChange={(e) => updateField("features", e.target.value)}
+                  placeholder="ABS, Airbags, Sunroof, Reverse Camera"
+                />
+
+                <p className="mt-1 text-xs text-[var(--muted)]">
+                  Separate each feature with a comma.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Car Images */}
+          <section className={sectionClass}>
+            <div className="mb-3 flex items-center gap-2">
+              <ImagePlus className="text-[var(--accent)]" />
+              <h2 className="text-lg font-bold text-[var(--text)]">
+                Car Images
+              </h2>
+            </div>
+
+            <label className={labelClass}>Image URLs</label>
+
+            <textarea
+              rows={3}
+              className={inputClass}
+              value={form.images}
+              onChange={(e) => updateField("images", e.target.value)}
+              placeholder={
+                "https://example.com/car-front.jpg\nhttps://example.com/car-side.jpg"
+              }
+            />
+
+            <p className="mt-2 text-xs text-[var(--muted)]">
+              Add one image URL per line. Actual file upload will be connected
+              with backend storage later.
+            </p>
+          </section>
+
+          {/* Form Actions */}
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={resetForm}
+              className="rounded-xl border border-[var(--border)] px-6 py-3 text-sm font-semibold text-[var(--text)]"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="submit"
+              className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)]"
+            >
+              {editingCar ? "Save Changes" : "Publish Listing"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Manage Listings */}
+      <section className={sectionClass}>
+        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+          <div>
+            <h2 className="text-xl font-bold text-[var(--text)]">
+              Manage Listings
+            </h2>
+
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              Manage your active and deleted car listings.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab("active")}
+              className={`rounded-xl px-4 py-2.5 text-sm font-semibold ${
+                activeTab === "active"
+                  ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                  : "border border-[var(--border)] text-[var(--muted)]"
+              }`}
+            >
+              Active ({activeListings.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("deleted")}
+              className={`rounded-xl px-4 py-2.5 text-sm font-semibold ${
+                activeTab === "deleted"
+                  ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                  : "border border-[var(--border)] text-[var(--muted)]"
+              }`}
+            >
+              Deleted ({deletedListings.length})
+            </button>
+          </div>
+        </div>
+
+        {/* Search and Filter */}
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+          <div className="relative flex-1">
+            <Search
+              size={18}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+            />
+
+            <input
+              className={`${inputClass} pl-10`}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search your listings..."
+            />
+          </div>
+
+          <div className="relative sm:w-44">
+            <select
+              className={`${inputClass} appearance-none pr-10`}
+              value={filterType}
+              onChange={(e) =>
+                setFilterType(e.target.value as "all" | ListingType)
+              }
+            >
+              <option value="all">All Cars</option>
+              <option value="new">New Cars</option>
+              <option value="used">Used Cars</option>
+            </select>
+
+            <ChevronDown
+              size={16}
+              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+            />
+          </div>
+        </div>
+
+        {/* Listing Items */}
+        <div className="mt-5 space-y-3">
+          {visibleListings.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--border)] py-12 text-center">
+              <CarFront size={34} className="mx-auto text-[var(--muted)]" />
+
+              <h3 className="mt-3 font-semibold text-[var(--text)]">
+                No listings found
+              </h3>
+
+              <p className="mt-1 text-sm text-[var(--muted)]">
+                {activeTab === "active"
+                  ? "Add your first car listing to get started."
+                  : "Your deleted listings will appear here."}
+              </p>
+            </div>
+          ) : (
+            visibleListings.map((car) => (
+              <div
+                key={`${car.type}-${car.id}`}
+                className="flex flex-col gap-4 rounded-xl border border-[var(--border)] p-4 sm:flex-row sm:items-center"
+              >
+                {/* Image */}
+                <div className="h-24 w-full shrink-0 overflow-hidden rounded-lg bg-[var(--surface-secondary)] sm:w-32">
+                  {car.images[0] ? (
+                    <img
+                      src={car.images[0]}
+                      alt={car.title}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center">
+                      <CarFront className="text-[var(--muted)]" size={30} />
+                    </div>
+                  )}
+                </div>
+
+                {/* Details */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-md bg-[var(--surface-secondary)] px-2 py-1 text-xs font-semibold capitalize text-[var(--muted)]">
+                      {car.type} car
+                    </span>
+
+                    {activeTab === "active" && (
+                      <span className="rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-semibold text-emerald-600">
+                        {car.status}
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="mt-2 truncate font-semibold text-[var(--text)]">
+                    {car.title}
+                  </h3>
+
+                  <p className="mt-1 text-sm font-bold text-[var(--accent)]">
+                    {formatPrice(car.price)}
+                  </p>
+
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    {activeTab === "active"
+                      ? `Added ${new Date(car.createdAt).toLocaleDateString()}`
+                      : `Deleted ${new Date(
+                          "deletedAt" in car ? car.deletedAt : "",
+                        ).toLocaleDateString()}`}
+                  </p>
+                </div>
+
+                {/* Actions */}
+                <div className="flex flex-wrap gap-2">
+                  {activeTab === "active" ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleEdit(car.id, car.type)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--text)]"
+                      >
+                        <Pencil size={14} />
+                        Edit
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteTarget({
+                            id: car.id,
+                            type: car.type,
+                            permanent: false,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-semibold text-red-500"
+                      >
+                        <Trash2 size={14} />
+                        Delete
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleRestore(car.id, car.type)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-600"
+                      >
+                        <RotateCcw size={14} />
+                        Restore
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteTarget({
+                            id: car.id,
+                            type: car.type,
+                            permanent: true,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-semibold text-red-500"
+                      >
+                        <Trash2 size={14} />
+                        Delete Forever
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-500/10 text-red-500">
+              <AlertTriangle size={24} />
+            </div>
+
+            <h2 className="mt-4 text-xl font-bold text-[var(--text)]">
+              {deleteTarget.permanent
+                ? "Permanently Delete Listing?"
+                : "Delete This Listing?"}
+            </h2>
+
+            <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+              {deleteTarget.permanent
+                ? "This listing will be permanently removed from your Deleted Listings. This action cannot be undone."
+                : "Are you sure you want to delete this car? It will be removed from the active listing and moved to Deleted Listings. You can restore it later."}
+            </p>
+
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--text)]"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white"
+              >
+                {deleteTarget.permanent ? "Delete Forever" : "Confirm Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default AddNewCarPage;
