@@ -1,22 +1,12 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import {
-  Eye,
-  EyeOff,
-  Mail,
-  Lock,
-  CarFront,
-  ArrowRight,
-  UserRound,
-  Store,
-} from "lucide-react";
+import { Eye, EyeOff, Mail, Lock, CarFront, ArrowRight } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import toast from "react-hot-toast";
 
 import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
-import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
 
 const loginSchema = z.object({
   email: z.string().trim().email("Enter a valid email address."),
@@ -24,7 +14,6 @@ const loginSchema = z.object({
 });
 
 type LoginFormData = z.infer<typeof loginSchema>;
-type AccountType = "customer" | "dealer";
 
 export default function CustomerLoginPage() {
   const navigate = useNavigate();
@@ -32,18 +21,7 @@ export default function CustomerLoginPage() {
 
   const [showPassword, setShowPassword] = useState(false);
 
-  // Automatically select account type from previous navigation state
-  const [accountType, setAccountType] = useState<AccountType>(
-    location.state?.accountType === "dealer" ? "dealer" : "customer",
-  );
-
-  // Customer Authentication
   const loginCustomer = useCustomerAuthStore((state) => state.loginCustomer);
-  const logoutCustomer = useCustomerAuthStore((state) => state.logoutCustomer);
-
-  // Dealer Authentication
-  const loginDealer = useDealerAuthStore((state) => state.loginDealer);
-  const logoutDealer = useDealerAuthStore((state) => state.logoutDealer);
 
   const {
     register,
@@ -58,32 +36,37 @@ export default function CustomerLoginPage() {
   });
 
   const onSubmit = async (data: LoginFormData) => {
-    const result =
-      accountType === "customer" ? loginCustomer(data) : loginDealer(data);
+    const result = loginCustomer(data);
 
     if (!result.success) {
       toast.error(result.message);
       return;
     }
 
-    // Clear the opposite account session after successful login
-    if (accountType === "customer") {
-      logoutDealer();
-    } else {
-      logoutCustomer();
-    }
-
     toast.success(result.message);
 
+    // Get the latest customer state immediately after login.
+    const loggedInCustomer = useCustomerAuthStore.getState().currentCustomer;
+
+    // Force password change if admin reset the password.
+    if (loggedInCustomer?.mustChangePassword) {
+      navigate("/customer/change-password", { replace: true });
+      return;
+    }
+
+    // Restore the originally requested protected page.
     const from = location.state?.from;
 
-    const defaultDestination =
-      accountType === "customer" ? "/account" : "/dealer/dashboard";
-
     const redirectTo =
-      typeof from === "string" && from.startsWith("/") && !from.startsWith("//")
-        ? from
-        : defaultDestination;
+      typeof from === "string"
+        ? from.startsWith("/") && !from.startsWith("//")
+          ? from
+          : "/account"
+        : typeof from?.pathname === "string" &&
+            from.pathname.startsWith("/") &&
+            !from.pathname.startsWith("//")
+          ? from.pathname
+          : "/account";
 
     navigate(redirectTo, { replace: true });
   };
@@ -139,7 +122,7 @@ export default function CustomerLoginPage() {
           </div>
         </div>
 
-        {/* Login Form */}
+        {/* Customer Login Form */}
         <div className="flex items-center justify-center p-6 sm:p-10 lg:p-12">
           <div className="w-full max-w-md">
             <Link
@@ -155,52 +138,17 @@ export default function CustomerLoginPage() {
 
             <div>
               <span className="text-sm font-semibold uppercase tracking-widest text-[var(--accent)]">
-                AutoNest Account
+                Customer Account
               </span>
 
               <h2 className="mt-3 text-3xl font-bold">Welcome Back</h2>
 
               <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-                Choose your account type and log in to continue.
+                Log in to your AutoNest customer account to continue.
               </p>
             </div>
 
-            {/* Account Type Selector */}
-            <div className="mt-7 grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setAccountType("customer")}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition ${
-                  accountType === "customer"
-                    ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
-                    : "border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)]"
-                }`}
-              >
-                <UserRound size={18} />
-                Customer
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAccountType("dealer")}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition ${
-                  accountType === "dealer"
-                    ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
-                    : "border-[var(--border)] text-[var(--muted)] hover:border-[var(--accent)]"
-                }`}
-              >
-                <Store size={18} />
-                Dealer
-              </button>
-            </div>
-
-            <p className="mt-3 text-xs text-[var(--muted)]">
-              {accountType === "customer"
-                ? "Login to buy cars, post used cars, and manage your account."
-                : "Login to manage your dealership, inventory, and new car listings."}
-            </p>
-
-            <form onSubmit={handleSubmit(onSubmit)} className="mt-7 space-y-5">
+            <form onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-5">
               {/* Email */}
               <div>
                 <label className="mb-2 block text-sm font-medium">
@@ -272,11 +220,7 @@ export default function CustomerLoginPage() {
                 disabled={isSubmitting}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3.5 font-semibold text-[var(--accent-foreground)] transition hover:brightness-95 disabled:opacity-60"
               >
-                {isSubmitting
-                  ? "Logging in..."
-                  : accountType === "customer"
-                    ? "Login as Customer"
-                    : "Login as Dealer"}
+                {isSubmitting ? "Logging in..." : "Login as Customer"}
 
                 <ArrowRight size={18} />
               </button>
@@ -284,16 +228,9 @@ export default function CustomerLoginPage() {
 
             {/* Register Link */}
             <p className="mt-7 text-center text-sm text-[var(--muted)]">
-              {accountType === "customer"
-                ? "Don't have a customer account?"
-                : "Don't have a dealer account?"}{" "}
+              Don't have a customer account?{" "}
               <Link
-                to={
-                  accountType === "customer"
-                    ? "/customer/register"
-                    : "/dealer/register"
-                }
-                state={location.state}
+                to="/customer/register"
                 className="font-semibold text-[var(--accent)] hover:underline"
               >
                 Create Account

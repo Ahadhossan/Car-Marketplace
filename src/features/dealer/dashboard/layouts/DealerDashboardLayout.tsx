@@ -1,5 +1,12 @@
 import { useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import {
+  Link,
+  NavLink,
+  Navigate,
+  Outlet,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import {
   LayoutDashboard,
   PlusCircle,
@@ -13,61 +20,129 @@ import {
   X,
   Store,
   ChevronRight,
+  ShieldCheck,
+  FileText,
+  Tag,
+  Clock,
+  XCircle,
+  AlertCircle,
 } from "lucide-react";
 
 import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
 
-const navigationItems = [
-  {
-    label: "Dealer Dashboard",
-    path: "/dealer/dashboard",
-    icon: LayoutDashboard,
-    end: true,
-  },
-  {
-    label: "Add New Car",
-    path: "/dealer/dashboard/add-car",
-    icon: PlusCircle,
-  },
-  {
-    label: "Inventory",
-    path: "/dealer/dashboard/inventory",
-    icon: CarFront,
-  },
-  {
-    label: "Inquiries",
-    path: "/dealer/dashboard/inquiries",
-    icon: MessageSquare,
-  },
-  {
-    label: "Test Drives",
-    path: "/dealer/dashboard/test-drives",
-    icon: CalendarDays,
-  },
-  {
-    label: "My Bookings",
-    path: "/my-bookings",
-    icon: CalendarDays,
-  },
-  {
-    label: "Dealer Profile",
-    path: "/dealer/dashboard/profile",
-    icon: UserRound,
-  },
-  {
-    label: "Compare Cars",
-    path: "/compare",
-    icon: GitCompareArrows,
-  },
-];
-
 function DealerDashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
   const navigate = useNavigate();
+  const location = useLocation();
 
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
-
   const logoutDealer = useDealerAuthStore((state) => state.logoutDealer);
+
+  // Protect dealer portal routes
+  if (!currentDealer) {
+    return <Navigate to="/dealer/login" replace />;
+  }
+
+  // Force password change after admin password reset
+  if (currentDealer.mustChangePassword) {
+    return <Navigate to="/dealer/change-password" replace />;
+  }
+
+  const registrationCategory = currentDealer.registrationCategory;
+  const registrationStatus = currentDealer.registrationStatus;
+
+  const isAuthorizedDealer = registrationCategory === "authorized-dealer";
+  const isRegisteredShowroom = registrationCategory === "registered-showroom";
+
+  const isApproved = registrationStatus === "approved";
+  const isPending = registrationStatus === "pending";
+  const isRejected = registrationStatus === "rejected";
+
+  const isCompletingRegistration = location.pathname.startsWith(
+    "/dealer/dashboard/complete-registration",
+  );
+
+  const portalTitle = isAuthorizedDealer
+    ? "Authorized Dealer Portal"
+    : isRegisteredShowroom
+      ? "Showroom Portal"
+      : "Dealer Portal";
+
+  const navigationItems = [
+    {
+      label: isAuthorizedDealer
+        ? "Dealer Dashboard"
+        : isRegisteredShowroom
+          ? "Showroom Dashboard"
+          : "Dealer Dashboard",
+      path: "/dealer/dashboard",
+      icon: LayoutDashboard,
+      end: true,
+    },
+    {
+      label: "Add Car",
+      path: "/dealer/dashboard/add-car",
+      icon: PlusCircle,
+    },
+    {
+      label: "Inventory",
+      path: "/dealer/dashboard/inventory",
+      icon: CarFront,
+    },
+    {
+      label: "Inquiries",
+      path: "/dealer/dashboard/inquiries",
+      icon: MessageSquare,
+    },
+    {
+      label: "Test Drives",
+      path: "/dealer/dashboard/test-drives",
+      icon: CalendarDays,
+    },
+    {
+      label: "My Bookings",
+      path: "/dealer/dashboard/bookings",
+      icon: CalendarDays,
+    },
+
+    ...(isAuthorizedDealer
+      ? [
+          {
+            label: "Brand Authorization",
+            path: "/dealer/dashboard/authorization",
+            icon: ShieldCheck,
+          },
+        ]
+      : []),
+
+    ...(isRegisteredShowroom
+      ? [
+          {
+            label: "Business Documents",
+            path: "/dealer/dashboard/documents",
+            icon: FileText,
+          },
+        ]
+      : []),
+
+    {
+      label: "Offers & Promotions",
+      path: "/dealer/dashboard/promotions",
+      icon: Tag,
+    },
+
+    {
+      label: isRegisteredShowroom ? "Showroom Profile" : "Dealer Profile",
+      path: "/dealer/dashboard/profile",
+      icon: isRegisteredShowroom ? Store : UserRound,
+    },
+    {
+      label: "Compare Cars",
+      path: "/compare",
+      icon: GitCompareArrows,
+    },
+  ];
 
   const handleLogout = () => {
     logoutDealer();
@@ -77,8 +152,177 @@ function DealerDashboardLayout() {
 
   const closeSidebar = () => setSidebarOpen(false);
 
+  // Registration approval status screen
+  if (!isApproved && !isCompletingRegistration) {
+    const statusInfo = isPending
+      ? {
+          icon: Clock,
+          title: "Registration Under Review",
+          description:
+            "Your dealer registration has been submitted successfully. Our administration team is reviewing your business information and documents.",
+          badge: "Pending Approval",
+          badgeClass: "bg-amber-500/10 text-amber-600",
+          iconClass: "bg-amber-500/10 text-amber-600",
+        }
+      : isRejected
+        ? {
+            icon: XCircle,
+            title: "Registration Not Approved",
+            description:
+              "Unfortunately, your dealer registration has not been approved. Please contact AutoNest support for more information about your application.",
+            badge: "Registration Rejected",
+            badgeClass: "bg-red-500/10 text-red-500",
+            iconClass: "bg-red-500/10 text-red-500",
+          }
+        : {
+            icon: AlertCircle,
+            title: "Complete Your Registration",
+            description:
+              "Your dealer account registration is incomplete. Please complete your business registration before accessing the Dealer Portal.",
+            badge: "Registration Incomplete",
+            badgeClass: "bg-blue-500/10 text-blue-600",
+            iconClass: "bg-blue-500/10 text-blue-600",
+          };
+
+    const StatusIcon = statusInfo.icon;
+
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--background)] px-4 py-12 text-[var(--text)]">
+        <div className="w-full max-w-2xl">
+          <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center shadow-sm sm:p-10">
+            <Link
+              to="/"
+              className="mb-8 inline-flex items-center justify-center gap-3"
+            >
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)]">
+                <CarFront size={24} />
+              </div>
+
+              <span className="text-2xl font-bold tracking-tight">
+                AutoNest
+              </span>
+            </Link>
+
+            <div
+              className={`mx-auto flex h-20 w-20 items-center justify-center rounded-full ${statusInfo.iconClass}`}
+            >
+              <StatusIcon size={36} />
+            </div>
+
+            <div className="mt-6">
+              <span
+                className={`inline-flex rounded-full px-4 py-2 text-xs font-bold ${statusInfo.badgeClass}`}
+              >
+                {statusInfo.badge}
+              </span>
+
+              <h1 className="mt-5 text-2xl font-bold sm:text-3xl">
+                {statusInfo.title}
+              </h1>
+
+              <p className="mx-auto mt-3 max-w-lg text-sm leading-7 text-[var(--muted)]">
+                {statusInfo.description}
+              </p>
+            </div>
+
+            <div className="mt-8 rounded-2xl border border-[var(--border)] bg-[var(--surface-secondary)] p-5 text-left">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+                Dealer Information
+              </p>
+
+              <div className="mt-4 space-y-3">
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-[var(--muted)]">Business Name</span>
+                  <span className="text-right font-semibold">
+                    {currentDealer.businessName}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-[var(--muted)]">Email</span>
+                  <span className="break-all text-right font-medium">
+                    {currentDealer.email}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-[var(--muted)]">Account Type</span>
+                  <span className="text-right font-semibold">
+                    {isAuthorizedDealer
+                      ? "Authorized Dealer"
+                      : isRegisteredShowroom
+                        ? "Registered Showroom"
+                        : "Dealer"}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-[var(--muted)]">Status</span>
+                  <span className="font-semibold">{statusInfo.badge}</span>
+                </div>
+              </div>
+            </div>
+
+            {isPending && (
+              <div className="mt-6 flex gap-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 text-left">
+                <Clock className="mt-0.5 shrink-0 text-amber-600" size={20} />
+                <p className="text-sm leading-6 text-[var(--muted)]">
+                  You will receive access to your Dealer Dashboard after your
+                  registration is approved by the AutoNest administration team.
+                </p>
+              </div>
+            )}
+
+            {isRejected && (
+              <div className="mt-6 flex gap-3 rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-left">
+                <XCircle className="mt-0.5 shrink-0 text-red-500" size={20} />
+                <p className="text-sm leading-6 text-[var(--muted)]">
+                  Your dashboard access is currently restricted. Contact the
+                  administration team to understand the rejection and the next
+                  steps.
+                </p>
+              </div>
+            )}
+
+            {registrationStatus == null && (
+              <Link
+                to="/dealer/dashboard/complete-registration"
+                className="mt-6 inline-flex items-center justify-center rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+              >
+                Complete Registration
+              </Link>
+            )}
+
+            <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+              <Link
+                to="/"
+                className="rounded-xl border border-[var(--border)] px-6 py-3 text-sm font-semibold transition hover:bg-[var(--surface-secondary)]"
+              >
+                Visit Website
+              </Link>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-6 py-3 text-sm font-semibold text-white transition hover:bg-red-600"
+              >
+                <LogOut size={17} />
+                Logout
+              </button>
+            </div>
+          </div>
+
+          <p className="mt-6 text-center text-xs text-[var(--muted)]">
+            AutoNest Dealer Registration & Verification System
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const sidebarContent = (
     <>
+      {/* Brand */}
       <div className="flex h-20 items-center justify-between border-b border-[var(--border)] px-5">
         <Link
           to="/dealer/dashboard"
@@ -91,7 +335,7 @@ function DealerDashboardLayout() {
 
           <div>
             <h2 className="text-lg font-bold tracking-tight">AutoNest</h2>
-            <p className="text-xs text-[var(--muted)]">Dealer Portal</p>
+            <p className="text-xs text-[var(--muted)]">{portalTitle}</p>
           </div>
         </Link>
 
@@ -105,6 +349,7 @@ function DealerDashboardLayout() {
         </button>
       </div>
 
+      {/* Dealer Information */}
       <div className="border-b border-[var(--border)] p-4">
         <div className="flex items-center gap-3 rounded-xl bg-[var(--surface-secondary)] p-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-foreground)]">
@@ -113,15 +358,25 @@ function DealerDashboardLayout() {
 
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">
-              {currentDealer?.businessName || "Dealer Account"}
+              {currentDealer.businessName || "Dealer Account"}
             </p>
+
             <p className="truncate text-xs text-[var(--muted)]">
-              {currentDealer?.email || "Dealer"}
+              {currentDealer.email || "Dealer"}
             </p>
+
+            {registrationCategory && (
+              <p className="mt-1 truncate text-[10px] font-medium text-[var(--accent)]">
+                {isAuthorizedDealer
+                  ? "Authorized Dealer"
+                  : "Registered Showroom"}
+              </p>
+            )}
           </div>
         </div>
       </div>
 
+      {/* Navigation */}
       <nav className="flex-1 space-y-1 overflow-y-auto p-3">
         <p className="px-3 pb-2 pt-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--muted)]">
           Management
@@ -159,6 +414,7 @@ function DealerDashboardLayout() {
         })}
       </nav>
 
+      {/* Logout */}
       <div className="border-t border-[var(--border)] p-3">
         <button
           type="button"
@@ -208,7 +464,7 @@ function DealerDashboardLayout() {
             </button>
 
             <div>
-              <p className="text-sm font-semibold">Dealer Portal</p>
+              <p className="text-sm font-semibold">{portalTitle}</p>
               <p className="hidden text-xs text-[var(--muted)] sm:block">
                 Manage your automotive business
               </p>
