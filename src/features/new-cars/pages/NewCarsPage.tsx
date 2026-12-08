@@ -9,25 +9,79 @@ import {
 } from "lucide-react";
 
 import { newCars } from "../../../data/newCars";
+import { useNewCarStore } from "../../../store/newCarStore";
 import NewCarCard from "../components/NewCarCard";
+
+type SortOption = "latest" | "price-low" | "price-high" | "year";
+
+const budgetOptions = [
+  { label: "Under ৳30 Lac", value: "0-3000000" },
+  { label: "৳30–50 Lac", value: "3000000-5000000" },
+  { label: "৳50–80 Lac", value: "5000000-8000000" },
+  { label: "৳80 Lac–1.5 Crore", value: "8000000-15000000" },
+  { label: "Above ৳1.5 Crore", value: "15000000-999999999" },
+];
 
 function NewCarsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const storeCars = useNewCarStore((state) => state.cars);
+
   const [search, setSearch] = useState("");
+
   const [brand, setBrand] = useState(searchParams.get("brand") ?? "");
-  const [location, setLocation] = useState("");
-  const [budget, setBudget] = useState("");
-  const [sort, setSort] = useState("latest");
 
-  const brands = [...new Set(newCars.map((car) => car.brand))];
-  const locations = [...new Set(newCars.map((car) => car.location))];
+  const [location, setLocation] = useState(searchParams.get("location") ?? "");
 
+  const [minPrice, setMinPrice] = useState(searchParams.get("minPrice") ?? "");
+
+  const [maxPrice, setMaxPrice] = useState(searchParams.get("maxPrice") ?? "");
+
+  const [sort, setSort] = useState<SortOption>("latest");
+
+  // Combine static demo cars and dealer-added cars.
+  // Store cars replace demo cars if they have the same slug.
+  const allCars = useMemo(() => {
+    const carMap = new Map();
+
+    newCars.forEach((car) => {
+      carMap.set(car.slug, car);
+    });
+
+    storeCars.forEach((car) => {
+      carMap.set(car.slug, car);
+    });
+
+    return Array.from(carMap.values()).filter(
+      (car) => car.status === "available" && car.stock > 0,
+    );
+  }, [storeCars]);
+
+  // Dynamic brands and locations
+  const brands = useMemo(
+    () => [...new Set(allCars.map((car) => car.brand))].sort(),
+    [allCars],
+  );
+
+  const locations = useMemo(
+    () => [...new Set(allCars.map((car) => car.location))].sort(),
+    [allCars],
+  );
+
+  // Match existing budget dropdown selection
+  const selectedBudget = useMemo(() => {
+    return (
+      budgetOptions.find((option) => option.value === `${minPrice}-${maxPrice}`)
+        ?.value ?? ""
+    );
+  }, [minPrice, maxPrice]);
+
+  // Search, filter and sort cars
   const filteredCars = useMemo(() => {
-    let result = [...newCars];
+    let result = [...allCars];
 
     if (search.trim()) {
-      const query = search.toLowerCase();
+      const query = search.toLowerCase().trim();
 
       result = result.filter((car) =>
         `${car.title} ${car.brand} ${car.model} ${car.variant}`
@@ -44,10 +98,12 @@ function NewCarsPage() {
       result = result.filter((car) => car.location === location);
     }
 
-    if (budget) {
-      const [min, max] = budget.split("-").map(Number);
+    if (minPrice) {
+      result = result.filter((car) => car.price >= Number(minPrice));
+    }
 
-      result = result.filter((car) => car.price >= min && car.price <= max);
+    if (maxPrice) {
+      result = result.filter((car) => car.price <= Number(maxPrice));
     }
 
     if (sort === "price-low") {
@@ -64,16 +120,21 @@ function NewCarsPage() {
     }
 
     return result;
-  }, [search, brand, location, budget, sort]);
+  }, [allCars, search, brand, location, minPrice, maxPrice, sort]);
 
   const clearFilters = () => {
     setSearch("");
     setBrand("");
     setLocation("");
-    setBudget("");
+    setMinPrice("");
+    setMaxPrice("");
     setSort("latest");
     setSearchParams({});
   };
+
+  const hasActiveFilters = Boolean(
+    search || brand || location || minPrice || maxPrice,
+  );
 
   return (
     <div className="min-h-screen bg-[var(--background)]">
@@ -119,6 +180,7 @@ function NewCarsPage() {
               <h2 className="font-heading text-xl font-bold text-[var(--text)]">
                 Find Your New Car
               </h2>
+
               <p className="mt-1 text-sm text-[var(--muted)]">
                 Filter vehicles by your preferences.
               </p>
@@ -131,6 +193,7 @@ function NewCarsPage() {
             onSubmit={(event) => event.preventDefault()}
             className="grid gap-4 md:grid-cols-2 lg:grid-cols-4"
           >
+            {/* Search */}
             <div className="lg:col-span-2">
               <label
                 htmlFor="new-car-search"
@@ -152,6 +215,7 @@ function NewCarsPage() {
               </div>
             </div>
 
+            {/* Brand */}
             <div>
               <label
                 htmlFor="new-car-brand"
@@ -167,6 +231,7 @@ function NewCarsPage() {
                 className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
               >
                 <option value="">All Brands</option>
+
                 {brands.map((item) => (
                   <option key={item} value={item}>
                     {item}
@@ -175,6 +240,7 @@ function NewCarsPage() {
               </select>
             </div>
 
+            {/* Location */}
             <div>
               <label
                 htmlFor="new-car-location"
@@ -190,6 +256,7 @@ function NewCarsPage() {
                 className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
               >
                 <option value="">All Locations</option>
+
                 {locations.map((item) => (
                   <option key={item} value={item}>
                     {item}
@@ -198,6 +265,7 @@ function NewCarsPage() {
               </select>
             </div>
 
+            {/* Budget */}
             <div>
               <label
                 htmlFor="new-car-budget"
@@ -208,19 +276,34 @@ function NewCarsPage() {
 
               <select
                 id="new-car-budget"
-                value={budget}
-                onChange={(event) => setBudget(event.target.value)}
+                value={selectedBudget}
+                onChange={(event) => {
+                  const value = event.target.value;
+
+                  if (!value) {
+                    setMinPrice("");
+                    setMaxPrice("");
+                    return;
+                  }
+
+                  const [min, max] = value.split("-");
+
+                  setMinPrice(min);
+                  setMaxPrice(max);
+                }}
                 className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
               >
                 <option value="">Any Budget</option>
-                <option value="0-3000000">Under ৳30 Lac</option>
-                <option value="3000000-5000000">৳30–50 Lac</option>
-                <option value="5000000-8000000">৳50–80 Lac</option>
-                <option value="8000000-15000000">৳80 Lac–1.5 Crore</option>
-                <option value="15000000-999999999">Above ৳1.5 Crore</option>
+
+                {budgetOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </div>
 
+            {/* Sort */}
             <div>
               <label
                 htmlFor="new-car-sort"
@@ -238,7 +321,9 @@ function NewCarsPage() {
                 <select
                   id="new-car-sort"
                   value={sort}
-                  onChange={(event) => setSort(event.target.value)}
+                  onChange={(event) =>
+                    setSort(event.target.value as SortOption)
+                  }
                   className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] py-3.5 pl-9 pr-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
                 >
                   <option value="latest">Latest Listings</option>
@@ -263,11 +348,11 @@ function NewCarsPage() {
             </h2>
 
             <p className="mt-2 text-sm text-[var(--muted)]">
-              {filteredCars.length} vehicles found
+              Showing {filteredCars.length} of {allCars.length} vehicles
             </p>
           </div>
 
-          {(search || brand || location || budget || sort !== "latest") && (
+          {hasActiveFilters && (
             <button
               type="button"
               onClick={clearFilters}
@@ -301,7 +386,7 @@ function NewCarsPage() {
             <button
               type="button"
               onClick={clearFilters}
-              className="mt-6 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-foreground)]"
+              className="mt-6 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
             >
               Clear All Filters
             </button>

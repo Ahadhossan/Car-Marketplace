@@ -21,13 +21,13 @@ function UsedCarsPage() {
 
   const [search, setSearch] = useState("");
   const [brand, setBrand] = useState(searchParams.get("brand") || "");
-  const [location, setLocation] = useState("");
+  const [location, setLocation] = useState(searchParams.get("location") || "");
   const [bodyType, setBodyType] = useState(searchParams.get("bodyType") || "");
   const [condition, setCondition] = useState("");
   const [fuel, setFuel] = useState("");
   const [transmission, setTransmission] = useState("");
-  const [minPrice, setMinPrice] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
+  const [minPrice, setMinPrice] = useState(searchParams.get("minPrice") || "");
+  const [maxPrice, setMaxPrice] = useState(searchParams.get("maxPrice") || "");
   const [maxMileage, setMaxMileage] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("latest");
   const [showFilters, setShowFilters] = useState(false);

@@ -8,10 +8,14 @@ import {
   Mail,
   MessageSquare,
 } from "lucide-react";
+
 import { useBookingStore } from "../../../store/bookingStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
+import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+
 import type { NewCar } from "../../../types/newCar";
-import type { CarBooking } from "../../../types/booking";
+import type { CarBooking, BookingActorRole } from "../../../types/booking";
+
 import toast from "react-hot-toast";
 
 interface BookingFormProps {
@@ -27,10 +31,33 @@ function BookingForm({ car }: BookingFormProps) {
     (state) => state.currentCustomer,
   );
 
+  const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
+  // Dealer login থাকলে Dealer/Showroom account-কে priority দেওয়া হবে
+  const isDealerAccount = Boolean(currentDealer);
+
+  const bookedById = currentDealer?.id ?? currentCustomer?.id;
+
+  const bookedByName =
+    currentDealer?.businessName ?? currentCustomer?.fullName ?? "";
+
+  const bookedByRole: BookingActorRole | undefined = currentDealer
+    ? currentDealer.registrationCategory === "registered-showroom"
+      ? "showroom"
+      : "dealer"
+    : currentCustomer
+      ? "customer"
+      : undefined;
+
+  const accountPhone = currentDealer?.phone ?? currentCustomer?.phone ?? "";
+  const accountEmail = currentDealer?.email ?? currentCustomer?.email ?? "";
+
+  const isOwnCar = !!currentDealer && currentDealer.id === car.dealerId;
+
   const [formData, setFormData] = useState({
-    customerName: currentCustomer?.fullName ?? "",
-    phone: currentCustomer?.phone ?? "",
-    email: currentCustomer?.email ?? "",
+    customerName: bookedByName,
+    phone: accountPhone,
+    email: accountEmail,
     preferredDate: "",
     preferredTime: "",
     message: "",
@@ -87,13 +114,15 @@ function BookingForm({ car }: BookingFormProps) {
     }
 
     setErrors(newErrors);
+
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (!currentCustomer) {
+    // Login check
+    if (!bookedById || !bookedByRole) {
       toast.error("Please login to book this car.");
 
       navigate("/customer/login", {
@@ -103,32 +132,57 @@ function BookingForm({ car }: BookingFormProps) {
       return;
     }
 
+    // নিজের গাড়ি বুক করা যাবে না
+    if (isOwnCar) {
+      toast.error("You cannot book your own listed car.");
+      return;
+    }
+
+    // Car availability check
+    if (car.status !== "available" || car.stock <= 0) {
+      toast.error("This car is currently unavailable.");
+      return;
+    }
+
     if (!validateForm()) return;
 
     const booking: CarBooking = {
       id: crypto.randomUUID(),
       reference: `AN-${Date.now().toString().slice(-8)}`,
-      customerId: currentCustomer.id,
 
+      // Customer account reference
+      ...(bookedByRole === "customer" ? { customerId: bookedById } : {}),
+
+      // Who actually created this booking
+      bookedById,
+      bookedByName,
+      bookedByRole,
+
+      // Car Information
       carId: car.id,
       carSlug: car.slug,
       carTitle: car.title,
       variant: car.variant,
       price: car.price,
 
+      // Selling Dealer Information
       dealerId: car.dealerId,
       dealerName: car.dealerName,
 
+      // Booking Contact Information
       customerName: formData.customerName.trim(),
       phone: formData.phone.trim(),
       email: formData.email.trim(),
 
+      // Booking Schedule
       preferredDate: formData.preferredDate,
       preferredTime: formData.preferredTime,
       message: formData.message.trim(),
 
       status: "pending",
       createdAt: new Date().toISOString(),
+
+      carType: "new",
     };
 
     addBooking(booking);
@@ -149,10 +203,22 @@ function BookingForm({ car }: BookingFormProps) {
         <h2 className="text-xl font-semibold text-[var(--text)]">
           Your Information
         </h2>
+
         <p className="mt-1 text-sm text-[var(--muted)]">
           Your account information is automatically filled in. You can edit it
           before submitting your booking request.
         </p>
+
+        {bookedByRole && (
+          <p className="mt-2 text-xs text-[var(--accent)]">
+            Booking as:{" "}
+            {bookedByRole === "customer"
+              ? "Customer"
+              : bookedByRole === "showroom"
+                ? "Registered Showroom"
+                : "Authorized Dealer"}
+          </p>
+        )}
       </div>
 
       <div>
@@ -160,6 +226,7 @@ function BookingForm({ car }: BookingFormProps) {
           <User size={15} className="mr-2 inline" />
           Full Name
         </label>
+
         <input
           name="customerName"
           value={formData.customerName}
@@ -167,6 +234,7 @@ function BookingForm({ car }: BookingFormProps) {
           placeholder="Enter your full name"
           className={inputClass}
         />
+
         {errors.customerName && (
           <p className="mt-1 text-xs text-red-500">{errors.customerName}</p>
         )}
@@ -178,6 +246,7 @@ function BookingForm({ car }: BookingFormProps) {
             <Phone size={15} className="mr-2 inline" />
             Mobile Number
           </label>
+
           <input
             name="phone"
             value={formData.phone}
@@ -186,6 +255,7 @@ function BookingForm({ car }: BookingFormProps) {
             inputMode="numeric"
             className={inputClass}
           />
+
           {errors.phone && (
             <p className="mt-1 text-xs text-red-500">{errors.phone}</p>
           )}
@@ -196,6 +266,7 @@ function BookingForm({ car }: BookingFormProps) {
             <Mail size={15} className="mr-2 inline" />
             Email Address
           </label>
+
           <input
             name="email"
             type="email"
@@ -204,6 +275,7 @@ function BookingForm({ car }: BookingFormProps) {
             placeholder="example@email.com"
             className={inputClass}
           />
+
           {errors.email && (
             <p className="mt-1 text-xs text-red-500">{errors.email}</p>
           )}
@@ -221,6 +293,7 @@ function BookingForm({ car }: BookingFormProps) {
               <CalendarDays size={15} className="mr-2 inline" />
               Preferred Date
             </label>
+
             <input
               type="date"
               name="preferredDate"
@@ -229,6 +302,7 @@ function BookingForm({ car }: BookingFormProps) {
               onChange={handleChange}
               className={inputClass}
             />
+
             {errors.preferredDate && (
               <p className="mt-1 text-xs text-red-500">
                 {errors.preferredDate}
@@ -241,6 +315,7 @@ function BookingForm({ car }: BookingFormProps) {
               <Clock size={15} className="mr-2 inline" />
               Preferred Time
             </label>
+
             <select
               name="preferredTime"
               value={formData.preferredTime}
@@ -256,6 +331,7 @@ function BookingForm({ car }: BookingFormProps) {
               <option value="04:00 PM">04:00 PM</option>
               <option value="05:00 PM">05:00 PM</option>
             </select>
+
             {errors.preferredTime && (
               <p className="mt-1 text-xs text-red-500">
                 {errors.preferredTime}
@@ -270,6 +346,7 @@ function BookingForm({ car }: BookingFormProps) {
           <MessageSquare size={15} className="mr-2 inline" />
           Additional Message (Optional)
         </label>
+
         <textarea
           name="message"
           value={formData.message}
@@ -282,10 +359,10 @@ function BookingForm({ car }: BookingFormProps) {
 
       <button
         type="submit"
-        disabled={car.status !== "available" || car.stock <= 0}
+        disabled={car.status !== "available" || car.stock <= 0 || isOwnCar}
         className="w-full rounded-xl bg-[var(--accent)] px-6 py-3.5 font-semibold text-[var(--accent-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        Submit Booking Request
+        {isOwnCar ? "You Cannot Book Your Own Car" : "Submit Booking Request"}
       </button>
 
       <p className="text-center text-xs text-[var(--muted)]">

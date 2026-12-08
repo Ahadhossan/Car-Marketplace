@@ -7,7 +7,7 @@ import CarCard from "./CarCard";
 function FeaturedCars() {
   const featuredCars = usedCars
     .filter((car) => car.status === "available")
-    .slice(0, 6);
+    .slice(0, 3);
 
   return (
     <section className="px-5 py-20 lg:px-8">
@@ -38,7 +38,7 @@ function FeaturedCars() {
           </Link>
         </div>
 
-        {/* Car Grid */}
+        {/* Used Car Grid */}
         {featuredCars.length > 0 ? (
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {featuredCars.map((car) => (

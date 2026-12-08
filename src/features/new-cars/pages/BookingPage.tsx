@@ -1,8 +1,18 @@
 import { Link, useParams, Navigate } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, MapPin, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  MapPin,
+  ShieldCheck,
+  AlertCircle,
+} from "lucide-react";
+
 import { newCars } from "../../../data/newCars";
-import BookingForm from "../components/BookingForm";
+import { useNewCarStore } from "../../../store/newCarStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
+import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+
+import BookingForm from "../components/BookingForm";
 
 function formatPrice(price: number) {
   return `৳${price.toLocaleString("en-BD")}`;
@@ -15,7 +25,14 @@ function BookingPage() {
     (state) => state.currentCustomer,
   );
 
-  const car = newCars.find((item) => item.slug === slug);
+  const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
+  const dealerCars = useNewCarStore((state) => state.cars);
+
+  // প্রথমে Dealer-added cars, না পেলে static cars খুঁজবে
+  const car =
+    dealerCars.find((item) => item.slug === slug) ??
+    newCars.find((item) => item.slug === slug);
 
   if (!car) {
     return <Navigate to="/new-cars" replace />;
@@ -25,14 +42,56 @@ function BookingPage() {
     return <Navigate to={`/new-cars/${car.slug}`} replace />;
   }
 
-  // Require customer login before booking
-  if (!currentCustomer) {
+  // Customer, Dealer অথবা Showroom login থাকতে হবে
+  if (!currentCustomer && !currentDealer) {
     return (
       <Navigate
         to="/customer/login"
         replace
         state={{ from: `/new-cars/${car.slug}/book` }}
       />
+    );
+  }
+
+  // Dealer / Showroom নিজের গাড়ি বুক করতে পারবে না
+  const isOwnCar = !!currentDealer && currentDealer.id === car.dealerId;
+
+  if (isOwnCar) {
+    return (
+      <main className="min-h-screen bg-[var(--background)]">
+        <div className="mx-auto flex max-w-3xl flex-col items-center px-4 py-20 text-center sm:px-6">
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-amber-500/10">
+            <AlertCircle size={32} className="text-amber-500" />
+          </div>
+
+          <h1 className="mt-6 text-2xl font-bold text-[var(--text)] sm:text-3xl">
+            You Cannot Book Your Own Car
+          </h1>
+
+          <p className="mt-3 max-w-xl text-sm leading-7 text-[var(--muted)]">
+            You are logged in as the seller of this car. Dealer and showroom
+            accounts cannot book their own listed vehicles. You can still view
+            your car details and manage your listing from your dashboard.
+          </p>
+
+          <div className="mt-7 flex flex-wrap justify-center gap-3">
+            <Link
+              to={`/new-cars/${car.slug}`}
+              className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-black transition hover:opacity-90"
+            >
+              <ArrowLeft size={17} />
+              Back to Car Details
+            </Link>
+
+            <Link
+              to="/dealer/dashboard"
+              className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+            >
+              Dealer Dashboard
+            </Link>
+          </div>
+        </div>
+      </main>
     );
   }
 
