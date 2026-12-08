@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import {
   CarFront,
@@ -13,10 +13,10 @@ import {
   UserCircle,
   LayoutDashboard,
   ClipboardList,
-  PlusCircle,
-  Headset,
   UserCog,
   LogIn,
+  PlusCircle,
+  Phone,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -30,13 +30,17 @@ const navLinks = [
   { name: "New Cars", path: "/new-cars" },
   { name: "Used Cars", path: "/cars" },
   { name: "Dealers", path: "/dealers" },
+  { name: "Compare", path: "/compare" },
+  { name: "Contact", path: "/contact" },
 ];
 
 function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isLoginOpen, setIsLoginOpen] = useState(false);
 
   const navigate = useNavigate();
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Customer Authentication
   const currentCustomer = useCustomerAuthStore(
@@ -57,16 +61,37 @@ function Navbar() {
   const closeMenu = () => {
     setIsOpen(false);
     setIsProfileOpen(false);
+    setIsLoginOpen(false);
   };
 
-  // Common Login
-  const handleLogin = () => {
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsLoginOpen(false);
+        setIsProfileOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  // Login Navigation
+  const handleLogin = (accountType: "customer" | "dealer") => {
     closeMenu();
-    navigate("/customer/login");
+
+    navigate(accountType === "customer" ? "/customer/login" : "/dealer/login");
   };
 
-  // Customer: Post Your Car
-  const handlePostYourCar = () => {
+  // Sell Your Car
+  const handleSellYourCar = () => {
     closeMenu();
 
     const destination = "/sell-car/create";
@@ -78,11 +103,12 @@ function Navbar() {
 
     if (isDealer) {
       toast.error("Dealers can add new cars from their Dealer Dashboard.");
+      navigate("/dealer/dashboard");
       return;
     }
 
     navigate("/customer/login", {
-      state: { from: destination, accountType: "customer" },
+      state: { from: destination },
     });
   };
 
@@ -93,10 +119,11 @@ function Navbar() {
 
     closeMenu();
     navigate("/", { replace: true });
+    toast.success("Logged out successfully.");
   };
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `text-sm font-medium transition-colors ${
+    `relative text-sm font-semibold transition-colors duration-200 ${
       isActive
         ? "text-[var(--accent)]"
         : "text-[var(--muted)] hover:text-[var(--text)]"
@@ -108,21 +135,24 @@ function Navbar() {
       to="/wishlist"
       onClick={closeMenu}
       className={({ isActive }) =>
-        `relative flex items-center gap-2 text-sm font-medium transition-colors ${
+        `relative flex items-center gap-2 text-sm font-semibold transition-colors ${
           isActive
             ? "text-[var(--accent)]"
             : "text-[var(--muted)] hover:text-[var(--text)]"
         } ${mobile ? "w-fit" : ""}`
       }
     >
-      <Heart size={17} fill={wishlistCount > 0 ? "currentColor" : "none"} />
-      <span>Wishlist</span>
+      <span className="relative">
+        <Heart size={18} fill={wishlistCount > 0 ? "currentColor" : "none"} />
 
-      {wishlistCount > 0 && (
-        <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-          {wishlistCount > 99 ? "99+" : wishlistCount}
-        </span>
-      )}
+        {wishlistCount > 0 && (
+          <span className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
+            {wishlistCount > 99 ? "99+" : wishlistCount}
+          </span>
+        )}
+      </span>
+
+      <span>Wishlist</span>
     </NavLink>
   );
 
@@ -132,30 +162,100 @@ function Navbar() {
       to="/my-bookings"
       onClick={closeMenu}
       className={({ isActive }) =>
-        `flex items-center gap-2 text-sm font-medium transition-colors ${
+        `flex items-center gap-2 text-sm font-semibold transition-colors ${
           isActive
             ? "text-[var(--accent)]"
             : "text-[var(--muted)] hover:text-[var(--text)]"
         } ${mobile ? "w-fit" : ""}`
       }
     >
-      <ClipboardList size={17} />
+      <ClipboardList size={18} />
       <span>My Bookings</span>
     </NavLink>
   );
 
-  // Common Login Link
-  const LoginLink = ({ mobile = false }: { mobile?: boolean }) => (
-    <button
-      type="button"
-      onClick={handleLogin}
-      className={`flex items-center gap-2 text-sm font-semibold text-[var(--text)] transition-colors hover:text-[var(--accent)] ${
-        mobile ? "w-fit" : ""
-      }`}
-    >
-      <LogIn size={17} />
-      Login
-    </button>
+  // Login Dropdown
+  const LoginMenu = ({ mobile = false }: { mobile?: boolean }) => (
+    <div ref={dropdownRef} className={`relative ${mobile ? "w-full" : ""}`}>
+      <button
+        type="button"
+        onClick={() => {
+          setIsLoginOpen((prev) => !prev);
+          setIsProfileOpen(false);
+        }}
+        aria-expanded={isLoginOpen}
+        className={`flex items-center gap-2 rounded-xl text-sm font-semibold text-[var(--text)] transition hover:text-[var(--accent)] ${
+          mobile
+            ? "w-full justify-between border border-[var(--border)] p-3"
+            : "px-2 py-2"
+        }`}
+      >
+        <span className="flex items-center gap-2">
+          <LogIn size={18} />
+          Login
+        </span>
+
+        <ChevronDown
+          size={16}
+          className={`transition-transform ${isLoginOpen ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      {isLoginOpen && (
+        <div
+          className={`z-[60] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl ${
+            mobile ? "mt-2 w-full" : "absolute right-0 top-full mt-3 w-72"
+          }`}
+        >
+          <div className="px-3 py-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+              Welcome to AutoNest
+            </p>
+            <p className="mt-1 text-xs text-[var(--muted)]">
+              Select your account type
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleLogin("customer")}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-[var(--surface-secondary)]"
+          >
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-500">
+              <UserRound size={20} />
+            </span>
+
+            <span className="flex-1">
+              <span className="block text-sm font-semibold text-[var(--text)]">
+                Customer Login
+              </span>
+              <span className="block text-xs text-[var(--muted)]">
+                Buy and book your favorite cars
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleLogin("dealer")}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-[var(--surface-secondary)]"
+          >
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-500/10 text-purple-500">
+              <Store size={20} />
+            </span>
+
+            <span className="flex-1">
+              <span className="block text-sm font-semibold text-[var(--text)]">
+                Dealer / Showroom
+              </span>
+              <span className="block text-xs text-[var(--muted)]">
+                Manage your dealership
+              </span>
+            </span>
+          </button>
+        </div>
+      )}
+    </div>
   );
 
   // Customer / Dealer Profile Menu
@@ -169,10 +269,13 @@ function Navbar() {
       : currentCustomer?.email;
 
     return (
-      <div className={`relative ${mobile ? "w-full" : ""}`}>
+      <div ref={dropdownRef} className={`relative ${mobile ? "w-full" : ""}`}>
         <button
           type="button"
-          onClick={() => setIsProfileOpen((prev) => !prev)}
+          onClick={() => {
+            setIsProfileOpen((prev) => !prev);
+            setIsLoginOpen(false);
+          }}
           className={`flex items-center gap-2 rounded-xl border border-[var(--border)] p-2 text-[var(--text)] transition hover:bg-[var(--surface-secondary)] ${
             mobile ? "w-full justify-between" : ""
           }`}
@@ -185,7 +288,9 @@ function Navbar() {
             </span>
 
             {mobile && (
-              <span className="text-sm font-semibold">{profileName}</span>
+              <span className="text-sm font-semibold">
+                {profileName || "My Account"}
+              </span>
             )}
           </span>
 
@@ -199,34 +304,32 @@ function Navbar() {
 
         {isProfileOpen && (
           <div
-            className={`z-50 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-xl ${
+            className={`z-[60] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl ${
               mobile ? "mt-3 w-full" : "absolute right-0 top-full mt-3 w-64"
             }`}
           >
-            {!mobile && (
-              <div className="border-b border-[var(--border)] px-3 py-3">
-                <p className="truncate text-sm font-bold text-[var(--text)]">
-                  {profileName}
-                </p>
+            <div className="border-b border-[var(--border)] px-3 py-3">
+              <p className="truncate text-sm font-bold text-[var(--text)]">
+                {profileName}
+              </p>
 
-                <p className="truncate text-xs text-[var(--muted)]">
-                  {profileEmail}
-                </p>
+              <p className="truncate text-xs text-[var(--muted)]">
+                {profileEmail}
+              </p>
 
-                <span className="mt-2 inline-flex rounded-full bg-[var(--accent)]/10 px-2 py-1 text-[10px] font-semibold text-[var(--accent)]">
-                  {isDealer ? "Dealer Account" : "Customer Account"}
-                </span>
-              </div>
-            )}
+              <span className="mt-2 inline-flex rounded-full bg-[var(--accent)]/10 px-2 py-1 text-[10px] font-semibold text-[var(--accent)]">
+                {isDealer ? "Dealer Account" : "Customer Account"}
+              </span>
+            </div>
 
-            <div className="flex flex-col gap-1 py-1">
+            <div className="flex flex-col gap-1 py-2">
               {isCustomer && (
                 <NavLink
                   to="/account"
                   onClick={closeMenu}
                   className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
                 >
-                  <UserCircle size={17} />
+                  <UserCircle size={18} />
                   My Account
                 </NavLink>
               )}
@@ -238,44 +341,8 @@ function Navbar() {
                     onClick={closeMenu}
                     className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
                   >
-                    <LayoutDashboard size={17} />
+                    <LayoutDashboard size={18} />
                     Dealer Dashboard
-                  </NavLink>
-
-                  <NavLink
-                    to="/dealer/dashboard/add-car"
-                    onClick={closeMenu}
-                    className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
-                  >
-                    <PlusCircle size={17} />
-                    Add New Car
-                  </NavLink>
-
-                  <NavLink
-                    to="/dealer/dashboard/inventory"
-                    onClick={closeMenu}
-                    className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
-                  >
-                    <CarFront size={17} />
-                    Inventory
-                  </NavLink>
-
-                  <NavLink
-                    to="/dealer/dashboard/inquiries"
-                    onClick={closeMenu}
-                    className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
-                  >
-                    <Headset size={17} />
-                    Inquiries
-                  </NavLink>
-
-                  <NavLink
-                    to="/dealer/dashboard/test-drives"
-                    onClick={closeMenu}
-                    className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
-                  >
-                    <ClipboardList size={17} />
-                    Test Drives
                   </NavLink>
 
                   <NavLink
@@ -283,7 +350,7 @@ function Navbar() {
                     onClick={closeMenu}
                     className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
                   >
-                    <UserCog size={17} />
+                    <UserCog size={18} />
                     Dealer Profile
                   </NavLink>
                 </>
@@ -294,18 +361,18 @@ function Navbar() {
                 onClick={closeMenu}
                 className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
               >
-                <GitCompareArrows size={17} />
+                <GitCompareArrows size={18} />
                 Compare Cars
               </NavLink>
             </div>
 
-            <div className="border-t border-[var(--border)] pt-1">
+            <div className="border-t border-[var(--border)] pt-2">
               <button
                 type="button"
                 onClick={handleLogout}
                 className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/10"
               >
-                <LogOut size={17} />
+                <LogOut size={18} />
                 Logout
               </button>
             </div>
@@ -317,9 +384,13 @@ function Navbar() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-[var(--border)] bg-[var(--background)]/90 backdrop-blur-xl">
-      <nav className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 lg:px-8">
+      <nav className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3.5 lg:px-8">
         {/* Logo */}
-        <Link to="/" className="flex shrink-0 items-center gap-2">
+        <Link
+          to="/"
+          onClick={closeMenu}
+          className="flex shrink-0 items-center gap-2"
+        >
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)]">
             <CarFront size={24} strokeWidth={2.5} />
           </div>
@@ -330,46 +401,41 @@ function Navbar() {
         </Link>
 
         {/* Desktop Navigation */}
-        <div className="hidden items-center gap-7 lg:flex">
+        <div className="hidden items-center gap-5 xl:flex">
           {navLinks.map((link) => (
             <NavLink key={link.path} to={link.path} className={navLinkClass}>
               {link.name}
             </NavLink>
           ))}
-
-          <WishlistLink />
-
-          {isCustomer && <MyBookingsLink />}
         </div>
 
         {/* Desktop Actions */}
-        <div className="hidden items-center gap-4 md:flex">
+        <div className="hidden items-center gap-3 md:flex">
+          <WishlistLink />
+
           <ThemeToggle />
 
-          {!isLoggedIn ? (
-            <LoginLink />
-          ) : (
-            <>
-              {isCustomer && (
-                <button
-                  type="button"
-                  onClick={handlePostYourCar}
-                  className="rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-85"
-                >
-                  Post Your Car
-                </button>
-              )}
+          {!isLoggedIn ? <LoginMenu /> : <ProfileMenu />}
 
-              <ProfileMenu />
-            </>
-          )}
+          <button
+            type="button"
+            onClick={handleSellYourCar}
+            className="flex items-center gap-2 whitespace-nowrap rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[var(--accent-foreground)] shadow-sm transition hover:-translate-y-0.5 hover:opacity-90"
+          >
+            <PlusCircle size={17} />
+            Sell Your Car
+          </button>
         </div>
 
         {/* Mobile Menu Button */}
         <button
           type="button"
-          onClick={() => setIsOpen(!isOpen)}
-          className="rounded-lg p-2 text-[var(--text)] hover:bg-[var(--hover)] lg:hidden"
+          onClick={() => {
+            setIsOpen((prev) => !prev);
+            setIsLoginOpen(false);
+            setIsProfileOpen(false);
+          }}
+          className="rounded-xl p-2 text-[var(--text)] transition hover:bg-[var(--surface-secondary)] lg:hidden"
           aria-label={isOpen ? "Close menu" : "Open menu"}
           aria-expanded={isOpen}
         >
@@ -379,46 +445,47 @@ function Navbar() {
 
       {/* Mobile Navigation */}
       {isOpen && (
-        <div className="border-t border-[var(--border)] bg-[var(--surface)] px-5 py-5 lg:hidden">
+        <div className="max-h-[calc(100dvh-72px)] overflow-y-auto border-t border-[var(--border)] bg-[var(--surface)] px-5 py-5 lg:hidden">
           <div className="flex flex-col gap-5">
-            {navLinks.map((link) => (
-              <NavLink
-                key={link.path}
-                to={link.path}
-                onClick={closeMenu}
-                className={navLinkClass}
-              >
-                {link.name}
-              </NavLink>
-            ))}
-
-            <WishlistLink mobile />
-
-            {isCustomer && <MyBookingsLink mobile />}
-
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-[var(--muted)]">Appearance</span>
-              <ThemeToggle />
+            {/* Main Links */}
+            <div className="flex flex-col gap-5">
+              {navLinks.map((link) => (
+                <NavLink
+                  key={link.path}
+                  to={link.path}
+                  onClick={closeMenu}
+                  className={navLinkClass}
+                >
+                  {link.name}
+                </NavLink>
+              ))}
             </div>
 
             <div className="flex flex-col gap-4 border-t border-[var(--border)] pt-4">
-              {!isLoggedIn ? (
-                <LoginLink mobile />
-              ) : (
-                <>
-                  {isCustomer && (
-                    <button
-                      type="button"
-                      onClick={handlePostYourCar}
-                      className="rounded-xl bg-[var(--accent)] px-5 py-3 text-center text-sm font-bold text-[var(--accent-foreground)]"
-                    >
-                      Post Your Car
-                    </button>
-                  )}
+              <WishlistLink mobile />
 
-                  <ProfileMenu mobile />
-                </>
-              )}
+              {isCustomer && <MyBookingsLink mobile />}
+
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-[var(--muted)]">
+                  Appearance
+                </span>
+                <ThemeToggle />
+              </div>
+            </div>
+
+            {/* Account Actions */}
+            <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4">
+              {!isLoggedIn ? <LoginMenu mobile /> : <ProfileMenu mobile />}
+
+              <button
+                type="button"
+                onClick={handleSellYourCar}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
+              >
+                <PlusCircle size={18} />
+                Sell Your Car
+              </button>
             </div>
           </div>
         </div>
