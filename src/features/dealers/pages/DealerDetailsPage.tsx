@@ -13,17 +13,151 @@ import {
   Clock,
   Award,
   ExternalLink,
-  FastForward,
+  FastForwardIcon,
 } from "lucide-react";
 
-import { dealers } from "../../../data/dealers";
+import { dealers as demoDealers } from "../../../data/dealers";
 import { newCars } from "../../../data/newCars";
+import { useDealerAuthStore } from "../../../store/dealerAuthStore";
 import NewCarCard from "../../new-cars/components/NewCarCard";
+
+interface DealerProfile {
+  id: string;
+  slug: string;
+  name: string;
+  type: "authorized-dealer" | "registered-showroom";
+  logo: string;
+  coverImage: string;
+  description: string;
+  location: string;
+  address: string;
+  phone: string;
+  email: string;
+  website?: string;
+  verified: boolean;
+  joinedAt: string;
+  establishedYear?: number;
+  businessHours?: {
+    days: string;
+    hours: string;
+  };
+  specialties: string[];
+  totalCarsSold?: number;
+  socialLinks?: {
+    facebook?: string;
+    instagram?: string;
+    youtube?: string;
+  };
+  isDemo: boolean;
+}
+
+const slugify = (value: string) =>
+  value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+const getLocationFromAddress = (address: string) => {
+  const parts = address.split(",").map((part) => part.trim());
+
+  return parts.length >= 3 ? parts[1] : parts[0] || "Bangladesh";
+};
+
+const isImageUrl = (value: string) =>
+  value.startsWith("http://") ||
+  value.startsWith("https://") ||
+  value.startsWith("data:") ||
+  value.startsWith("/");
+
+const formatJoinedDate = (dateValue: string) => {
+  const date = new Date(dateValue);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Not available";
+  }
+
+  return date.toLocaleDateString("en-BD", {
+    month: "long",
+    year: "numeric",
+  });
+};
 
 export default function DealerDetailsPage() {
   const { slug } = useParams<{ slug: string }>();
 
-  const dealer = dealers.find((item) => item.slug === slug);
+  const registeredDealers = useDealerAuthStore((state) => state.dealers);
+
+  // Find existing demo dealer or showroom.
+  const demoDealer = demoDealers.find((item) => item.slug === slug);
+
+  // Support both full-ID and legacy short-ID profile URLs.
+  const registeredDealer = registeredDealers.find((item) => {
+    const businessSlug = slugify(item.businessName);
+    const fullIdSlug = `${businessSlug}-${item.id}`;
+    const shortId = item.id.replace(/^dealer-/, "");
+    const shortIdSlug = `${businessSlug}-${shortId}`;
+
+    return (
+      (slug === fullIdSlug || slug === shortIdSlug) &&
+      item.registrationCompletedAt &&
+      (item.registrationCategory === "authorized-dealer" ||
+        item.registrationCategory === "registered-showroom") &&
+      item.registrationStatus === "approved" &&
+      (item.accountStatus ?? "active") === "active"
+    );
+  });
+
+  // Normalize both demo and registered business data.
+  const dealer: DealerProfile | undefined = demoDealer
+    ? {
+        id: demoDealer.id,
+        slug: demoDealer.slug,
+        name: demoDealer.name,
+        type: demoDealer.type,
+        logo: demoDealer.logo,
+        coverImage: demoDealer.coverImage,
+        description: demoDealer.description,
+        location: demoDealer.location,
+        address: demoDealer.address,
+        phone: demoDealer.phone,
+        email: demoDealer.email,
+        website: demoDealer.website,
+        verified: demoDealer.verified,
+        joinedAt: demoDealer.joinedAt,
+        establishedYear: demoDealer.establishedYear,
+        businessHours: demoDealer.businessHours,
+        specialties: demoDealer.specialties,
+        totalCarsSold: demoDealer.totalCarsSold,
+        socialLinks: demoDealer.socialLinks,
+        isDemo: true,
+      }
+    : registeredDealer
+      ? {
+          id: registeredDealer.id,
+          slug: slug || "",
+          name: registeredDealer.businessName,
+          type:
+            registeredDealer.registrationCategory === "authorized-dealer"
+              ? "authorized-dealer"
+              : "registered-showroom",
+          logo: registeredDealer.logo || "",
+          coverImage:
+            registeredDealer.coverImage ||
+            "https://images.unsplash.com/photo-1486262715619-67b85e0b08d3?auto=format&fit=crop&w=1600&q=85",
+          description:
+            registeredDealer.description ||
+            "Welcome to our business profile. Contact us for vehicle details, availability and services.",
+          location: getLocationFromAddress(registeredDealer.address),
+          address: registeredDealer.address,
+          phone: registeredDealer.phone,
+          email: registeredDealer.email,
+          verified: true,
+          joinedAt: registeredDealer.createdAt,
+          specialties: registeredDealer.specialties || [],
+          isDemo: false,
+        }
+      : undefined;
 
   if (!dealer) {
     return (
@@ -31,11 +165,11 @@ export default function DealerDetailsPage() {
         <Store size={48} className="mx-auto mb-5 text-[var(--muted)]" />
 
         <h1 className="text-2xl font-bold text-[var(--text)]">
-          Dealer Not Found
+          Business Profile Not Found
         </h1>
 
         <p className="mt-2 text-[var(--muted)]">
-          This dealer profile is not available.
+          This dealer or showroom profile is not available.
         </p>
 
         <Link
@@ -49,19 +183,19 @@ export default function DealerDetailsPage() {
     );
   }
 
+  const isShowroom = dealer.type === "registered-showroom";
+  const directoryPath = isShowroom ? "/showrooms" : "/dealers";
+  const businessType = isShowroom ? "Registered Showroom" : "Authorized Dealer";
+
   const dealerCars = newCars.filter((car) => car.dealerId === dealer.id);
 
   const availableCars = dealerCars.filter((car) => car.status === "available");
 
-  const joinedDate = new Date(dealer.joinedAt).toLocaleDateString("en-BD", {
-    month: "long",
-    year: "numeric",
-  });
+  const joinedDate = formatJoinedDate(dealer.joinedAt);
 
-  const yearsInBusiness = Math.max(
-    0,
-    new Date().getFullYear() - dealer.establishedYear,
-  );
+  const yearsInBusiness = dealer.establishedYear
+    ? Math.max(0, new Date().getFullYear() - dealer.establishedYear)
+    : null;
 
   const stats = [
     {
@@ -72,17 +206,17 @@ export default function DealerDetailsPage() {
     {
       icon: Award,
       label: "Cars Sold",
-      value: dealer.totalCarsSold,
+      value: dealer.totalCarsSold ?? "Not available",
     },
     {
       icon: CalendarDays,
       label: "Years in Business",
-      value: yearsInBusiness,
+      value: yearsInBusiness !== null ? yearsInBusiness : "Not available",
     },
     {
       icon: ShieldCheck,
-      label: "Dealer Status",
-      value: dealer.verified ? "Verified" : "Unverified",
+      label: "Account Status",
+      value: dealer.verified ? "Approved" : "Unverified",
     },
   ];
 
@@ -90,17 +224,17 @@ export default function DealerDetailsPage() {
     {
       name: "Facebook",
       url: dealer.socialLinks?.facebook,
-      icon: FastForward,
+      icon: FastForwardIcon,
     },
     {
       name: "Instagram",
       url: dealer.socialLinks?.instagram,
-      icon: FastForward,
+      icon: FastForwardIcon,
     },
     {
       name: "YouTube",
       url: dealer.socialLinks?.youtube,
-      icon: FastForward,
+      icon: FastForwardIcon,
     },
   ].filter((item) => item.url);
 
@@ -112,23 +246,27 @@ export default function DealerDetailsPage() {
           <Link to="/" className="hover:text-[var(--accent)]">
             Home
           </Link>
+
           <span>/</span>
-          <Link to="/dealers" className="hover:text-[var(--accent)]">
-            Dealers
+
+          <Link to={directoryPath} className="hover:text-[var(--accent)]">
+            {isShowroom ? "Showrooms" : "Dealers"}
           </Link>
+
           <span>/</span>
+
           <span className="text-[var(--text)]">{dealer.name}</span>
         </div>
 
         <Link
-          to="/dealers"
+          to={directoryPath}
           className="mb-6 inline-flex items-center gap-2 text-sm text-[var(--muted)] transition hover:text-[var(--accent)]"
         >
           <ArrowLeft size={17} />
-          Back to Dealers
+          Back to {isShowroom ? "Showrooms" : "Dealers"}
         </Link>
 
-        {/* Cover */}
+        {/* Cover and Profile */}
         <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
           <div className="relative h-52 sm:h-72">
             <img
@@ -140,8 +278,16 @@ export default function DealerDetailsPage() {
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
 
             <div className="absolute bottom-5 left-5 right-5 flex flex-wrap items-end gap-4 sm:bottom-7 sm:left-7">
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-white/20 bg-white text-xl font-black text-gray-900 shadow-xl sm:h-24 sm:w-24 sm:text-3xl">
-                {dealer.logo}
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/20 bg-white text-xl font-black text-gray-900 shadow-xl sm:h-24 sm:w-24 sm:text-3xl">
+                {dealer.logo && isImageUrl(dealer.logo) ? (
+                  <img
+                    src={dealer.logo}
+                    alt={`${dealer.name} logo`}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  dealer.logo || dealer.name.slice(0, 2).toUpperCase()
+                )}
               </div>
 
               <div className="min-w-0 flex-1">
@@ -155,11 +301,7 @@ export default function DealerDetailsPage() {
                   )}
                 </div>
 
-                <p className="mt-1 text-sm text-white/75">
-                  {dealer.type === "authorized-dealer"
-                    ? "Authorized Dealer"
-                    : "Registered Showroom"}
-                </p>
+                <p className="mt-1 text-sm text-white/75">{businessType}</p>
 
                 <div className="mt-2 flex items-center gap-2 text-sm text-white/80">
                   <MapPin size={15} />
@@ -169,7 +311,7 @@ export default function DealerDetailsPage() {
 
               {dealer.verified && (
                 <span className="rounded-full bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-300">
-                  Verified Dealer
+                  {dealer.isDemo ? "Verified Business" : "Admin Approved"}
                 </span>
               )}
             </div>
@@ -188,6 +330,7 @@ export default function DealerDetailsPage() {
 
                   <div>
                     <p className="text-xs text-[var(--muted)]">{stat.label}</p>
+
                     <p className="mt-1 text-sm font-bold text-[var(--text)]">
                       {stat.value}
                     </p>
@@ -205,6 +348,7 @@ export default function DealerDetailsPage() {
             <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
               <div className="flex items-center gap-2">
                 <Store size={20} className="text-[var(--accent)]" />
+
                 <h2 className="text-xl font-bold text-[var(--text)]">
                   About {dealer.name}
                 </h2>
@@ -217,13 +361,15 @@ export default function DealerDetailsPage() {
               <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="rounded-xl bg-[var(--surface-secondary)] p-4">
                   <p className="text-xs text-[var(--muted)]">Established</p>
+
                   <p className="mt-1 font-bold text-[var(--text)]">
-                    {dealer.establishedYear}
+                    {dealer.establishedYear ?? "Not provided"}
                   </p>
                 </div>
 
                 <div className="rounded-xl bg-[var(--surface-secondary)] p-4">
                   <p className="text-xs text-[var(--muted)]">Joined AutoNest</p>
+
                   <p className="mt-1 font-bold text-[var(--text)]">
                     {joinedDate}
                   </p>
@@ -233,7 +379,9 @@ export default function DealerDetailsPage() {
               {dealer.verified && (
                 <div className="mt-5 inline-flex items-center gap-2 rounded-xl bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-500">
                   <ShieldCheck size={18} />
-                  Verified Dealer on AutoNest
+                  {dealer.isDemo
+                    ? "Verified Business on AutoNest"
+                    : "Approved Business on AutoNest"}
                 </div>
               )}
             </section>
@@ -245,25 +393,32 @@ export default function DealerDetailsPage() {
               </h2>
 
               <p className="mt-2 text-sm text-[var(--muted)]">
-                Vehicle categories and brands offered by this showroom.
+                Vehicle categories and brands offered by this business.
               </p>
 
-              <div className="mt-5 flex flex-wrap gap-2">
-                {dealer.specialties.map((specialty) => (
-                  <span
-                    key={specialty}
-                    className="rounded-full border border-[var(--border)] bg-[var(--surface-secondary)] px-4 py-2 text-sm font-medium text-[var(--text)]"
-                  >
-                    {specialty}
-                  </span>
-                ))}
-              </div>
+              {dealer.specialties.length > 0 ? (
+                <div className="mt-5 flex flex-wrap gap-2">
+                  {dealer.specialties.map((specialty) => (
+                    <span
+                      key={specialty}
+                      className="rounded-full border border-[var(--border)] bg-[var(--surface-secondary)] px-4 py-2 text-sm font-medium text-[var(--text)]"
+                    >
+                      {specialty}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-5 text-sm text-[var(--muted)]">
+                  No specialties have been added yet.
+                </p>
+              )}
             </section>
 
             {/* Business Hours */}
             <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
               <div className="flex items-center gap-2">
                 <Clock size={20} className="text-[var(--accent)]" />
+
                 <h2 className="text-xl font-bold text-[var(--text)]">
                   Business Hours
                 </h2>
@@ -271,10 +426,11 @@ export default function DealerDetailsPage() {
 
               <div className="mt-5 flex flex-wrap justify-between gap-3 rounded-xl bg-[var(--surface-secondary)] p-4">
                 <span className="text-sm text-[var(--muted)]">
-                  {dealer.businessHours.days}
+                  {dealer.businessHours?.days || "Business hours"}
                 </span>
+
                 <span className="text-sm font-semibold text-[var(--text)]">
-                  {dealer.businessHours.hours}
+                  {dealer.businessHours?.hours || "Please contact the business"}
                 </span>
               </div>
             </section>
@@ -284,8 +440,9 @@ export default function DealerDetailsPage() {
               <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h2 className="text-2xl font-bold text-[var(--text)]">
-                    Dealer Inventory
+                    {isShowroom ? "Showroom Inventory" : "Dealer Inventory"}
                   </h2>
+
                   <p className="mt-1 text-sm text-[var(--muted)]">
                     Explore vehicles listed by {dealer.name}
                   </p>
@@ -308,11 +465,13 @@ export default function DealerDetailsPage() {
                     size={40}
                     className="mx-auto mb-4 text-[var(--muted)]"
                   />
+
                   <h3 className="font-semibold text-[var(--text)]">
                     No Available Cars
                   </h3>
+
                   <p className="mt-2 text-sm text-[var(--muted)]">
-                    This dealer currently has no available vehicles.
+                    This business currently has no available vehicles.
                   </p>
                 </div>
               )}
@@ -323,11 +482,11 @@ export default function DealerDetailsPage() {
           <aside className="space-y-5">
             <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 lg:sticky lg:top-24">
               <h3 className="text-lg font-bold text-[var(--text)]">
-                Dealer Contact
+                {isShowroom ? "Showroom Contact" : "Dealer Contact"}
               </h3>
 
               <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-                Contact the showroom for vehicle details, availability and
+                Contact the business for vehicle details, availability and
                 booking information.
               </p>
 
@@ -337,8 +496,10 @@ export default function DealerDetailsPage() {
                     size={18}
                     className="mt-1 shrink-0 text-[var(--accent)]"
                   />
+
                   <div>
                     <p className="text-xs text-[var(--muted)]">Address</p>
+
                     <p className="mt-1 text-sm font-medium leading-6 text-[var(--text)]">
                       {dealer.address}
                     </p>
@@ -347,8 +508,10 @@ export default function DealerDetailsPage() {
 
                 <div className="flex gap-3">
                   <Phone size={18} className="shrink-0 text-[var(--accent)]" />
+
                   <div>
                     <p className="text-xs text-[var(--muted)]">Phone</p>
+
                     <a
                       href={`tel:${dealer.phone}`}
                       className="mt-1 block text-sm font-medium text-[var(--text)] hover:text-[var(--accent)]"
@@ -358,18 +521,22 @@ export default function DealerDetailsPage() {
                   </div>
                 </div>
 
-                <div className="flex gap-3">
-                  <Mail size={18} className="shrink-0 text-[var(--accent)]" />
-                  <div className="min-w-0">
-                    <p className="text-xs text-[var(--muted)]">Email</p>
-                    <a
-                      href={`mailto:${dealer.email}`}
-                      className="mt-1 block break-all text-sm font-medium text-[var(--text)] hover:text-[var(--accent)]"
-                    >
-                      {dealer.email}
-                    </a>
+                {dealer.email && (
+                  <div className="flex gap-3">
+                    <Mail size={18} className="shrink-0 text-[var(--accent)]" />
+
+                    <div className="min-w-0">
+                      <p className="text-xs text-[var(--muted)]">Email</p>
+
+                      <a
+                        href={`mailto:${dealer.email}`}
+                        className="mt-1 block break-all text-sm font-medium text-[var(--text)] hover:text-[var(--accent)]"
+                      >
+                        {dealer.email}
+                      </a>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {dealer.website && (
                   <div className="flex gap-3">
@@ -377,8 +544,10 @@ export default function DealerDetailsPage() {
                       size={18}
                       className="shrink-0 text-[var(--accent)]"
                     />
+
                     <div className="min-w-0">
                       <p className="text-xs text-[var(--muted)]">Website</p>
+
                       <a
                         href={dealer.website}
                         target="_blank"
@@ -398,7 +567,7 @@ export default function DealerDetailsPage() {
                 className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
               >
                 <Phone size={18} />
-                Call Dealer
+                Call {isShowroom ? "Showroom" : "Dealer"}
               </a>
 
               <a
@@ -413,7 +582,7 @@ export default function DealerDetailsPage() {
               {socialLinks.length > 0 && (
                 <div className="mt-6 border-t border-[var(--border)] pt-5">
                   <p className="mb-3 text-sm font-semibold text-[var(--text)]">
-                    Follow Dealer
+                    Follow {isShowroom ? "Showroom" : "Dealer"}
                   </p>
 
                   <div className="flex flex-wrap gap-3">

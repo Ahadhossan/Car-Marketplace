@@ -66,6 +66,8 @@ function HomePage() {
             </p>
 
             {/* Action Buttons */}
+
+            {/* Action Buttons */}
             <div className="mt-9 flex flex-wrap items-center gap-4">
               <Link
                 to="/new-cars"
@@ -84,6 +86,18 @@ function HomePage() {
                 className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/5 px-6 py-4 text-sm font-bold text-white backdrop-blur-md transition duration-300 hover:-translate-y-1 hover:border-[#B7F36B] hover:text-[#B7F36B]"
               >
                 Explore Used Cars
+              </Link>
+
+              <Link
+                to="/sell-car"
+                className="group inline-flex items-center gap-2 rounded-xl border border-[#B7F36B]/50 bg-[#B7F36B]/10 px-6 py-4 text-sm font-bold text-[#B7F36B] backdrop-blur-md transition duration-300 hover:-translate-y-1 hover:bg-[#B7F36B] hover:text-[#101214]"
+              >
+                <Store size={19} />
+                Sell Your Car
+                <ArrowRight
+                  size={18}
+                  className="transition-transform group-hover:translate-x-1"
+                />
               </Link>
             </div>
 

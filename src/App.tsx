@@ -12,6 +12,7 @@ import NewCarDetailsPage from "./features/new-cars/pages/NewCarDetailsPage";
 
 import DealerDetailsPage from "./features/dealers/pages/DealerDetailsPage";
 import DealersPage from "./features/dealers/pages/DealersPage";
+import ShowroomsPage from "./features/dealers/pages/ShowroomsPage";
 
 import BookingPage from "./features/new-cars/pages/BookingPage";
 import BookingConfirmationPage from "./features/new-cars/pages/BookingConfirmationPage";
@@ -106,9 +107,10 @@ function App() {
           <Route path="/cars" element={<UsedCarsPage />} />
           <Route path="/cars/:slug" element={<UsedCarDetailsPage />} />
 
-          {/* Dealer Directory */}
+          {/* Dealer and Showroom Directory */}
           <Route path="/dealers" element={<DealersPage />} />
           <Route path="/dealers/:slug" element={<DealerDetailsPage />} />
+          <Route path="/showrooms" element={<ShowroomsPage />} />
 
           {/* Customer Authentication */}
           <Route path="/customer/login" element={<CustomerLoginPage />} />
