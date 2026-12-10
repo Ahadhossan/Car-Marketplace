@@ -29,18 +29,41 @@ export const useUsedCarStore = create<UsedCarState>()(
       cars: [],
       deletedCars: [],
 
+      // Add Car (Prevent Duplicate IDs)
       addCar: (car) =>
-        set((state) => ({
-          cars: [car, ...state.cars],
-        })),
+        set((state) => {
+          if (!car.id.trim()) return state;
 
+          const activeExists = state.cars.some(
+            (existingCar) => existingCar.id === car.id,
+          );
+
+          const deletedExists = state.deletedCars.some(
+            (item) => item.car.id === car.id,
+          );
+
+          if (activeExists || deletedExists) return state;
+
+          return {
+            cars: [car, ...state.cars],
+          };
+        }),
+
+      // Update Car
       updateCar: (id, updatedData) =>
         set((state) => ({
           cars: state.cars.map((car) =>
-            car.id === id ? { ...car, ...updatedData, id: car.id } : car,
+            car.id === id
+              ? {
+                  ...car,
+                  ...updatedData,
+                  id: car.id,
+                }
+              : car,
           ),
         })),
 
+      // Soft Delete Car
       deleteCar: (id) =>
         set((state) => {
           const car = state.cars.find((item) => item.id === id);
@@ -50,12 +73,16 @@ export const useUsedCarStore = create<UsedCarState>()(
           return {
             cars: state.cars.filter((item) => item.id !== id),
             deletedCars: [
-              { car, deletedAt: new Date().toISOString() },
+              {
+                car,
+                deletedAt: new Date().toISOString(),
+              },
               ...state.deletedCars,
             ],
           };
         }),
 
+      // Restore Deleted Car
       restoreCar: (id) =>
         set((state) => {
           const deletedItem = state.deletedCars.find(
@@ -64,22 +91,30 @@ export const useUsedCarStore = create<UsedCarState>()(
 
           if (!deletedItem) return state;
 
+          const alreadyExists = state.cars.some((car) => car.id === id);
+
+          if (alreadyExists) return state;
+
           return {
             deletedCars: state.deletedCars.filter((item) => item.car.id !== id),
             cars: [deletedItem.car, ...state.cars],
           };
         }),
 
+      // Permanently Delete Car
       permanentlyDeleteCar: (id) =>
         set((state) => ({
           deletedCars: state.deletedCars.filter((item) => item.car.id !== id),
         })),
 
+      // Get Car By ID
       getCarById: (id) => get().cars.find((car) => car.id === id),
 
+      // Get Cars By Seller ID
       getCarsBySellerId: (sellerId) =>
         get().cars.filter((car) => car.sellerId === sellerId),
 
+      // Get Deleted Cars By Seller ID
       getDeletedCarsBySellerId: (sellerId) =>
         get().deletedCars.filter((item) => item.car.sellerId === sellerId),
     }),

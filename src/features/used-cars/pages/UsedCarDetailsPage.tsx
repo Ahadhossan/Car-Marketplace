@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -15,20 +15,120 @@ import {
   ShieldCheck,
   UserRound,
 } from "lucide-react";
+
 import CarPartsExplorer from "../components/CarPartsExplorer";
 import CarFeatureStory from "../components/CarFeatureStory";
 import { usedCars } from "../../../data/usedCars";
 import CarImageGallery from "../../../components/common/CarImageGallery";
+import { useRecentlyViewedStore } from "../../../store/recentlyViewedStore";
+import { useUsedCarStore } from "../../../store/usedCarStore";
 
+import type { UsedCar } from "../../../types/usedCar";
+
+// Bangladesh Taka formatting
 function formatPrice(price: number) {
   return `৳ ${price.toLocaleString("en-BD")}`;
 }
 
-function UsedCarDetailsPage() {
-  const { slug } = useParams();
-  const car = usedCars.find((item) => item.slug === slug);
+// Bangladesh location formatting
+function formatLocation(car: UsedCar) {
+  const details = car.locationDetails;
 
-  const [activeImage, setActiveImage] = useState(0);
+  if (details) {
+    const parts = [
+      details.area,
+      details.city,
+      details.district,
+      details.division,
+    ].filter(Boolean);
+
+    const uniqueParts = [...new Set(parts)];
+
+    return [...uniqueParts, "Bangladesh"].join(", ");
+  }
+
+  const fallbackLocation = car.address || car.location;
+
+  if (!fallbackLocation) {
+    return "Location not provided";
+  }
+
+  return /bangladesh/i.test(fallbackLocation)
+    ? fallbackLocation
+    : `${fallbackLocation}, Bangladesh`;
+}
+
+// Validate and normalize Bangladesh mobile numbers
+function normalizeBangladeshPhone(phone: string) {
+  const digits = phone.trim().replace(/\D/g, "");
+
+  if (!digits) return "";
+
+  // Support international dialing prefix: 00880
+  const normalizedDigits = digits.startsWith("00") ? digits.slice(2) : digits;
+
+  // International format: 8801XXXXXXXXX
+  if (normalizedDigits.startsWith("880")) {
+    return /^8801[3-9]\d{8}$/.test(normalizedDigits)
+      ? `+${normalizedDigits}`
+      : "";
+  }
+
+  // Local Bangladesh format: 01XXXXXXXXX
+  if (/^01[3-9]\d{8}$/.test(normalizedDigits)) {
+    return `+88${normalizedDigits}`;
+  }
+
+  return "";
+}
+
+// Listing status label
+function getStatusLabel(status: UsedCar["status"]) {
+  switch (status) {
+    case "available":
+      return "Available";
+    case "pending":
+      return "Pending";
+    case "sold":
+      return "Sold";
+    default:
+      return status;
+  }
+}
+
+function UsedCarDetailsPage() {
+  const { slug } = useParams<{ slug: string }>();
+
+  const customerCars = useUsedCarStore((state) => state.cars);
+
+  const addRecentlyViewed = useRecentlyViewedStore(
+    (state) => state.addRecentlyViewed,
+  );
+
+  // Combine demo cars and customer listings.
+  // Customer listings take priority when the same slug exists.
+  const allCars = useMemo(() => {
+    const carMap = new Map<string, UsedCar>();
+
+    usedCars.forEach((car) => {
+      carMap.set(car.slug, car);
+    });
+
+    customerCars.forEach((car) => {
+      carMap.set(car.slug, car);
+    });
+
+    return Array.from(carMap.values());
+  }, [customerCars]);
+
+  const car = allCars.find((item) => item.slug === slug);
+
+  // Recently Viewed Tracking
+  useEffect(() => {
+    if (car?.slug) {
+      addRecentlyViewed(car.slug, "used");
+    }
+  }, [car?.slug, addRecentlyViewed]);
 
   if (!car) {
     return (
@@ -56,17 +156,15 @@ function UsedCarDetailsPage() {
     );
   }
 
-  const images = car.images.length > 0 ? car.images : ["/placeholder-car.jpg"];
-
   const specifications = [
     {
       label: "Manufacturing Year",
-      value: car.manufacturingYear,
+      value: car.manufacturingYear.toLocaleString("en-BD"),
       icon: CalendarDays,
     },
     {
       label: "Registration Year",
-      value: car.registrationYear,
+      value: car.registrationYear.toLocaleString("en-BD"),
       icon: CalendarDays,
     },
     {
@@ -74,14 +172,44 @@ function UsedCarDetailsPage() {
       value: `${car.mileage.toLocaleString("en-BD")} km`,
       icon: Gauge,
     },
-    { label: "Fuel Type", value: car.fuel, icon: Fuel },
-    { label: "Transmission", value: car.transmission, icon: Settings2 },
-    { label: "Engine Capacity", value: `${car.engineCC} cc`, icon: CarFront },
-    { label: "Body Type", value: car.bodyType, icon: CarFront },
-    { label: "Condition", value: car.condition, icon: ShieldCheck },
-    { label: "Exterior Color", value: car.exteriorColor, icon: CarFront },
-    { label: "Interior Color", value: car.interiorColor, icon: CarFront },
+    {
+      label: "Fuel Type",
+      value: car.fuel,
+      icon: Fuel,
+    },
+    {
+      label: "Transmission",
+      value: car.transmission,
+      icon: Settings2,
+    },
+    {
+      label: "Engine Capacity",
+      value: `${car.engineCC.toLocaleString("en-BD")} cc`,
+      icon: CarFront,
+    },
+    {
+      label: "Body Type",
+      value: car.bodyType,
+      icon: CarFront,
+    },
+    {
+      label: "Condition",
+      value: car.condition,
+      icon: ShieldCheck,
+    },
+    {
+      label: "Exterior Color",
+      value: car.exteriorColor,
+      icon: CarFront,
+    },
+    {
+      label: "Interior Color",
+      value: car.interiorColor,
+      icon: CarFront,
+    },
   ];
+
+  const sellerPhone = normalizeBangladeshPhone(car.phone);
 
   return (
     <main className="min-h-screen bg-[var(--background)] px-5 py-8 lg:px-8">
@@ -103,7 +231,7 @@ function UsedCarDetailsPage() {
           <span className="font-semibold text-[var(--text)]">{car.title}</span>
         </div>
 
-        {/* Title */}
+        {/* Title and Price */}
         <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -113,6 +241,18 @@ function UsedCarDetailsPage() {
 
               <span className="rounded-lg bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--muted)]">
                 {car.condition}
+              </span>
+
+              <span
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                  car.status === "available"
+                    ? "bg-emerald-500/10 text-emerald-600"
+                    : car.status === "sold"
+                      ? "bg-red-500/10 text-red-500"
+                      : "bg-amber-500/10 text-amber-600"
+                }`}
+              >
+                {getStatusLabel(car.status)}
               </span>
 
               {car.sellerVerified && (
@@ -131,9 +271,9 @@ function UsedCarDetailsPage() {
               {car.brand} · {car.model} · {car.variant}
             </p>
 
-            <div className="mt-3 flex items-center gap-2 text-sm text-[var(--muted)]">
-              <MapPin size={16} />
-              {car.address}
+            <div className="mt-3 flex items-start gap-2 text-sm text-[var(--muted)]">
+              <MapPin size={16} className="mt-0.5 shrink-0" />
+              <span>{formatLocation(car)}</span>
             </div>
           </div>
 
@@ -160,8 +300,6 @@ function UsedCarDetailsPage() {
                 <CarImageGallery images={car.images} title={car.title} />
               </div>
             </section>
-
-
 
             {/* Overview */}
             <section className="mt-7 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
@@ -210,7 +348,7 @@ function UsedCarDetailsPage() {
                 Description
               </h2>
 
-              <p className="mt-4 text-sm leading-8 text-[var(--muted)]">
+              <p className="mt-4 whitespace-pre-line text-sm leading-8 text-[var(--muted)]">
                 {car.description}
               </p>
             </section>
@@ -246,8 +384,9 @@ function UsedCarDetailsPage() {
               <div className="mt-5 divide-y divide-[var(--border)]">
                 <HistoryRow
                   label="Previous Ownership"
-                  value={`${car.ownership} Owner(s)`}
+                  value={`${car.ownership.toLocaleString("en-BD")} Owner(s)`}
                 />
+
                 <HistoryRow
                   label="Accident History"
                   value={
@@ -256,6 +395,7 @@ function UsedCarDetailsPage() {
                       : "No Accident Reported"
                   }
                 />
+
                 <HistoryRow
                   label="Registration Status"
                   value={car.registrationStatus}
@@ -297,16 +437,28 @@ function UsedCarDetailsPage() {
                 </div>
               )}
 
+              {/* Contact Seller */}
               <div className="mt-6 border-t border-[var(--border)] pt-5">
                 <p className="text-xs text-[var(--muted)]">Contact Seller</p>
 
-                <a
-                  href={`tel:${car.phone}`}
-                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
-                >
-                  <Phone size={17} />
-                  Call Seller
-                </a>
+                {car.status !== "available" ? (
+                  <p className="mt-3 rounded-xl bg-[var(--surface-secondary)] px-4 py-3 text-center text-sm text-[var(--muted)]">
+                    Seller contact is unavailable for this listing.
+                  </p>
+                ) : sellerPhone ? (
+                  <a
+                    href={`tel:${sellerPhone}`}
+                    aria-label={`Call seller about ${car.title}`}
+                    className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
+                  >
+                    <Phone size={17} />
+                    Call Seller
+                  </a>
+                ) : (
+                  <p className="mt-3 rounded-xl bg-[var(--surface-secondary)] px-4 py-3 text-center text-sm text-[var(--muted)]">
+                    Valid contact number unavailable.
+                  </p>
+                )}
               </div>
 
               <p className="mt-4 text-center text-xs leading-5 text-[var(--muted)]">
@@ -329,6 +481,11 @@ function UsedCarDetailsPage() {
                 {car.negotiable
                   ? "You can discuss the price with the seller."
                   : "This listing has a fixed asking price."}
+              </p>
+
+              <p className="mt-3 text-xs leading-5 text-[var(--muted)]">
+                The displayed price is provided by the seller. Confirm the final
+                price and any additional costs directly before purchase.
               </p>
 
               <div className="mt-5 flex items-center gap-2 text-xs text-[var(--muted)]">

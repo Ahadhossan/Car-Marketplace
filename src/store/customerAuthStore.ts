@@ -18,6 +18,18 @@ type CustomerAccount = Customer & {
 
 type LoggedInCustomer = Omit<CustomerAccount, "password">;
 
+type PersistedCustomer = Customer & {
+  accountStatus?: CustomerAccountStatus;
+  mustChangePassword?: boolean;
+  passwordResetAt?: string | null;
+  passwordChangedAt?: string | null;
+};
+
+type PersistedAuthState = {
+  customers?: PersistedCustomer[];
+  currentCustomer?: { id?: string } | null;
+};
+
 interface ChangePasswordData {
   currentPassword: string;
   newPassword: string;
@@ -44,7 +56,10 @@ interface CustomerAuthState {
     data: Partial<
       Pick<Customer, "fullName" | "phone" | "address" | "profileImage">
     >,
-  ) => void;
+  ) => {
+    success: boolean;
+    message: string;
+  };
 
   changeCustomerPassword: (data: ChangePasswordData) => {
     success: boolean;
@@ -67,12 +82,50 @@ interface CustomerAuthState {
   isAuthenticated: () => boolean;
 }
 
+/**
+ * Normalize Bangladesh mobile numbers into local format:
+ * 01XXXXXXXXX
+ *
+ * Accepted examples:
+ * 01712345678
+ * +8801712345678
+ * 8801712345678
+ * 008801712345678
+ */
+export function normalizeBangladeshPhone(value: string): string | null {
+  let digits = value.replace(/\D/g, "");
+
+  if (digits.startsWith("00")) {
+    digits = digits.slice(2);
+  }
+
+  if (digits.startsWith("880")) {
+    digits = `0${digits.slice(3)}`;
+  }
+
+  return /^01[3-9]\d{8}$/.test(digits) ? digits : null;
+}
+
+const isValidEmail = (email: string) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+
 const createLoggedInCustomer = (
   customer: CustomerAccount,
 ): LoggedInCustomer => {
   const { password, ...customerWithoutPassword } = customer;
+
   return customerWithoutPassword;
 };
+
+const createCustomerAccount = (
+  customer: PersistedCustomer,
+): CustomerAccount => ({
+  ...customer,
+  accountStatus: customer.accountStatus === "inactive" ? "inactive" : "active",
+  mustChangePassword: customer.mustChangePassword ?? false,
+  passwordResetAt: customer.passwordResetAt ?? null,
+  passwordChangedAt: customer.passwordChangedAt ?? null,
+});
 
 export const useCustomerAuthStore = create<CustomerAuthState>()(
   persist(
@@ -82,10 +135,40 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
 
       // Register Customer
       registerCustomer: (data) => {
+        const fullName = data.fullName.trim();
         const normalizedEmail = data.email.trim().toLowerCase();
+        const normalizedPhone = normalizeBangladeshPhone(data.phone);
+
+        if (!fullName) {
+          return {
+            success: false,
+            message: "Please enter your full name.",
+          };
+        }
+
+        if (!isValidEmail(normalizedEmail)) {
+          return {
+            success: false,
+            message: "Please enter a valid email address.",
+          };
+        }
+
+        if (!normalizedPhone) {
+          return {
+            success: false,
+            message: "Please enter a valid Bangladesh mobile number.",
+          };
+        }
+
+        if (data.password.length < 8) {
+          return {
+            success: false,
+            message: "Password must be at least 8 characters.",
+          };
+        }
 
         const existingCustomer = get().customers.some(
-          (customer) => customer.email.toLowerCase() === normalizedEmail,
+          (customer) => customer.email.trim().toLowerCase() === normalizedEmail,
         );
 
         if (existingCustomer) {
@@ -97,9 +180,9 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
 
         const newCustomer: CustomerAccount = {
           id: crypto.randomUUID(),
-          fullName: data.fullName.trim(),
+          fullName,
           email: normalizedEmail,
-          phone: data.phone.trim(),
+          phone: normalizedPhone,
           password: data.password,
           createdAt: new Date().toISOString(),
           accountStatus: "active",
@@ -144,11 +227,8 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           };
         }
 
-        // Always use the latest customer record from the customers array.
-        const loggedInCustomer = createLoggedInCustomer(customer);
-
         set({
-          currentCustomer: loggedInCustomer,
+          currentCustomer: createLoggedInCustomer(customer),
         });
 
         return {
@@ -168,12 +248,46 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
       updateCustomerProfile: (data) => {
         const currentCustomer = get().currentCustomer;
 
-        if (!currentCustomer) return;
+        if (!currentCustomer) {
+          return {
+            success: false,
+            message: "Please log in to update your profile.",
+          };
+        }
+
+        if (data.fullName !== undefined && !data.fullName.trim()) {
+          return {
+            success: false,
+            message: "Full name cannot be empty.",
+          };
+        }
+
+        let normalizedPhone: string | undefined;
+
+        if (data.phone !== undefined) {
+          const result = normalizeBangladeshPhone(data.phone);
+
+          if (!result) {
+            return {
+              success: false,
+              message: "Please enter a valid Bangladesh mobile number.",
+            };
+          }
+
+          normalizedPhone = result;
+        }
 
         set((state) => {
           const updatedCustomers = state.customers.map((customer) =>
             customer.id === currentCustomer.id
-              ? { ...customer, ...data }
+              ? {
+                  ...customer,
+                  ...data,
+                  ...(data.fullName !== undefined
+                    ? { fullName: data.fullName.trim() }
+                    : {}),
+                  ...(normalizedPhone ? { phone: normalizedPhone } : {}),
+                }
               : customer,
           );
 
@@ -188,6 +302,11 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
               : null,
           };
         });
+
+        return {
+          success: true,
+          message: "Your profile has been updated successfully.",
+        };
       },
 
       // Change Customer Password
@@ -315,8 +434,6 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           customers: state.customers.map((item) =>
             item.id === customerId ? updatedCustomer : item,
           ),
-
-          // Synchronize the logged-in session with the updated account.
           currentCustomer:
             state.currentCustomer?.id === customerId
               ? createLoggedInCustomer(updatedCustomer)
@@ -342,7 +459,6 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           customers: state.customers.map((item) =>
             item.id === customerId ? { ...item, accountStatus: status } : item,
           ),
-
           currentCustomer:
             status === "inactive" && state.currentCustomer?.id === customerId
               ? null
@@ -372,21 +488,22 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
 
       // Migrate older persisted accounts.
       merge: (persistedState, currentState) => {
-        const persisted = persistedState as
-          | Partial<CustomerAuthState>
-          | undefined;
+        const persisted = persistedState as PersistedAuthState | undefined;
 
-        const customers: CustomerAccount[] = (persisted?.customers ?? []).map(
-          (customer) => ({
-            ...customer,
-            accountStatus: customer.accountStatus ?? "active",
-            mustChangePassword: customer.mustChangePassword ?? false,
-            passwordResetAt: customer.passwordResetAt ?? null,
-            passwordChangedAt: customer.passwordChangedAt ?? null,
-          }),
-        );
+        const persistedCustomers = Array.isArray(persisted?.customers)
+          ? persisted.customers
+          : [];
 
-        // Use the customer array as the single source of truth.
+        const customers: CustomerAccount[] = persistedCustomers
+          .filter(
+            (customer) =>
+              customer &&
+              typeof customer.id === "string" &&
+              typeof customer.email === "string" &&
+              typeof customer.password === "string",
+          )
+          .map(createCustomerAccount);
+
         const persistedCustomerId = persisted?.currentCustomer?.id;
 
         const latestCustomer = persistedCustomerId
@@ -399,7 +516,6 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
 
         return {
           ...currentState,
-          ...persisted,
           customers,
           currentCustomer: latestCustomer
             ? createLoggedInCustomer(latestCustomer)

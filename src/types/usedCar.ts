@@ -6,6 +6,17 @@ export type UsedCarTransmission = "Automatic" | "Manual";
 
 export type SellerType = "individual" | "dealer";
 
+/**
+ * Bangladesh vehicle location structure.
+ * Optional fields maintain compatibility with existing listings.
+ */
+export interface UsedCarLocation {
+  division?: string;
+  district: string;
+  city?: string;
+  area?: string;
+}
+
 export interface UsedCar {
   id: string;
   slug: string;
@@ -36,8 +47,12 @@ export interface UsedCar {
   features: string[];
   images: string[];
 
+  // Legacy display fields — kept for backward compatibility.
   location: string;
   address: string;
+
+  // Structured Bangladesh location.
+  locationDetails?: UsedCarLocation;
 
   sellerType: SellerType;
   sellerId: string;

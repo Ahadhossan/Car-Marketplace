@@ -6,49 +6,196 @@ import {
   X,
   ArrowUpDown,
   CarFront,
+  AlertCircle,
 } from "lucide-react";
 
 import { usedCars } from "../../../data/usedCars";
 import { useUsedCarStore } from "../../../store/usedCarStore";
 import CarCard from "../../home/components/CarCard";
 
+import type { ReactNode } from "react";
+import type { UsedCar } from "../../../types/usedCar";
+
 type SortOption = "latest" | "price-low" | "price-high" | "mileage";
+
+// Backward-compatible Bangladesh location helpers.
+function getCarDistrict(car: UsedCar) {
+  return car.locationDetails?.district || car.location;
+}
+
+function getCarCity(car: UsedCar) {
+  return (
+    car.locationDetails?.city || car.locationDetails?.district || car.location
+  );
+}
+
+function getCarArea(car: UsedCar) {
+  return car.locationDetails?.area || "";
+}
+
+// Collect location fields for marketplace search.
+function getCarSearchLocation(car: UsedCar) {
+  return [
+    car.locationDetails?.division,
+    car.locationDetails?.district,
+    car.locationDetails?.city,
+    car.locationDetails?.area,
+    car.location,
+    car.address,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function isInvalidNumericValue(value: string) {
+  if (!value.trim()) return false;
+
+  const number = Number(value);
+
+  return !Number.isFinite(number) || number < 0;
+}
 
 function UsedCarsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const customerCars = useUsedCarStore((state) => state.cars);
 
-  const [search, setSearch] = useState("");
-  const [brand, setBrand] = useState(searchParams.get("brand") || "");
-  const [location, setLocation] = useState(searchParams.get("location") || "");
-  const [bodyType, setBodyType] = useState(searchParams.get("bodyType") || "");
-  const [condition, setCondition] = useState("");
-  const [fuel, setFuel] = useState("");
-  const [transmission, setTransmission] = useState("");
-  const [minPrice, setMinPrice] = useState(searchParams.get("minPrice") || "");
-  const [maxPrice, setMaxPrice] = useState(searchParams.get("maxPrice") || "");
-  const [maxMileage, setMaxMileage] = useState("");
-  const [sortBy, setSortBy] = useState<SortOption>("latest");
   const [showFilters, setShowFilters] = useState(false);
 
-  // Combine demo cars and customer-posted cars
-  const availableCars = useMemo(
-    () =>
-      [...customerCars, ...usedCars].filter(
-        (car) => car.status === "available" || car.status === "approved",
-      ),
-    [customerCars],
-  );
+  // URL is the source of truth for marketplace filters.
+  const search = searchParams.get("search") ?? "";
+  const brand = searchParams.get("brand") ?? "";
 
+  // Support the previous "location" query parameter.
+  const legacyLocation = searchParams.get("location") ?? "";
+  const district = searchParams.get("district") || legacyLocation;
+  const city = searchParams.get("city") ?? "";
+  const area = searchParams.get("area") ?? "";
+
+  const bodyType = searchParams.get("bodyType") ?? "";
+  const condition = searchParams.get("condition") ?? "";
+  const fuel = searchParams.get("fuel") ?? "";
+  const transmission = searchParams.get("transmission") ?? "";
+
+  const minPrice = searchParams.get("minPrice") ?? "";
+  const maxPrice = searchParams.get("maxPrice") ?? "";
+  const maxMileage = searchParams.get("maxMileage") ?? "";
+
+  const sortValue = searchParams.get("sort") ?? "latest";
+
+  const sortBy: SortOption = [
+    "latest",
+    "price-low",
+    "price-high",
+    "mileage",
+  ].includes(sortValue)
+    ? (sortValue as SortOption)
+    : "latest";
+
+  // Update one URL filter while preserving the others.
+  const updateFilter = (key: string, value: string) => {
+    const nextParams = new URLSearchParams(searchParams);
+
+    if (value.trim()) {
+      nextParams.set(key, value.trim());
+    } else {
+      nextParams.delete(key);
+    }
+
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  // District selection resets dependent location filters.
+  const updateDistrict = (value: string) => {
+    const nextParams = new URLSearchParams(searchParams);
+
+    nextParams.delete("location");
+    nextParams.delete("city");
+    nextParams.delete("area");
+
+    if (value) {
+      nextParams.set("district", value);
+    } else {
+      nextParams.delete("district");
+    }
+
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  // City selection resets the dependent area filter.
+  const updateCity = (value: string) => {
+    const nextParams = new URLSearchParams(searchParams);
+
+    nextParams.delete("area");
+
+    if (value) {
+      nextParams.set("city", value);
+    } else {
+      nextParams.delete("city");
+    }
+
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  // Combine demo cars and customer listings.
+  // Customer listings take priority when the same slug exists.
+  const availableCars = useMemo(() => {
+    const carMap = new Map<string, UsedCar>();
+
+    usedCars.forEach((car) => {
+      carMap.set(car.slug, car);
+    });
+
+    customerCars.forEach((car) => {
+      carMap.set(car.slug, car);
+    });
+
+    return Array.from(carMap.values()).filter(
+      (car) => car.status === "available",
+    );
+  }, [customerCars]);
+
+  // Dynamic filter options based on available listings.
   const brands = useMemo(
     () => [...new Set(availableCars.map((car) => car.brand))].sort(),
     [availableCars],
   );
 
-  const locations = useMemo(
-    () => [...new Set(availableCars.map((car) => car.location))].sort(),
+  const districts = useMemo(
+    () =>
+      [...new Set(availableCars.map(getCarDistrict))].filter(Boolean).sort(),
     [availableCars],
+  );
+
+  const cities = useMemo(
+    () =>
+      [
+        ...new Set(
+          availableCars
+            .filter((car) => getCarDistrict(car) === district)
+            .map(getCarCity),
+        ),
+      ]
+        .filter(Boolean)
+        .sort(),
+    [availableCars, district],
+  );
+
+  const areas = useMemo(
+    () =>
+      [
+        ...new Set(
+          availableCars
+            .filter(
+              (car) =>
+                getCarDistrict(car) === district && getCarCity(car) === city,
+            )
+            .map(getCarArea),
+        ),
+      ]
+        .filter(Boolean)
+        .sort(),
+    [availableCars, district, city],
   );
 
   const bodyTypes = useMemo(
@@ -56,20 +203,57 @@ function UsedCarsPage() {
     [availableCars],
   );
 
+  // Validate numeric filters.
+  const invalidMinPrice = isInvalidNumericValue(minPrice);
+  const invalidMaxPrice = isInvalidNumericValue(maxPrice);
+  const invalidMaxMileage = isInvalidNumericValue(maxMileage);
+
+  const priceRangeInvalid =
+    !invalidMinPrice &&
+    !invalidMaxPrice &&
+    minPrice !== "" &&
+    maxPrice !== "" &&
+    Number(minPrice) > Number(maxPrice);
+
+  const invalidNumericFilter =
+    invalidMinPrice || invalidMaxPrice || invalidMaxMileage;
+
+  // Search, filter and sort.
   const filteredCars = useMemo(() => {
+    if (priceRangeInvalid || invalidNumericFilter) {
+      return [];
+    }
+
+    const normalizedSearch = search.trim().toLowerCase();
+
     const result = availableCars.filter((car) => {
-      const searchText =
-        `${car.title} ${car.brand} ${car.model} ${car.variant}`.toLowerCase();
+      const searchText = [
+        car.title,
+        car.brand,
+        car.model,
+        car.variant,
+        car.sellerName,
+        getCarSearchLocation(car),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
 
       const matchesSearch =
-        !search || searchText.includes(search.toLowerCase());
+        !normalizedSearch || searchText.includes(normalizedSearch);
 
       const matchesBrand = !brand || car.brand === brand;
-      const matchesLocation = !location || car.location === location;
+
+      const matchesDistrict = !district || getCarDistrict(car) === district;
+
+      const matchesCity = !city || getCarCity(car) === city;
+
+      const matchesArea = !area || getCarArea(car) === area;
+
       const matchesBodyType = !bodyType || car.bodyType === bodyType;
 
       const matchesCondition =
-        !condition || car.condition === condition.toLowerCase();
+        !condition || car.condition.toLowerCase() === condition.toLowerCase();
 
       const matchesFuel =
         !fuel || car.fuel.toLowerCase() === fuel.toLowerCase();
@@ -79,13 +263,17 @@ function UsedCarsPage() {
         car.transmission.toLowerCase() === transmission.toLowerCase();
 
       const matchesMinPrice = !minPrice || car.price >= Number(minPrice);
+
       const matchesMaxPrice = !maxPrice || car.price <= Number(maxPrice);
+
       const matchesMileage = !maxMileage || car.mileage <= Number(maxMileage);
 
       return (
         matchesSearch &&
         matchesBrand &&
-        matchesLocation &&
+        matchesDistrict &&
+        matchesCity &&
+        matchesArea &&
         matchesBodyType &&
         matchesCondition &&
         matchesFuel &&
@@ -122,7 +310,9 @@ function UsedCarsPage() {
     availableCars,
     search,
     brand,
-    location,
+    district,
+    city,
+    area,
     bodyType,
     condition,
     fuel,
@@ -131,26 +321,21 @@ function UsedCarsPage() {
     maxPrice,
     maxMileage,
     sortBy,
+    priceRangeInvalid,
+    invalidNumericFilter,
   ]);
 
   const clearFilters = () => {
-    setSearch("");
-    setBrand("");
-    setLocation("");
-    setBodyType("");
-    setCondition("");
-    setFuel("");
-    setTransmission("");
-    setMinPrice("");
-    setMaxPrice("");
-    setMaxMileage("");
-    setSortBy("latest");
     setSearchParams({});
+    setShowFilters(false);
   };
 
   const activeFilterCount = [
+    search,
     brand,
-    location,
+    district,
+    city,
+    area,
     bodyType,
     condition,
     fuel,
@@ -159,6 +344,8 @@ function UsedCarsPage() {
     maxPrice,
     maxMileage,
   ].filter(Boolean).length;
+
+  const hasActiveFilters = activeFilterCount > 0;
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
@@ -180,7 +367,8 @@ function UsedCarsPage() {
 
           <div className="mt-6 flex items-center gap-2 text-sm text-[var(--muted)]">
             <CarFront size={18} className="text-[var(--accent)]" />
-            {availableCars.length} vehicles currently available
+            {availableCars.length.toLocaleString("en-BD")} vehicles currently
+            available
           </div>
         </div>
       </section>
@@ -197,10 +385,11 @@ function UsedCarsPage() {
               />
 
               <input
-                type="text"
+                type="search"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search by brand, model or keyword..."
+                onChange={(event) => updateFilter("search", event.target.value)}
+                placeholder="Search brand, model, seller, district or area..."
+                aria-label="Search used cars"
                 className="h-12 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] pl-12 pr-4 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)]"
               />
             </div>
@@ -209,6 +398,8 @@ function UsedCarsPage() {
               <button
                 type="button"
                 onClick={() => setShowFilters(!showFilters)}
+                aria-expanded={showFilters}
+                aria-label="Toggle marketplace filters"
                 className="flex h-12 items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)] lg:hidden"
               >
                 <SlidersHorizontal size={17} />
@@ -228,9 +419,8 @@ function UsedCarsPage() {
 
                 <select
                   value={sortBy}
-                  onChange={(event) =>
-                    setSortBy(event.target.value as SortOption)
-                  }
+                  onChange={(event) => updateFilter("sort", event.target.value)}
+                  aria-label="Sort used cars"
                   className="h-full w-full bg-transparent text-sm text-[var(--text)] outline-none"
                 >
                   <option value="latest">Latest First</option>
@@ -267,25 +457,46 @@ function UsedCarsPage() {
               <FilterGroup label="Brand">
                 <FilterSelect
                   value={brand}
-                  onChange={setBrand}
+                  onChange={(value) => updateFilter("brand", value)}
                   placeholder="All Brands"
                   options={brands}
                 />
               </FilterGroup>
 
-              <FilterGroup label="Location">
+              {/* Bangladesh Location Filters */}
+              <FilterGroup label="District">
                 <FilterSelect
-                  value={location}
-                  onChange={setLocation}
-                  placeholder="All Locations"
-                  options={locations}
+                  value={district}
+                  onChange={updateDistrict}
+                  placeholder="All Districts"
+                  options={districts}
+                />
+              </FilterGroup>
+
+              <FilterGroup label="City">
+                <FilterSelect
+                  value={city}
+                  onChange={updateCity}
+                  placeholder="All Cities"
+                  options={cities}
+                  disabled={!district || cities.length === 0}
+                />
+              </FilterGroup>
+
+              <FilterGroup label="Area">
+                <FilterSelect
+                  value={area}
+                  onChange={(value) => updateFilter("area", value)}
+                  placeholder="All Areas"
+                  options={areas}
+                  disabled={!city || areas.length === 0}
                 />
               </FilterGroup>
 
               <FilterGroup label="Body Type">
                 <FilterSelect
                   value={bodyType}
-                  onChange={setBodyType}
+                  onChange={(value) => updateFilter("bodyType", value)}
                   placeholder="All Body Types"
                   options={bodyTypes}
                 />
@@ -296,30 +507,52 @@ function UsedCarsPage() {
                   <input
                     type="number"
                     min="0"
+                    step="1"
+                    inputMode="numeric"
                     value={minPrice}
-                    onChange={(event) => setMinPrice(event.target.value)}
+                    onChange={(event) =>
+                      updateFilter("minPrice", event.target.value)
+                    }
                     placeholder="Min Price"
+                    aria-label="Minimum price in BDT"
                     className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
                   />
 
                   <input
                     type="number"
                     min="0"
+                    step="1"
+                    inputMode="numeric"
                     value={maxPrice}
-                    onChange={(event) => setMaxPrice(event.target.value)}
+                    onChange={(event) =>
+                      updateFilter("maxPrice", event.target.value)
+                    }
                     placeholder="Max Price"
+                    aria-label="Maximum price in BDT"
                     className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
+
+                {priceRangeInvalid && (
+                  <p className="mt-2 flex items-center gap-1 text-xs text-red-500">
+                    <AlertCircle size={13} />
+                    Minimum price cannot exceed maximum price.
+                  </p>
+                )}
               </FilterGroup>
 
               <FilterGroup label="Maximum Mileage (KM)">
                 <input
                   type="number"
                   min="0"
+                  step="1"
+                  inputMode="numeric"
                   value={maxMileage}
-                  onChange={(event) => setMaxMileage(event.target.value)}
+                  onChange={(event) =>
+                    updateFilter("maxMileage", event.target.value)
+                  }
                   placeholder="e.g. 50000"
+                  aria-label="Maximum mileage in kilometers"
                   className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
                 />
               </FilterGroup>
@@ -327,7 +560,7 @@ function UsedCarsPage() {
               <FilterGroup label="Condition">
                 <FilterSelect
                   value={condition}
-                  onChange={setCondition}
+                  onChange={(value) => updateFilter("condition", value)}
                   placeholder="All Conditions"
                   options={["Excellent", "Good", "Fair"]}
                 />
@@ -336,7 +569,7 @@ function UsedCarsPage() {
               <FilterGroup label="Fuel Type">
                 <FilterSelect
                   value={fuel}
-                  onChange={setFuel}
+                  onChange={(value) => updateFilter("fuel", value)}
                   placeholder="All Fuel Types"
                   options={["Petrol", "Diesel", "Hybrid", "Electric", "CNG"]}
                 />
@@ -345,9 +578,9 @@ function UsedCarsPage() {
               <FilterGroup label="Transmission">
                 <FilterSelect
                   value={transmission}
-                  onChange={setTransmission}
+                  onChange={(value) => updateFilter("transmission", value)}
                   placeholder="All Transmissions"
-                  options={["Automatic", "Manual", "CVT"]}
+                  options={["Automatic", "Manual"]}
                 />
               </FilterGroup>
             </aside>
@@ -361,11 +594,12 @@ function UsedCarsPage() {
                   </h2>
 
                   <p className="mt-1 text-sm text-[var(--muted)]">
-                    Showing {filteredCars.length} of {availableCars.length} cars
+                    Showing {filteredCars.length.toLocaleString("en-BD")} of{" "}
+                    {availableCars.length.toLocaleString("en-BD")} cars
                   </p>
                 </div>
 
-                {activeFilterCount > 0 && (
+                {hasActiveFilters && (
                   <button
                     type="button"
                     onClick={clearFilters}
@@ -376,6 +610,13 @@ function UsedCarsPage() {
                   </button>
                 )}
               </div>
+
+              {invalidNumericFilter && (
+                <div className="mb-5 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-sm text-red-500">
+                  <AlertCircle size={17} />
+                  Please enter valid non-negative price and mileage values.
+                </div>
+              )}
 
               {filteredCars.length > 0 ? (
                 <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
@@ -416,7 +657,7 @@ function UsedCarsPage() {
 
 interface FilterGroupProps {
   label: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }
 
 function FilterGroup({ label, children }: FilterGroupProps) {
@@ -425,6 +666,7 @@ function FilterGroup({ label, children }: FilterGroupProps) {
       <label className="mb-2 block text-sm font-semibold text-[var(--text)]">
         {label}
       </label>
+
       {children}
     </div>
   );
@@ -435,6 +677,7 @@ interface FilterSelectProps {
   onChange: (value: string) => void;
   placeholder: string;
   options: string[];
+  disabled?: boolean;
 }
 
 function FilterSelect({
@@ -442,12 +685,14 @@ function FilterSelect({
   onChange,
   placeholder,
   options,
+  disabled = false,
 }: FilterSelectProps) {
   return (
     <select
       value={value}
+      disabled={disabled}
       onChange={(event) => onChange(event.target.value)}
-      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
     >
       <option value="">{placeholder}</option>
 

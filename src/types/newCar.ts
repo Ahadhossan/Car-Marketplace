@@ -2,6 +2,17 @@ export type FuelType = "Petrol" | "Diesel" | "Hybrid" | "Electric" | "CNG";
 
 export type CarTransmission = "Automatic" | "Manual";
 
+/**
+ * Bangladesh vehicle location structure.
+ * Optional to maintain compatibility with existing listings.
+ */
+export interface NewCarLocation {
+  division?: string;
+  district: string;
+  city?: string;
+  area?: string;
+}
+
 export interface NewCar {
   id: string;
   slug: string;
@@ -29,7 +40,12 @@ export interface NewCar {
   features: string[];
 
   images: string[];
+
+  // Legacy display field — kept for backward compatibility.
   location: string;
+
+  // Structured Bangladesh location.
+  locationDetails?: NewCarLocation;
 
   dealerId: string;
   dealerName: string;
