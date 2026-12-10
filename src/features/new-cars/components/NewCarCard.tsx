@@ -6,6 +6,10 @@ import {
   MapPin,
   Settings2,
   ShieldCheck,
+  Store,
+  CheckCircle2,
+  CalendarDays,
+  CarFront,
 } from "lucide-react";
 
 import type { NewCar } from "../../../types/newCar";
@@ -14,45 +18,99 @@ import CompareButton from "../../../components/common/CompareButton";
 
 interface NewCarCardProps {
   car: NewCar;
+  viewMode?: "grid" | "list";
 }
 
 function formatPrice(price: number) {
   return `৳ ${price.toLocaleString("en-BD")}`;
 }
 
-function NewCarCard({ car }: NewCarCardProps) {
+function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
+  const isList = viewMode === "list";
+  const carImage = car.images?.[0] ?? "";
+  const isAvailable = car.status === "available" && car.stock > 0;
+
+  const compareItem = {
+    carId: car.id,
+    carSlug: car.slug,
+    carTitle: car.title,
+    carImage,
+    brand: car.brand,
+    model: car.model,
+    variant: car.variant,
+    price: car.price,
+    manufacturingYear: car.manufacturingYear,
+    fuel: car.fuel,
+    transmission: car.transmission,
+    engineCC: car.engineCC,
+    bodyType: car.bodyType,
+    location: car.location,
+    type: "new" as const,
+  };
+
   return (
-    <article className="group overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition duration-300 hover:-translate-y-1 hover:shadow-xl">
-      <div className="relative aspect-[16/10] overflow-hidden bg-[var(--surface-secondary)]">
-        <Link to={`/new-cars/${car.slug}`} className="absolute inset-0">
-          <img
-            src={car.images[0]}
-            alt={car.title}
-            loading="lazy"
-            className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-          />
+    <article
+      className={`group relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] transition-all duration-500 hover:border-[var(--accent)]/50 hover:shadow-2xl hover:shadow-black/10 ${
+        isList
+          ? "flex flex-col md:flex-row"
+          : "flex flex-col hover:-translate-y-2"
+      }`}
+    >
+      {/* IMAGE SECTION */}
+      <div
+        className={`relative overflow-hidden bg-[var(--surface-secondary)] ${
+          isList
+            ? "aspect-[16/10] md:aspect-auto md:min-h-full md:w-[36%] md:shrink-0"
+            : "aspect-[16/10]"
+        }`}
+      >
+        <Link
+          to={`/new-cars/${car.slug}`}
+          aria-label={`View ${car.title} details`}
+          className="absolute inset-0 z-0"
+        >
+          {carImage ? (
+            <img
+              src={carImage}
+              alt={car.title}
+              loading="lazy"
+              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
+            />
+          ) : (
+            <div className="flex h-full min-h-48 items-center justify-center text-sm text-[var(--muted)]">
+              <div className="text-center">
+                <CarFront size={34} className="mx-auto mb-2 opacity-50" />
+                Car image unavailable
+              </div>
+            </div>
+          )}
         </Link>
 
-        <div className="absolute left-4 top-4 flex gap-2">
-          <span className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-[var(--accent-foreground)]">
-            BRAND NEW
+        {/* IMAGE OVERLAY */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/20" />
+
+        {/* TOP BADGES */}
+        <div className="absolute left-4 top-4 z-10 flex flex-wrap gap-2">
+          <span className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#101214] shadow-lg">
+            Brand New
           </span>
 
           {car.dealerVerified && (
-            <span className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white">
-              <ShieldCheck size={13} />
-              Verified Dealer
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-black/50 px-3 py-1.5 text-[10px] font-bold text-white shadow-lg backdrop-blur-md">
+              <ShieldCheck size={13} className="text-[var(--accent)]" />
+              Verified
             </span>
           )}
         </div>
 
-        <div className="absolute right-4 top-4">
+        {/* WISHLIST */}
+        <div className="absolute right-4 top-4 z-20">
           <WishlistButton
             item={{
               carId: car.id,
               carSlug: car.slug,
               carTitle: car.title,
-              carImage: car.images[0],
+              carImage,
               price: car.price,
               brand: car.brand,
               model: car.model,
@@ -63,99 +121,171 @@ function NewCarCard({ car }: NewCarCardProps) {
           />
         </div>
 
-        <span className="absolute bottom-4 right-4 rounded-lg bg-black/65 px-3 py-1.5 text-xs text-white backdrop-blur">
-          {car.modelYear}
-        </span>
+        {/* MODEL YEAR */}
+        <div className="absolute bottom-4 left-4 z-10">
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/50 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md">
+            <CheckCircle2 size={13} className="text-[var(--accent)]" />
+            {car.modelYear} Model
+          </span>
+        </div>
+
+        {/* AVAILABILITY */}
+        <div className="absolute bottom-4 right-4 z-10">
+          <span
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md ${
+              isAvailable ? "bg-emerald-950/70" : "bg-red-950/70"
+            }`}
+          >
+            {isAvailable ? "Available Now" : "Out of Stock"}
+          </span>
+        </div>
       </div>
 
-      <div className="p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="font-heading text-lg font-bold text-[var(--text)]">
+      {/* CARD CONTENT */}
+      <div
+        className={`flex min-w-0 flex-1 flex-col ${
+          isList ? "p-5 sm:p-6 lg:p-7" : "p-5 sm:p-6"
+        }`}
+      >
+        {/* TITLE AND BRAND */}
+        <div className="min-w-0">
+          <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--accent)]">
+            {car.brand}
+          </p>
+
+          <Link to={`/new-cars/${car.slug}`} className="inline-block">
+            <h3 className="font-heading text-xl font-extrabold leading-tight text-[var(--text)] transition-colors group-hover:text-[var(--accent)] sm:text-2xl">
               {car.title}
             </h3>
-            <p className="mt-1 text-sm text-[var(--muted)]">{car.variant}</p>
-          </div>
+          </Link>
 
-          <ArrowUpRight
-            size={20}
-            className="shrink-0 text-[var(--muted)] transition group-hover:text-[var(--accent)]"
-          />
+          <p className="mt-1.5 text-sm text-[var(--muted)]">{car.variant}</p>
         </div>
 
-        <div className="mt-4 flex items-center gap-2 text-sm text-[var(--muted)]">
-          <MapPin size={15} />
-          {car.location}, Bangladesh
+        {/* LOCATION */}
+        <div className="mt-4 flex items-center gap-2 text-xs text-[var(--muted)]">
+          <MapPin size={15} className="shrink-0 text-[var(--accent)]" />
+          <span className="truncate">{car.location}, Bangladesh</span>
         </div>
 
-        <div className="mt-4 grid grid-cols-3 gap-2 border-y border-[var(--border)] py-4">
-          <div className="flex flex-col items-center gap-1 text-center">
-            <Gauge size={17} className="text-[var(--accent)]" />
-            <span className="text-xs text-[var(--muted)]">
+        {/* SPECIFICATIONS */}
+        <div
+          className={`mt-5 grid grid-cols-3 divide-x divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--surface-secondary)]/60 py-4 ${
+            isList ? "max-w-xl" : ""
+          }`}
+        >
+          <div className="flex flex-col items-center gap-2 px-1 text-center">
+            <Gauge size={19} className="text-[var(--accent)]" />
+            <span className="text-xs font-semibold text-[var(--text)]">
               {car.engineCC.toLocaleString("en-BD")} CC
             </span>
+            <span className="text-[10px] text-[var(--muted)]">Engine</span>
           </div>
 
-          <div className="flex flex-col items-center gap-1 text-center">
-            <Fuel size={17} className="text-[var(--accent)]" />
-            <span className="text-xs text-[var(--muted)]">{car.fuel}</span>
+          <div className="flex flex-col items-center gap-2 px-1 text-center">
+            <Fuel size={19} className="text-[var(--accent)]" />
+            <span className="text-xs font-semibold text-[var(--text)]">
+              {car.fuel}
+            </span>
+            <span className="text-[10px] text-[var(--muted)]">Fuel</span>
           </div>
 
-          <div className="flex flex-col items-center gap-1 text-center">
-            <Settings2 size={17} className="text-[var(--accent)]" />
-            <span className="text-xs text-[var(--muted)]">
+          <div className="flex flex-col items-center gap-2 px-1 text-center">
+            <Settings2 size={19} className="text-[var(--accent)]" />
+            <span className="text-xs font-semibold text-[var(--text)]">
               {car.transmission}
             </span>
+            <span className="text-[10px] text-[var(--muted)]">Gearbox</span>
           </div>
         </div>
 
-        <div className="mt-4 flex items-end justify-between gap-3">
-          <div>
-            <p className="text-xs text-[var(--muted)]">Starting Price</p>
-            <p className="mt-1 font-heading text-xl font-extrabold text-[var(--accent)]">
+        {/* EXTRA LIST INFORMATION */}
+        {isList && (
+          <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--muted)]">
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarDays size={14} className="text-[var(--accent)]" />
+              {car.manufacturingYear}
+            </span>
+
+            <span className="inline-flex items-center gap-1.5">
+              <CarFront size={14} className="text-[var(--accent)]" />
+              {car.bodyType}
+            </span>
+
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck size={14} className="text-[var(--accent)]" />
+              {car.warranty}
+            </span>
+          </div>
+        )}
+
+        {/* PRICE + ACTION BUTTONS */}
+        <div
+          className={`mt-5 ${
+            isList
+              ? "flex flex-col gap-4 sm:mt-auto sm:flex-row sm:items-end sm:justify-between sm:pt-6"
+              : ""
+          }`}
+        >
+          {/* PRICE */}
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-[var(--muted)]">
+              Starting Price
+            </p>
+
+            <p className="mt-1 font-heading text-xl font-extrabold tracking-tight text-[var(--accent)] sm:text-2xl">
               {formatPrice(car.price)}
             </p>
           </div>
 
-          <Link
-            to={`/new-cars/${car.slug}`}
-            className="rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          {/* ACTIONS */}
+          <div
+            className={`flex gap-3 ${
+              isList
+                ? "w-full flex-col sm:w-auto sm:flex-row sm:items-center"
+                : "mt-4 flex-col"
+            }`}
           >
-            View Details
-          </Link>
+            <Link
+              to={`/new-cars/${car.slug}`}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-xs font-bold text-[#101214] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-[var(--accent)]/20"
+            >
+              View Details
+              <ArrowUpRight size={15} />
+            </Link>
+
+            <CompareButton
+              className={isList ? "w-full sm:min-w-[150px]" : "w-full"}
+              item={compareItem}
+            />
+          </div>
         </div>
 
-        <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-4">
-          <span className="truncate text-xs text-[var(--muted)]">
-            {car.dealerName}
-          </span>
+        {/* DEALER INFORMATION */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-secondary)] text-[var(--accent)]">
+              <Store size={17} />
+            </div>
 
-          <span className="shrink-0 text-xs font-semibold text-emerald-600">
-            {car.stock > 0 ? `${car.stock} In Stock` : "Out of Stock"}
-          </span>
-        </div>
+            <div className="min-w-0">
+              <p className="text-[10px] text-[var(--muted)]">Listed by</p>
 
-        <div className="mt-4">
-          <CompareButton
-            className="w-full"
-            item={{
-              carId: car.id,
-              carSlug: car.slug,
-              carTitle: car.title,
-              carImage: car.images[0],
-              brand: car.brand,
-              model: car.model,
-              variant: car.variant,
-              price: car.price,
-              manufacturingYear: car.manufacturingYear,
-              fuel: car.fuel,
-              transmission: car.transmission,
-              engineCC: car.engineCC,
-              bodyType: car.bodyType,
-              location: car.location,
-              type: "new",
-            }}
-          />
+              <p className="truncate text-xs font-bold text-[var(--text)]">
+                {car.dealerName}
+              </p>
+            </div>
+          </div>
+
+          <div className="shrink-0 text-right">
+            <p
+              className={`text-xs font-bold ${
+                isAvailable ? "text-emerald-600" : "text-red-500"
+              }`}
+            >
+              {isAvailable ? `${car.stock} In Stock` : "Out of Stock"}
+            </p>
+          </div>
         </div>
       </div>
     </article>

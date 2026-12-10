@@ -18,6 +18,7 @@ import toast from "react-hot-toast";
 
 import { useBookingStore } from "../../../store/bookingStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
+import { useDealerAuthStore } from "../../../store/dealerAuthStore";
 
 type BookingTab = "active" | "history";
 
@@ -28,13 +29,69 @@ function formatPrice(price: number) {
 function formatDate(date?: string) {
   if (!date) return "Not available";
 
-  return new Date(date).toLocaleString("en-BD", {
+  const parsedDate = new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    return "Not available";
+  }
+
+  return parsedDate.toLocaleString("en-BD", {
+    timeZone: "Asia/Dhaka",
     day: "numeric",
     month: "short",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+// Date-only values should not shift because of timezone conversion.
+function formatPreferredDate(date?: string) {
+  if (!date) return "Not available";
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+
+  if (!match) return "Not available";
+
+  const [, year, month, day] = match;
+
+  const parsedDate = new Date(Number(year), Number(month) - 1, Number(day));
+
+  if (
+    parsedDate.getFullYear() !== Number(year) ||
+    parsedDate.getMonth() !== Number(month) - 1 ||
+    parsedDate.getDate() !== Number(day)
+  ) {
+    return "Not available";
+  }
+
+  return parsedDate.toLocaleDateString("en-BD", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function getExpiryDate(createdAt?: string, expiresAt?: string) {
+  if (expiresAt) {
+    const parsedExpiry = new Date(expiresAt);
+
+    return Number.isNaN(parsedExpiry.getTime())
+      ? undefined
+      : parsedExpiry.toISOString();
+  }
+
+  if (!createdAt) return undefined;
+
+  const parsedCreatedAt = new Date(createdAt);
+
+  if (Number.isNaN(parsedCreatedAt.getTime())) {
+    return undefined;
+  }
+
+  return new Date(
+    parsedCreatedAt.getTime() + 24 * 60 * 60 * 1000,
+  ).toISOString();
 }
 
 function getStatusStyle(status: string) {
@@ -62,6 +119,31 @@ function getStatusStyle(status: string) {
   }
 }
 
+function getStatusDescription(status: string) {
+  switch (status) {
+    case "pending":
+      return "Your booking request is waiting for further processing.";
+
+    case "confirmed":
+      return "Your booking has been confirmed.";
+
+    case "cancellation-requested":
+      return "Your cancellation request is waiting for Admin review.";
+
+    case "cancellation-approved":
+      return "Admin approved your cancellation request. Final cancellation is pending.";
+
+    case "cancelled":
+      return "This booking has been cancelled.";
+
+    case "expired":
+      return "This booking has expired.";
+
+    default:
+      return "Booking status information.";
+  }
+}
+
 function MyBookingsPage() {
   const navigate = useNavigate();
 
@@ -69,7 +151,10 @@ function MyBookingsPage() {
     (state) => state.currentCustomer,
   );
 
+  const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
   const bookings = useBookingStore((state) => state.bookings);
+
   const expireBookings = useBookingStore((state) => state.expireBookings);
 
   const requestCancellation = useBookingStore(
@@ -80,14 +165,22 @@ function MyBookingsPage() {
     (state) => state.finalCancelBooking,
   );
 
+  const isDealerAccount = Boolean(currentDealer);
+  const isCustomerLoggedIn = Boolean(currentCustomer) && !isDealerAccount;
+
   const [activeTab, setActiveTab] = useState<BookingTab>("active");
-
   const [bookingToCancel, setBookingToCancel] = useState<string | null>(null);
-
   const [cancellationReason, setCancellationReason] = useState("");
+  const [isSubmittingCancellation, setIsSubmittingCancellation] =
+    useState(false);
 
-  // Redirect visitors to Customer Login
+  // Redirect guests and dealer accounts away from customer booking history.
   useEffect(() => {
+    if (isDealerAccount) {
+      navigate("/dealer/dashboard", { replace: true });
+      return;
+    }
+
     if (!currentCustomer) {
       navigate("/customer/login", {
         state: {
@@ -97,44 +190,84 @@ function MyBookingsPage() {
         replace: true,
       });
     }
-  }, [currentCustomer, navigate]);
+  }, [currentCustomer, isDealerAccount, navigate]);
 
-  // Check expired bookings when the page opens
+  // Expire eligible bookings when the customer opens this page.
   useEffect(() => {
-    expireBookings();
-  }, [expireBookings]);
+    if (isCustomerLoggedIn) {
+      expireBookings();
+    }
+  }, [isCustomerLoggedIn, expireBookings]);
 
-  // Only show bookings created by the currently logged-in customer
-  // Backward compatibility: old customer bookings may not have bookedByRole
-  const customerBookings = useMemo(
+  // Close the cancellation modal with Escape.
+  useEffect(() => {
+    if (!bookingToCancel) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isSubmittingCancellation) {
+        setBookingToCancel(null);
+        setCancellationReason("");
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [bookingToCancel, isSubmittingCancellation]);
+
+  // Only show bookings owned by the currently logged-in customer.
+  // Keep compatibility with legacy records that have no bookedByRole.
+  const customerBookings = useMemo(() => {
+    if (!currentCustomer || isDealerAccount) return [];
+
+    return bookings.filter((booking) => {
+      if (booking.bookedByRole === "customer") {
+        return (
+          booking.bookedById === currentCustomer.id &&
+          booking.customerId === currentCustomer.id
+        );
+      }
+
+      const isLegacyCustomerBooking =
+        booking.bookedByRole === undefined && !booking.bookedById;
+
+      return (
+        isLegacyCustomerBooking && booking.customerId === currentCustomer.id
+      );
+    });
+  }, [bookings, currentCustomer, isDealerAccount]);
+
+  const activeBookings = useMemo(
     () =>
-      bookings.filter(
-        (booking) =>
-          booking.customerId === currentCustomer?.id &&
-          (!booking.bookedByRole || booking.bookedByRole === "customer"),
+      customerBookings.filter((booking) =>
+        [
+          "pending",
+          "confirmed",
+          "cancellation-requested",
+          "cancellation-approved",
+        ].includes(booking.status),
       ),
-    [bookings, currentCustomer?.id],
+    [customerBookings],
   );
 
-  const activeBookings = customerBookings.filter((booking) =>
-    [
-      "pending",
-      "confirmed",
-      "cancellation-requested",
-      "cancellation-approved",
-    ].includes(booking.status),
+  const historyBookings = useMemo(
+    () =>
+      customerBookings.filter((booking) =>
+        ["cancelled", "expired"].includes(booking.status),
+      ),
+    [customerBookings],
   );
 
-  const historyBookings = customerBookings.filter((booking) =>
-    ["cancelled", "expired"].includes(booking.status),
+  const cancelledBookings = useMemo(
+    () => customerBookings.filter((booking) => booking.status === "cancelled"),
+    [customerBookings],
   );
 
-  const cancelledBookings = customerBookings.filter(
-    (booking) => booking.status === "cancelled",
-  );
-
-  const expiredBookings = customerBookings.filter(
-    (booking) => booking.status === "expired",
+  const expiredBookings = useMemo(
+    () => customerBookings.filter((booking) => booking.status === "expired"),
+    [customerBookings],
   );
 
   const visibleBookings =
@@ -144,39 +277,56 @@ function MyBookingsPage() {
     (booking) => booking.id === bookingToCancel,
   );
 
-  // Request cancellation
+  // Request cancellation.
   const handleRequestCancellation = () => {
-    if (!currentCustomer || !selectedBooking) return;
+    if (!currentCustomer || !selectedBooking || isSubmittingCancellation) {
+      return;
+    }
 
-    if (!cancellationReason.trim()) {
+    const reason = cancellationReason.trim();
+
+    if (!reason) {
       toast.error("Please provide a cancellation reason.");
       return;
     }
 
-    const success = requestCancellation(
-      selectedBooking.id,
-      {
-        id: currentCustomer.id,
-        name: currentCustomer.fullName,
-        role: "customer",
-      },
-      cancellationReason,
-    );
-
-    if (!success) {
-      toast.error(
-        "Unable to request cancellation. Please check the booking status.",
-      );
+    if (reason.length > 500) {
+      toast.error("Cancellation reason cannot exceed 500 characters.");
       return;
     }
 
-    setBookingToCancel(null);
-    setCancellationReason("");
+    setIsSubmittingCancellation(true);
 
-    toast.success("Cancellation request sent to Admin.");
+    try {
+      const success = requestCancellation(
+        selectedBooking.id,
+        {
+          id: currentCustomer.id,
+          name: currentCustomer.fullName,
+          role: "customer",
+        },
+        reason,
+      );
+
+      if (!success) {
+        toast.error(
+          "Unable to request cancellation. The booking status may have changed.",
+        );
+        return;
+      }
+
+      setBookingToCancel(null);
+      setCancellationReason("");
+
+      toast.success("Cancellation request sent to Admin.");
+    } catch {
+      toast.error("Something went wrong. Please try again.");
+    } finally {
+      setIsSubmittingCancellation(false);
+    }
   };
 
-  // Final cancellation after Admin approval
+  // Final cancellation after Admin approval.
   const handleFinalCancellation = (bookingId: string) => {
     if (!currentCustomer) return;
 
@@ -195,7 +345,14 @@ function MyBookingsPage() {
     setActiveTab("history");
   };
 
-  if (!currentCustomer) {
+  const closeCancellationModal = () => {
+    if (isSubmittingCancellation) return;
+
+    setBookingToCancel(null);
+    setCancellationReason("");
+  };
+
+  if (!isCustomerLoggedIn || !currentCustomer) {
     return null;
   }
 
@@ -203,18 +360,29 @@ function MyBookingsPage() {
     <main className="min-h-screen bg-[var(--background)]">
       <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
         {/* Page Header */}
-        <div className="mb-8">
-          <span className="text-sm font-semibold tracking-wider text-[var(--accent)]">
-            AUTONEST ACCOUNT
-          </span>
+        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <span className="text-sm font-semibold tracking-wider text-[var(--accent)]">
+              AUTONEST ACCOUNT
+            </span>
 
-          <h1 className="mt-2 text-3xl font-bold text-[var(--text)] sm:text-4xl">
-            My Bookings
-          </h1>
+            <h1 className="mt-2 text-3xl font-bold text-[var(--text)] sm:text-4xl">
+              My Bookings
+            </h1>
 
-          <p className="mt-2 text-sm text-[var(--muted)]">
-            Manage your car bookings, cancellation requests and booking history.
-          </p>
+            <p className="mt-2 text-sm text-[var(--muted)]">
+              Manage your car bookings, cancellation requests and booking
+              history.
+            </p>
+          </div>
+
+          <Link
+            to="/new-cars"
+            className="inline-flex items-center justify-center gap-2 self-start rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90 sm:self-auto"
+          >
+            <CarFront size={17} />
+            Explore New Cars
+          </Link>
         </div>
 
         {/* Booking Statistics */}
@@ -345,6 +513,19 @@ function MyBookingsPage() {
             {visibleBookings.map((booking) => {
               const cancellation = booking.cancellationRequest;
 
+              const expiryDate = getExpiryDate(
+                booking.createdAt,
+                booking.expiresAt,
+              );
+
+              const canRequestCancellation =
+                booking.status === "pending" || booking.status === "confirmed";
+
+              const canFinalizeCancellation =
+                booking.status === "cancellation-approved" &&
+                cancellation?.requestedById === currentCustomer.id &&
+                cancellation?.requestedByRole === "customer";
+
               return (
                 <article
                   key={booking.id}
@@ -367,7 +548,7 @@ function MyBookingsPage() {
                         booking.status,
                       )}`}
                     >
-                      {booking.status.replaceAll("-", " ")}
+                      {booking.status.replace(/-/g, " ")}
                     </span>
                   </div>
 
@@ -397,7 +578,7 @@ function MyBookingsPage() {
                       </div>
 
                       <p className="mt-2 font-semibold text-[var(--text)]">
-                        {booking.preferredDate}
+                        {formatPreferredDate(booking.preferredDate)}
                       </p>
 
                       <p className="mt-1 flex items-center gap-1 text-sm text-[var(--muted)]">
@@ -422,9 +603,17 @@ function MyBookingsPage() {
                     </div>
                   </div>
 
+                  {/* Booking Status Description */}
+                  <div className="mt-5 rounded-xl bg-[var(--surface-secondary)] p-4">
+                    <p className="text-sm leading-6 text-[var(--muted)]">
+                      {getStatusDescription(booking.status)}
+                    </p>
+                  </div>
+
                   {/* Booking Expiry */}
                   {booking.status !== "cancelled" &&
-                    booking.status !== "expired" && (
+                    booking.status !== "expired" &&
+                    expiryDate && (
                       <div className="mt-5 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
                         <div className="flex items-center gap-2 text-sm font-semibold text-amber-500">
                           <Hourglass size={17} />
@@ -432,17 +621,12 @@ function MyBookingsPage() {
                         </div>
 
                         <p className="mt-1 text-sm text-[var(--muted)]">
-                          {formatDate(
-                            booking.expiresAt ||
-                              new Date(
-                                new Date(booking.createdAt).getTime() +
-                                  24 * 60 * 60 * 1000,
-                              ).toISOString(),
-                          )}
+                          {formatDate(expiryDate)}
                         </p>
 
                         <p className="mt-1 text-xs text-[var(--muted)]">
-                          This booking is valid for 24 hours from its creation.
+                          This booking normally expires 24 hours after creation,
+                          unless a different expiry is recorded.
                         </p>
                       </div>
                     )}
@@ -466,6 +650,10 @@ function MyBookingsPage() {
                       </p>
 
                       <p className="mt-2 text-xs text-[var(--muted)]">
+                        Requested by: {cancellation.requestedByName}
+                      </p>
+
+                      <p className="mt-1 text-xs text-[var(--muted)]">
                         Requested on: {formatDate(cancellation.requestedAt)}
                       </p>
 
@@ -527,8 +715,7 @@ function MyBookingsPage() {
                         <ArrowRight size={16} />
                       </Link>
 
-                      {(booking.status === "pending" ||
-                        booking.status === "confirmed") && (
+                      {canRequestCancellation && (
                         <button
                           type="button"
                           onClick={() => {
@@ -542,19 +729,16 @@ function MyBookingsPage() {
                         </button>
                       )}
 
-                      {booking.status === "cancellation-approved" &&
-                        cancellation &&
-                        cancellation.requestedById === currentCustomer.id &&
-                        cancellation.requestedByRole === "customer" && (
-                          <button
-                            type="button"
-                            onClick={() => handleFinalCancellation(booking.id)}
-                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-600"
-                          >
-                            <CheckCircle2 size={16} />
-                            Final Cancel Booking
-                          </button>
-                        )}
+                      {canFinalizeCancellation && (
+                        <button
+                          type="button"
+                          onClick={() => handleFinalCancellation(booking.id)}
+                          className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-600"
+                        >
+                          <CheckCircle2 size={16} />
+                          Final Cancel Booking
+                        </button>
+                      )}
                     </div>
                   </div>
                 </article>
@@ -572,7 +756,7 @@ function MyBookingsPage() {
       {bookingToCancel && selectedBooking && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => setBookingToCancel(null)}
+          onClick={closeCancellationModal}
         >
           <div
             role="dialog"
@@ -620,21 +804,24 @@ function MyBookingsPage() {
               <textarea
                 id="cancellation-reason"
                 rows={4}
+                maxLength={500}
                 value={cancellationReason}
                 onChange={(event) => setCancellationReason(event.target.value)}
                 placeholder="Please explain why you want to cancel this booking..."
                 className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
               />
+
+              <p className="mt-1 text-right text-xs text-[var(--muted)]">
+                {cancellationReason.length}/500
+              </p>
             </div>
 
             <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
               <button
                 type="button"
-                onClick={() => {
-                  setBookingToCancel(null);
-                  setCancellationReason("");
-                }}
-                className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+                onClick={closeCancellationModal}
+                disabled={isSubmittingCancellation}
+                className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Keep Booking
               </button>
@@ -642,11 +829,13 @@ function MyBookingsPage() {
               <button
                 type="button"
                 onClick={handleRequestCancellation}
-                disabled={!cancellationReason.trim()}
+                disabled={
+                  !cancellationReason.trim() || isSubmittingCancellation
+                }
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send size={16} />
-                Submit Request
+                {isSubmittingCancellation ? "Submitting..." : "Submit Request"}
               </button>
             </div>
           </div>

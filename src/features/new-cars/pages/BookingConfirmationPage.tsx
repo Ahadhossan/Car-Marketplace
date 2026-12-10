@@ -13,9 +13,14 @@ import {
   ShieldCheck,
   AlertCircle,
   Hourglass,
+  LockKeyhole,
+  ArrowLeft,
 } from "lucide-react";
-import { useBookingStore } from "../../../store/bookingStore";
 import toast from "react-hot-toast";
+
+import { useBookingStore } from "../../../store/bookingStore";
+import { useCustomerAuthStore } from "../../../store/customerAuthStore";
+import { useDealerAuthStore } from "../../../store/dealerAuthStore";
 
 function formatPrice(price: number) {
   return `৳${price.toLocaleString("en-BD")}`;
@@ -24,7 +29,14 @@ function formatPrice(price: number) {
 function formatDate(date?: string) {
   if (!date) return "Not available";
 
-  return new Date(date).toLocaleString("en-BD", {
+  const parsedDate = new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    return "Not available";
+  }
+
+  return parsedDate.toLocaleString("en-BD", {
+    timeZone: "Asia/Dhaka",
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -33,20 +45,53 @@ function formatDate(date?: string) {
   });
 }
 
+// Date-only values must not be shifted by timezone conversion.
+function formatPreferredDate(date?: string) {
+  if (!date) return "Not available";
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+
+  if (!match) return "Not available";
+
+  const [, year, month, day] = match;
+
+  const parsedDate = new Date(Number(year), Number(month) - 1, Number(day));
+
+  if (
+    parsedDate.getFullYear() !== Number(year) ||
+    parsedDate.getMonth() !== Number(month) - 1 ||
+    parsedDate.getDate() !== Number(day)
+  ) {
+    return "Not available";
+  }
+
+  return parsedDate.toLocaleDateString("en-BD", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 function getStatusStyle(status: string) {
   switch (status) {
     case "pending":
       return "bg-amber-500/10 text-amber-500";
+
     case "confirmed":
       return "bg-emerald-500/10 text-emerald-500";
+
     case "cancellation-requested":
       return "bg-orange-500/10 text-orange-500";
+
     case "cancellation-approved":
       return "bg-blue-500/10 text-blue-500";
+
     case "cancelled":
       return "bg-red-500/10 text-red-500";
+
     case "expired":
       return "bg-gray-500/10 text-gray-500";
+
     default:
       return "bg-[var(--surface-secondary)] text-[var(--muted)]";
   }
@@ -56,41 +101,205 @@ function getStatusDescription(status: string) {
   switch (status) {
     case "pending":
       return "Your booking request is waiting for further processing.";
+
     case "confirmed":
       return "Your booking has been confirmed.";
+
     case "cancellation-requested":
       return "Cancellation request submitted. Waiting for Admin review.";
+
     case "cancellation-approved":
       return "Admin approved the cancellation. Final cancellation is pending.";
+
     case "cancelled":
       return "This booking has been cancelled.";
+
     case "expired":
       return "This booking has expired.";
+
     default:
       return "Booking status information.";
+  }
+}
+
+function getPageHeading(status: string) {
+  switch (status) {
+    case "confirmed":
+      return "Booking Confirmed!";
+
+    case "cancelled":
+      return "Booking Cancelled";
+
+    case "expired":
+      return "Booking Expired";
+
+    case "cancellation-requested":
+      return "Cancellation Requested";
+
+    case "cancellation-approved":
+      return "Cancellation Approved";
+
+    default:
+      return "Booking Request Saved!";
+  }
+}
+
+function getPageDescription(status: string) {
+  switch (status) {
+    case "confirmed":
+      return "Your showroom booking has been confirmed. You can review the booking details below.";
+
+    case "cancelled":
+      return "This booking has been cancelled. You can review its details below.";
+
+    case "expired":
+      return "This booking has expired. You can review its previous details below.";
+
+    case "cancellation-requested":
+      return "Your cancellation request has been submitted and is waiting for Admin review.";
+
+    case "cancellation-approved":
+      return "Your cancellation request has been approved. The final cancellation step is still pending.";
+
+    default:
+      return "Your demo booking request has been saved in this browser. This does not mean the dealer has received or confirmed it.";
   }
 }
 
 function BookingConfirmationPage() {
   const { reference } = useParams<{ reference: string }>();
 
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
+
+  const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
   const booking = useBookingStore((state) =>
     state.getBookingByReference(reference || ""),
   );
 
-  if (!booking) {
-    return <Navigate to="/new-cars" replace />;
+  const isDealerAccount = Boolean(currentDealer);
+  const isCustomerLoggedIn = Boolean(currentCustomer) && !isDealerAccount;
+
+  // Dealer and showroom accounts cannot access customer confirmations.
+  if (isDealerAccount) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[var(--background)] px-4 py-16">
+        <div className="w-full max-w-lg rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-7 text-center shadow-xl sm:p-10">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-500">
+            <LockKeyhole size={30} />
+          </div>
+
+          <h1 className="mt-6 text-2xl font-bold text-[var(--text)]">
+            Customer Access Only
+          </h1>
+
+          <p className="mx-auto mt-3 max-w-md text-sm leading-7 text-[var(--muted)]">
+            Booking confirmations are private and can only be accessed by the
+            customer who created the booking. Dealer and showroom accounts
+            cannot access customer booking confirmations.
+          </p>
+
+          <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:justify-center">
+            <Link
+              to="/new-cars"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+            >
+              <ArrowLeft size={16} />
+              Explore Cars
+            </Link>
+
+            <Link
+              to="/dealer/dashboard"
+              className="inline-flex items-center justify-center rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
+            >
+              Dealer Dashboard
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
   }
 
-  const bookedByRole = booking.bookedByRole || "customer";
+  // Guests must log in before booking lookup results are revealed.
+  if (!isCustomerLoggedIn || !currentCustomer) {
+    return (
+      <Navigate
+        to="/customer/login"
+        replace
+        state={{
+          from: `/booking/confirmation/${reference}`,
+          accountType: "customer",
+        }}
+      />
+    );
+  }
+
+  // Do not reveal booking information for another customer's reference.
+  if (!booking) {
+    return <Navigate to="/my-bookings" replace />;
+  }
+
+  // New customer bookings must match both account identifiers.
+  // Legacy records without bookedByRole are supported only when
+  // they also have no bookedById and belong to this customer.
+  const isBookingOwner =
+    booking.bookedByRole === "customer"
+      ? booking.bookedById === currentCustomer.id &&
+        booking.customerId === currentCustomer.id
+      : booking.bookedByRole === undefined &&
+        !booking.bookedById &&
+        booking.customerId === currentCustomer.id;
+
+  if (!isBookingOwner) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[var(--background)] px-4 py-16">
+        <div className="w-full max-w-lg rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-7 text-center shadow-xl sm:p-10">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-500/10 text-red-500">
+            <ShieldCheck size={30} />
+          </div>
+
+          <h1 className="mt-6 text-2xl font-bold text-[var(--text)]">
+            Booking Access Restricted
+          </h1>
+
+          <p className="mt-3 text-sm leading-7 text-[var(--muted)]">
+            This booking does not belong to your customer account. For privacy
+            and security, you can only view bookings created through your own
+            account.
+          </p>
+
+          <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:justify-center">
+            <Link
+              to="/my-bookings"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
+            >
+              My Bookings
+              <ArrowRight size={16} />
+            </Link>
+
+            <Link
+              to="/new-cars"
+              className="inline-flex items-center justify-center rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+            >
+              Explore Cars
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   const bookedByName =
     booking.bookedByName || booking.customerName || "Not available";
 
-  const isCustomerBooking = bookedByRole === "customer";
-
   const copyReference = async () => {
     try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable");
+      }
+
       await navigator.clipboard.writeText(booking.reference);
       toast.success("Reference number copied!");
     } catch {
@@ -98,13 +307,41 @@ function BookingConfirmationPage() {
     }
   };
 
+  const parsedCreatedAt = new Date(booking.createdAt);
+
+  const expiryDate = booking.expiresAt
+    ? booking.expiresAt
+    : !Number.isNaN(parsedCreatedAt.getTime())
+      ? new Date(parsedCreatedAt.getTime() + 24 * 60 * 60 * 1000).toISOString()
+      : undefined;
+
+  const showExpiry =
+    booking.status !== "cancelled" &&
+    booking.status !== "expired" &&
+    Boolean(expiryDate);
+
   return (
     <main className="min-h-screen bg-[var(--background)] px-4 py-12">
       <div className="mx-auto max-w-3xl">
-        {/* Success Header */}
+        {/* Status Header */}
         <div className="mb-8 text-center">
-          <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-emerald-500/10">
-            <CheckCircle2 size={42} className="text-emerald-500" />
+          <div
+            className={`mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full ${
+              booking.status === "confirmed"
+                ? "bg-emerald-500/10"
+                : booking.status === "cancelled" || booking.status === "expired"
+                  ? "bg-red-500/10"
+                  : "bg-[var(--accent)]/10"
+            }`}
+          >
+            {booking.status === "confirmed" ? (
+              <CheckCircle2 size={42} className="text-emerald-500" />
+            ) : booking.status === "cancelled" ||
+              booking.status === "expired" ? (
+              <AlertCircle size={42} className="text-red-500" />
+            ) : (
+              <CalendarDays size={42} className="text-[var(--accent)]" />
+            )}
           </div>
 
           <span className="text-sm font-semibold tracking-wider text-[var(--accent)]">
@@ -112,17 +349,16 @@ function BookingConfirmationPage() {
           </span>
 
           <h1 className="mt-3 text-3xl font-bold text-[var(--text)] sm:text-4xl">
-            Booking Request Saved!
+            {getPageHeading(booking.status)}
           </h1>
 
           <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-[var(--muted)]">
-            Your demo booking request has been saved in this browser. This does
-            not mean the dealer has received or confirmed it.
+            {getPageDescription(booking.status)}
           </p>
         </div>
 
         {/* Reference Card */}
-        <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7">
+        <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-sm sm:p-7">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <p className="text-sm text-[var(--muted)]">Booking Reference</p>
@@ -167,7 +403,7 @@ function BookingConfirmationPage() {
                   booking.status,
                 )}`}
               >
-                {booking.status.replaceAll("-", " ")}
+                {booking.status.replace(/-/g, " ")}
               </span>
             </div>
 
@@ -193,8 +429,8 @@ function BookingConfirmationPage() {
 
               <div>
                 <p className="text-xs text-[var(--muted)]">Account Type</p>
-                <p className="mt-1 text-sm font-semibold capitalize text-[var(--text)]">
-                  {bookedByRole}
+                <p className="mt-1 text-sm font-semibold text-[var(--text)]">
+                  Customer
                 </p>
               </div>
             </div>
@@ -225,9 +461,7 @@ function BookingConfirmationPage() {
           {/* Contact Details */}
           <div className="mt-7">
             <h3 className="mb-4 font-semibold text-[var(--text)]">
-              {isCustomerBooking
-                ? "Customer Information"
-                : "Booking Contact Information"}
+              Customer Information
             </h3>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -275,7 +509,7 @@ function BookingConfirmationPage() {
                 <div>
                   <p className="text-xs text-[var(--muted)]">Preferred Date</p>
                   <p className="mt-1 text-sm font-semibold text-[var(--text)]">
-                    {booking.preferredDate}
+                    {formatPreferredDate(booking.preferredDate)}
                   </p>
                 </div>
               </div>
@@ -293,12 +527,12 @@ function BookingConfirmationPage() {
 
             <div className="mt-4 flex items-center gap-2 text-sm text-[var(--muted)]">
               <MapPin size={16} />
-              {booking.dealerName}
+              <span>{booking.dealerName}</span>
             </div>
           </div>
 
           {/* Expiry */}
-          {booking.status !== "cancelled" && booking.status !== "expired" && (
+          {showExpiry && expiryDate && (
             <div className="mt-7 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-500">
                 <Hourglass size={17} />
@@ -306,16 +540,12 @@ function BookingConfirmationPage() {
               </h3>
 
               <p className="mt-2 text-sm text-[var(--muted)]">
-                {formatDate(
-                  booking.expiresAt ||
-                    new Date(
-                      new Date(booking.createdAt).getTime() +
-                        24 * 60 * 60 * 1000,
-                    ).toISOString(),
-                )}
+                {formatDate(expiryDate)}
               </p>
+
               <p className="mt-1 text-xs text-[var(--muted)]">
-                This demo booking is valid for 24 hours from its creation.
+                This demo booking normally expires 24 hours after creation,
+                unless a different expiry time is recorded.
               </p>
             </div>
           )}
@@ -378,6 +608,7 @@ function BookingConfirmationPage() {
             </div>
           )}
 
+          {/* Additional Message */}
           {booking.message && (
             <div className="mt-7">
               <h3 className="mb-2 font-semibold text-[var(--text)]">
@@ -390,20 +621,30 @@ function BookingConfirmationPage() {
             </div>
           )}
 
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+          {/* Action Buttons */}
+          <div className="mt-8 grid gap-3 sm:grid-cols-3">
             <Link
               to="/new-cars"
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
             >
-              Explore More Cars
-              <ArrowRight size={17} />
+              Explore Cars
+              <ArrowRight size={16} />
+            </Link>
+
+            <Link
+              to="/my-bookings"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-4 py-3 text-sm font-semibold text-[var(--accent)] transition hover:bg-[var(--accent)]/20"
+            >
+              <CalendarDays size={17} />
+              My Bookings
             </Link>
 
             <Link
               to={`/new-cars/${booking.carSlug}`}
-              className="inline-flex flex-1 items-center justify-center rounded-xl border border-[var(--border)] px-5 py-3 font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
             >
-              View Car Details
+              <CarFront size={17} />
+              View Car
             </Link>
           </div>
         </section>
