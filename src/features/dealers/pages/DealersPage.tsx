@@ -15,6 +15,7 @@ import {
 import { dealers as demoDealers } from "../../../data/dealers";
 import { newCars } from "../../../data/newCars";
 import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+import { useNewCarStore } from "../../../store/newCarStore";
 
 interface DealerCardData {
   id: string;
@@ -49,7 +50,7 @@ const getLocationFromAddress = (address: string) => {
   return parts.length >= 3 ? parts[1] : parts[0] || "Bangladesh";
 };
 
-// Generate a consistent public profile URL without the dealer- prefix.
+// Keep this URL pattern consistent with DealerDetailsPage.
 const getRegisteredDealerSlug = (businessName: string, dealerId: string) => {
   const shortId = dealerId.replace(/^dealer-/, "");
   return `${slugify(businessName)}-${shortId}`;
@@ -61,7 +62,41 @@ function DealersPage() {
 
   const registeredDealers = useDealerAuthStore((state) => state.dealers);
 
-  // Demo authorized dealers
+  const dealerInventory = useNewCarStore((state) => state.cars);
+  const deletedCars = useNewCarStore((state) => state.deletedCars);
+
+  // Merge demo inventory with dealer-managed inventory.
+  // Dealer inventory takes priority when the same slug exists.
+  const allCars = useMemo(() => {
+    const carsBySlug = new Map(newCars.map((car) => [car.slug, car]));
+
+    dealerInventory.forEach((car) => {
+      carsBySlug.set(car.slug, car);
+    });
+
+    return Array.from(carsBySlug.values());
+  }, [dealerInventory]);
+
+  // Exclude soft-deleted cars from public counts.
+  const deletedIds = useMemo(
+    () => new Set(deletedCars.map((item) => item.car.id)),
+    [deletedCars],
+  );
+
+  const deletedSlugs = useMemo(
+    () => new Set(deletedCars.map((item) => item.car.slug)),
+    [deletedCars],
+  );
+
+  const publicCars = useMemo(
+    () =>
+      allCars.filter(
+        (car) => !deletedIds.has(car.id) && !deletedSlugs.has(car.slug),
+      ),
+    [allCars, deletedIds, deletedSlugs],
+  );
+
+  // Demo authorized dealers.
   const demoDealerCards = useMemo<DealerCardData[]>(
     () =>
       demoDealers
@@ -85,7 +120,7 @@ function DealersPage() {
     [],
   );
 
-  // Approved and active registered authorized dealers
+  // Approved and active registered authorized dealers.
   const registeredDealerCards = useMemo<DealerCardData[]>(
     () =>
       registeredDealers
@@ -124,13 +159,13 @@ function DealersPage() {
     [demoDealerCards, registeredDealerCards],
   );
 
-  // Dynamic locations from all visible dealers
+  // Dynamic locations from all visible dealers.
   const locations = useMemo(
     () => [...new Set(allDealers.map((dealer) => dealer.location))].sort(),
     [allDealers],
   );
 
-  // Search and location filtering
+  // Search and location filtering.
   const filteredDealers = useMemo(() => {
     const searchText = search.trim().toLowerCase();
 
@@ -151,9 +186,13 @@ function DealersPage() {
     });
   }, [allDealers, search, location]);
 
+  // Count only publicly visible and in-stock vehicles.
   const getAvailableCars = (dealerId: string) =>
-    newCars.filter(
-      (car) => car.dealerId === dealerId && car.status === "available",
+    publicCars.filter(
+      (car) =>
+        car.dealerId === dealerId &&
+        car.status === "available" &&
+        car.stock > 0,
     ).length;
 
   const clearFilters = () => {
@@ -163,9 +202,10 @@ function DealersPage() {
 
   const verifiedCount = allDealers.filter((dealer) => dealer.verified).length;
 
-  const availableVehicleCount = newCars.filter(
+  const availableVehicleCount = publicCars.filter(
     (car) =>
       car.status === "available" &&
+      car.stock > 0 &&
       allDealers.some((dealer) => dealer.id === car.dealerId),
   ).length;
 
@@ -230,6 +270,7 @@ function DealersPage() {
             <h2 className="text-2xl font-bold text-[var(--text)]">
               Explore Authorized Dealers
             </h2>
+
             <p className="mt-2 text-sm text-[var(--muted)]">
               Find trusted authorized dealers for your next car.
             </p>
@@ -303,6 +344,10 @@ function DealersPage() {
             {filteredDealers.map((dealer) => {
               const availableCars = getAvailableCars(dealer.id);
 
+              const profilePath = dealer.isRegistered
+                ? `/dealers/${dealer.slug}`
+                : `/dealers/${dealer.slug}`;
+
               return (
                 <article
                   key={dealer.id}
@@ -334,7 +379,9 @@ function DealersPage() {
                     </div>
 
                     <div className="absolute bottom-4 left-4 flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl border border-white/30 bg-white text-lg font-black text-gray-900 shadow-lg">
-                      {dealer.logo.startsWith("http") ? (
+                      {dealer.logo.startsWith("http") ||
+                      dealer.logo.startsWith("/") ||
+                      dealer.logo.startsWith("data:") ? (
                         <img
                           src={dealer.logo}
                           alt={`${dealer.name} logo`}
@@ -407,13 +454,14 @@ function DealersPage() {
                     <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-5">
                       <div className="flex items-center gap-2">
                         <CarFront size={19} className="text-[var(--accent)]" />
+
                         <span className="text-sm font-semibold text-[var(--text)]">
                           {availableCars} Cars Available
                         </span>
                       </div>
 
                       <Link
-                        to={`/dealers/${dealer.slug}`}
+                        to={profilePath}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-85"
                       >
                         View Profile

@@ -14,6 +14,7 @@ import {
 import { dealers as demoDealers } from "../../../data/dealers";
 import { newCars } from "../../../data/newCars";
 import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+import { useNewCarStore } from "../../../store/newCarStore";
 
 interface ShowroomCardData {
   id: string;
@@ -29,6 +30,9 @@ interface ShowroomCardData {
   verified: boolean;
   isDemo: boolean;
 }
+
+const DEFAULT_COVER_IMAGE =
+  "https://images.unsplash.com/photo-1486262715619-67b85e0b08d3?auto=format&fit=crop&w=1200&q=80";
 
 const slugify = (value: string) =>
   value
@@ -54,6 +58,26 @@ function ShowroomsPage() {
 
   const registeredDealers = useDealerAuthStore((state) => state.dealers);
 
+  const storeCars = useNewCarStore((state) => state.cars);
+  const deletedCars = useNewCarStore((state) => state.deletedCars);
+
+  // Combine demo and dealer-created inventory.
+  // Store inventory overrides demo inventory with the same slug.
+  const dealerInventory = useMemo(() => {
+    const inventoryMap = new Map(
+      [...newCars, ...storeCars].map((car) => [car.slug, car]),
+    );
+
+    const deletedIds = new Set(deletedCars.map((item) => item.car.id));
+
+    const deletedSlugs = new Set(deletedCars.map((item) => item.car.slug));
+
+    return Array.from(inventoryMap.values()).filter(
+      (car) => !deletedIds.has(car.id) && !deletedSlugs.has(car.slug),
+    );
+  }, [storeCars, deletedCars]);
+
+  // Build public showroom directory.
   const showrooms = useMemo<ShowroomCardData[]>(() => {
     const demoShowrooms: ShowroomCardData[] = demoDealers
       .filter((dealer) => dealer.type === "registered-showroom")
@@ -85,9 +109,7 @@ function ShowroomsPage() {
         slug: getRegisteredShowroomSlug(dealer.businessName, dealer.id),
         name: dealer.businessName,
         logo: dealer.logo || "",
-        coverImage:
-          dealer.coverImage ||
-          "https://images.unsplash.com/photo-1486262715619-67b85e0b08d3?auto=format&fit=crop&w=1200&q=80",
+        coverImage: dealer.coverImage || DEFAULT_COVER_IMAGE,
         location: getLocationFromAddress(dealer.address),
         address: dealer.address,
         phone: dealer.phone,
@@ -99,9 +121,17 @@ function ShowroomsPage() {
         isDemo: false,
       }));
 
-    return [...demoShowrooms, ...approvedShowrooms];
+    // Avoid duplicate showroom records.
+    const showroomMap = new Map<string, ShowroomCardData>();
+
+    [...demoShowrooms, ...approvedShowrooms].forEach((showroom) => {
+      showroomMap.set(showroom.id, showroom);
+    });
+
+    return Array.from(showroomMap.values());
   }, [registeredDealers]);
 
+  // Available locations for filtering.
   const locations = useMemo(
     () => [
       "All Locations",
@@ -112,6 +142,7 @@ function ShowroomsPage() {
     [showrooms],
   );
 
+  // Search and location filtering.
   const filteredShowrooms = useMemo(() => {
     const query = searchQuery.toLowerCase().trim();
 
@@ -131,18 +162,34 @@ function ShowroomsPage() {
     });
   }, [showrooms, searchQuery, selectedLocation]);
 
-  const availableCarsCount = showrooms.reduce(
-    (total, showroom) =>
-      total +
-      newCars.filter(
-        (car) => car.dealerId === showroom.id && car.status === "available",
-      ).length,
-    0,
-  );
+  // Only available cars with positive stock are counted.
+  const getAvailableCarsCount = (dealerId: string) =>
+    dealerInventory.filter(
+      (car) =>
+        car.dealerId === dealerId &&
+        car.status === "available" &&
+        car.stock > 0,
+    ).length;
+
+  const availableCarsCount = useMemo(() => {
+    const showroomIds = new Set(showrooms.map((showroom) => showroom.id));
+
+    return dealerInventory.filter(
+      (car) =>
+        showroomIds.has(car.dealerId) &&
+        car.status === "available" &&
+        car.stock > 0,
+    ).length;
+  }, [showrooms, dealerInventory]);
 
   const verifiedCount = showrooms.filter(
     (showroom) => showroom.verified,
   ).length;
+
+  const clearFilters = () => {
+    setSearchQuery("");
+    setSelectedLocation("All Locations");
+  };
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
@@ -178,12 +225,15 @@ function ShowroomsPage() {
             </div>
           </div>
 
+          {/* Statistics */}
           <div className="mt-12 grid grid-cols-2 gap-4 lg:grid-cols-3">
             <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
               <Store className="mb-3 text-[var(--accent)]" size={24} />
+
               <p className="text-3xl font-bold text-[var(--foreground)]">
                 {showrooms.length}
               </p>
+
               <p className="mt-1 text-sm text-[var(--muted-foreground)]">
                 Registered Showrooms
               </p>
@@ -191,9 +241,11 @@ function ShowroomsPage() {
 
             <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
               <CheckCircle2 className="mb-3 text-[var(--accent)]" size={24} />
+
               <p className="text-3xl font-bold text-[var(--foreground)]">
                 {verifiedCount}
               </p>
+
               <p className="mt-1 text-sm text-[var(--muted-foreground)]">
                 Approved Showrooms
               </p>
@@ -201,9 +253,11 @@ function ShowroomsPage() {
 
             <div className="col-span-2 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5 lg:col-span-1">
               <CarFront className="mb-3 text-[var(--accent)]" size={24} />
+
               <p className="text-3xl font-bold text-[var(--foreground)]">
                 {availableCarsCount}
               </p>
+
               <p className="mt-1 text-sm text-[var(--muted-foreground)]">
                 Available New Cars
               </p>
@@ -212,13 +266,14 @@ function ShowroomsPage() {
         </div>
       </section>
 
-      {/* Directory */}
+      {/* Showroom Directory */}
       <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="mb-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <h2 className="text-2xl font-bold text-[var(--foreground)] sm:text-3xl">
               Find a Showroom
             </h2>
+
             <p className="mt-2 text-sm text-[var(--muted-foreground)]">
               Browse approved registered showrooms and their vehicle
               collections.
@@ -231,18 +286,20 @@ function ShowroomsPage() {
           </p>
         </div>
 
-        {/* Search and Filter */}
+        {/* Search and Location Filter */}
         <div className="mb-8 grid gap-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 md:grid-cols-[1fr_240px]">
           <div className="relative">
             <Search
               size={19}
               className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]"
             />
+
             <input
               type="text"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Search showroom, location or specialty..."
+              aria-label="Search showrooms"
               className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] py-3 pl-12 pr-4 text-sm text-[var(--foreground)] outline-none transition focus:border-[var(--accent)]"
             />
           </div>
@@ -250,6 +307,7 @@ function ShowroomsPage() {
           <select
             value={selectedLocation}
             onChange={(event) => setSelectedLocation(event.target.value)}
+            aria-label="Filter showrooms by location"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--foreground)] outline-none focus:border-[var(--accent)]"
           >
             {locations.map((location) => (
@@ -264,31 +322,32 @@ function ShowroomsPage() {
         {filteredShowrooms.length > 0 ? (
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {filteredShowrooms.map((showroom) => {
-              const carCount = newCars.filter(
-                (car) =>
-                  car.dealerId === showroom.id && car.status === "available",
-              ).length;
+              const carCount = getAvailableCarsCount(showroom.id);
 
               return (
                 <article
                   key={showroom.id}
                   className="group overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] transition duration-300 hover:-translate-y-1 hover:border-[var(--accent)]/50 hover:shadow-xl"
                 >
+                  {/* Cover Image */}
                   <div className="relative h-48 overflow-hidden bg-[var(--muted)]">
                     <img
                       src={showroom.coverImage}
                       alt={`${showroom.name} showroom`}
+                      loading="lazy"
                       className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                     />
 
                     <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
 
+                    {/* Showroom Identity */}
                     <div className="absolute bottom-4 left-4 flex items-center gap-3">
                       <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl border border-white/30 bg-white text-lg font-bold text-gray-800 shadow-lg">
                         {showroom.logo ? (
                           <img
                             src={showroom.logo}
                             alt={`${showroom.name} logo`}
+                            loading="lazy"
                             className="h-full w-full object-cover"
                           />
                         ) : (
@@ -296,17 +355,19 @@ function ShowroomsPage() {
                         )}
                       </div>
 
-                      <div>
+                      <div className="min-w-0">
                         <p className="text-xs font-medium text-white/80">
                           Registered Showroom
                         </p>
-                        <h3 className="font-bold text-white">
+
+                        <h3 className="truncate font-bold text-white">
                           {showroom.name}
                         </h3>
                       </div>
                     </div>
                   </div>
 
+                  {/* Card Content */}
                   <div className="p-5">
                     {showroom.verified && (
                       <div className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-600">
@@ -319,12 +380,14 @@ function ShowroomsPage() {
                       {showroom.description}
                     </p>
 
+                    {/* Contact and Inventory */}
                     <div className="mt-5 space-y-3 border-t border-[var(--border)] pt-4">
                       <div className="flex items-start gap-2 text-sm text-[var(--muted-foreground)]">
                         <MapPin
                           size={17}
                           className="mt-0.5 shrink-0 text-[var(--accent)]"
                         />
+
                         <span>{showroom.address}</span>
                       </div>
 
@@ -333,6 +396,7 @@ function ShowroomsPage() {
                           size={16}
                           className="shrink-0 text-[var(--accent)]"
                         />
+
                         <span>{showroom.phone}</span>
                       </div>
 
@@ -341,6 +405,7 @@ function ShowroomsPage() {
                           size={17}
                           className="shrink-0 text-[var(--accent)]"
                         />
+
                         <span>
                           {carCount} available new car
                           {carCount !== 1 ? "s" : ""}
@@ -348,6 +413,7 @@ function ShowroomsPage() {
                       </div>
                     </div>
 
+                    {/* Specialties */}
                     {showroom.specialties.length > 0 && (
                       <div className="mt-4 flex flex-wrap gap-2">
                         {showroom.specialties.slice(0, 3).map((item) => (
@@ -361,6 +427,7 @@ function ShowroomsPage() {
                       </div>
                     )}
 
+                    {/* Profile Link */}
                     <Link
                       to={`/dealers/${showroom.slug}`}
                       className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-bold text-black transition hover:opacity-90"
@@ -374,24 +441,25 @@ function ShowroomsPage() {
             })}
           </div>
         ) : (
+          /* Empty State */
           <div className="rounded-2xl border border-dashed border-[var(--border)] px-6 py-16 text-center">
             <Building2
               size={42}
               className="mx-auto mb-4 text-[var(--muted-foreground)]"
             />
+
             <h3 className="text-xl font-bold text-[var(--foreground)]">
               No Showrooms Found
             </h3>
+
             <p className="mx-auto mt-2 max-w-md text-sm text-[var(--muted-foreground)]">
               No approved showrooms match your search. Try another showroom name
               or location.
             </p>
+
             <button
               type="button"
-              onClick={() => {
-                setSearchQuery("");
-                setSelectedLocation("All Locations");
-              }}
+              onClick={clearFilters}
               className="mt-5 rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-bold text-black transition hover:opacity-90"
             >
               Clear Filters

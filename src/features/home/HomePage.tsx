@@ -1,5 +1,7 @@
-import { motion } from "framer-motion";
+import { useEffect, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowLeft,
   ArrowRight,
   ShieldCheck,
   Sparkles,
@@ -10,161 +12,283 @@ import {
 import { Link } from "react-router-dom";
 
 import CarSearch from "./components/CarSearch";
+import PopularSearches from "./components/PopularSearches";
 import FeaturedNewCars from "./components/FeaturedNewCars";
 import FeaturedCars from "./components/FeaturedCars";
 import SpecialOffersSection from "./components/SpecialOffersSection";
 import PopularBrands from "./components/PopularBrands";
 import CarCategories from "./components/CarCategories";
+import FeaturedShowrooms from "./components/FeaturedShowrooms";
+import RecentlyViewedCars from "./components/RecentlyViewedCars";
 import SellerCTA from "./components/SellerCTA";
 
-function HomePage() {
-  return (
-    <>
-      {/* HERO SECTION */}
-      <section className="relative flex min-h-[650px] items-center overflow-hidden bg-[#101214] md:min-h-[720px]">
-        {/* Background Image */}
-        <img
-          src="https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=2000&q=90"
-          alt="Premium luxury car"
-          fetchPriority="high"
-          className="absolute inset-0 h-full w-full object-cover object-center"
-        />
+const heroSlides = [
+  {
+    id: 1,
+    image:
+      "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1920&q=75",
+    alt: "Premium luxury sports car",
+    eyebrow: "YOUR JOURNEY STARTS HERE",
+    title: "Find Your Dream Car,",
+    highlight: "Drive Your Future.",
+    description:
+      "Discover new and pre-owned cars from trusted dealers and sellers across Bangladesh.",
+  },
+  {
+    id: 2,
+    image:
+      "https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1920&q=75",
+    alt: "Modern sports car on the road",
+    eyebrow: "EXPLORE THE LATEST MODELS",
+    title: "Discover Your Next",
+    highlight: "New Car.",
+    description:
+      "Explore the latest models, compare features and find the right car for your lifestyle.",
+  },
+  {
+    id: 3,
+    image:
+      "https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=1920&q=75",
+    alt: "Premium car in a scenic location",
+    eyebrow: "SELL WITH CONFIDENCE",
+    title: "Ready for a New",
+    highlight: "Adventure?",
+    description:
+      "List your car and connect with potential buyers through Bangladesh's car marketplace.",
+  },
+];
 
-        {/* Overlays */}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#101214] via-[#101214]/90 to-[#101214]/30" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#101214]/90 via-transparent to-[#101214]/20" />
+const AUTO_SLIDE_INTERVAL = 5000;
+
+const HomePage = () => {
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [imageFailed, setImageFailed] = useState(false);
+
+  const currentSlide = heroSlides[activeSlide];
+
+  const goToNext = () => {
+    setActiveSlide((previous) => (previous + 1) % heroSlides.length);
+  };
+
+  const goToPrevious = () => {
+    setActiveSlide(
+      (previous) => (previous - 1 + heroSlides.length) % heroSlides.length,
+    );
+  };
+
+  const goToSlide = (index: number) => {
+    setActiveSlide(index);
+  };
+
+  // Automatic slide transition
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setActiveSlide((previous) => (previous + 1) % heroSlides.length);
+    }, AUTO_SLIDE_INTERVAL);
+
+    return () => window.clearInterval(interval);
+  }, []);
+
+  // Reset image fallback when slide changes
+  useEffect(() => {
+    setImageFailed(false);
+  }, [activeSlide]);
+
+  return (
+    <main className="min-h-screen overflow-hidden bg-background">
+      {/* Hero Slider */}
+      <section className="relative isolate flex min-h-[620px] items-center overflow-hidden bg-[#080b12] sm:min-h-[680px] lg:min-h-[760px]">
+        {/* Background Images */}
+        <div className="absolute inset-0 -z-20 overflow-hidden">
+          {!imageFailed && (
+            <AnimatePresence mode="sync">
+              <motion.img
+                key={currentSlide.id}
+                src={currentSlide.image}
+                alt={currentSlide.alt}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{
+                  duration: 1.1,
+                  ease: "easeInOut",
+                }}
+                onError={() => setImageFailed(true)}
+                loading={activeSlide === 0 ? "eager" : "lazy"}
+                decoding="async"
+                fetchPriority={activeSlide === 0 ? "high" : "auto"}
+                className="absolute inset-0 h-full w-full object-cover object-center"
+              />
+            </AnimatePresence>
+          )}
+        </div>
+
+        {/* Dark Overlay */}
+        <div className="absolute inset-0 -z-10 bg-gradient-to-r from-[#080b12] via-[#080b12]/85 to-[#080b12]/25" />
+
+        <div className="absolute inset-0 -z-10 bg-gradient-to-t from-[#080b12] via-transparent to-[#080b12]/30" />
 
         {/* Decorative Glow */}
-        <div className="absolute -left-40 top-1/3 h-96 w-96 rounded-full bg-[#B7F36B]/10 blur-[120px]" />
+        <div className="absolute -right-40 top-1/4 -z-10 h-[420px] w-[420px] rounded-full bg-[var(--accent)]/10 blur-[140px]" />
 
-        <div className="relative mx-auto w-full max-w-7xl px-5 py-24 lg:px-8">
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, ease: "easeOut" }}
-            className="max-w-3xl"
-          >
-            {/* Badge */}
-            <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-[#B7F36B]/30 bg-[#B7F36B]/10 px-4 py-2 text-xs font-semibold tracking-wide text-[#B7F36B] backdrop-blur-md sm:text-sm">
-              <Sparkles size={16} />
-              Bangladesh's Smarter Car Marketplace
-            </div>
+        {/* Hero Content */}
+        <div className="mx-auto w-full max-w-7xl px-4 py-24 sm:px-6 lg:px-8">
+          <div className="max-w-3xl">
+            {/* Dynamic Slide Content */}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={currentSlide.id}
+                initial={{ opacity: 0, y: 24 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -16 }}
+                transition={{
+                  duration: 0.65,
+                  ease: "easeInOut",
+                }}
+              >
+                {/* Eyebrow */}
+                <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-2 backdrop-blur-md">
+                  <Sparkles size={15} className="text-[var(--accent)]" />
 
-            {/* Heading */}
-            <h1 className="font-heading text-5xl font-extrabold leading-[1.12] tracking-tight text-white sm:text-6xl lg:text-7xl xl:text-[70px]">
-              Find Your Dream Car,
-              <span className="mt-2 block text-[#B7F36B]">
-                Drive Your Future.
-              </span>
-            </h1>
+                  <span className="text-[10px] font-bold tracking-[0.2em] text-white/85 sm:text-xs">
+                    {currentSlide.eyebrow}
+                  </span>
+                </div>
 
-            {/* Description */}
-            <p className="mt-7 max-w-xl text-base leading-8 text-gray-300 md:text-lg">
-              Discover new and used cars, compare your favorite models and
-              connect with trusted dealers across Bangladesh. Your next journey
-              starts here.
-            </p>
+                {/* Heading */}
+                <h1 className="text-4xl font-extrabold leading-[1.12] tracking-tight text-white sm:text-5xl md:text-6xl lg:text-7xl">
+                  {currentSlide.title}
 
-            {/* Action Buttons */}
+                  <span className="mt-1 block text-[var(--accent)]">
+                    {currentSlide.highlight}
+                  </span>
+                </h1>
 
-            {/* Action Buttons */}
-            <div className="mt-9 flex flex-wrap items-center gap-4">
+                {/* Description */}
+                <p className="mt-6 max-w-2xl text-sm leading-7 text-gray-300 sm:text-base sm:leading-8 lg:text-lg">
+                  {currentSlide.description}
+                </p>
+              </motion.div>
+            </AnimatePresence>
+
+            {/* Fixed Hero Actions - Always Visible */}
+            <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              {/* Buy New Car */}
               <Link
                 to="/new-cars"
-                className="group inline-flex items-center gap-2 rounded-xl bg-[#B7F36B] px-6 py-4 text-sm font-bold text-[#101214] shadow-lg shadow-[#B7F36B]/10 transition duration-300 hover:-translate-y-1 hover:bg-[#a4df59]"
+                className="group inline-flex min-h-13 items-center justify-center gap-3 rounded-xl bg-[var(--accent)] px-7 py-4 text-sm font-bold text-[#101510] transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_10px_35px_rgba(183,243,107,0.2)]"
               >
-                <CarFront size={19} />
-                Explore New Cars
+                Buy New Car
                 <ArrowRight
                   size={18}
                   className="transition-transform group-hover:translate-x-1"
                 />
               </Link>
 
+              {/* Buy Used Car */}
               <Link
                 to="/cars"
-                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/5 px-6 py-4 text-sm font-bold text-white backdrop-blur-md transition duration-300 hover:-translate-y-1 hover:border-[#B7F36B] hover:text-[#B7F36B]"
+                className="inline-flex min-h-13 items-center justify-center gap-3 rounded-xl border border-white/25 bg-white/5 px-7 py-4 text-sm font-bold text-white backdrop-blur-md transition-all duration-300 hover:border-white/50 hover:bg-white/10"
               >
-                Explore Used Cars
+                Buy Used Car
+                <CarFront size={18} />
               </Link>
 
+              {/* Sell Your Car */}
               <Link
                 to="/sell-car"
-                className="group inline-flex items-center gap-2 rounded-xl border border-[#B7F36B]/50 bg-[#B7F36B]/10 px-6 py-4 text-sm font-bold text-[#B7F36B] backdrop-blur-md transition duration-300 hover:-translate-y-1 hover:bg-[#B7F36B] hover:text-[#101214]"
+                className="inline-flex min-h-13 items-center justify-center gap-3 rounded-xl border border-white/25 bg-white/5 px-7 py-4 text-sm font-bold text-white backdrop-blur-md transition-all duration-300 hover:border-[var(--accent)] hover:bg-white/10"
               >
-                <Store size={19} />
                 Sell Your Car
-                <ArrowRight
-                  size={18}
-                  className="transition-transform group-hover:translate-x-1"
-                />
+                <Store size={18} />
               </Link>
             </div>
 
             {/* Trust Indicators */}
-            <div className="mt-12 flex flex-wrap items-center gap-x-8 gap-y-4 border-t border-white/15 pt-7">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B7F36B]/10 text-[#B7F36B]">
-                  <ShieldCheck size={21} />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-white">
-                    Trusted Marketplace
-                  </p>
-                  <p className="text-xs text-gray-400">Shop with confidence</p>
-                </div>
+            <div className="mt-12 flex flex-wrap items-center gap-x-7 gap-y-4 border-t border-white/10 pt-7">
+              <div className="flex items-center gap-2 text-xs text-gray-300">
+                <ShieldCheck size={17} className="text-[var(--accent)]" />
+                <span>Trusted Marketplace</span>
               </div>
 
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B7F36B]/10 text-[#B7F36B]">
-                  <BadgeCheck size={21} />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-white">
-                    Verified Dealers
-                  </p>
-                  <p className="text-xs text-gray-400">Connect with dealers</p>
-                </div>
+              <div className="flex items-center gap-2 text-xs text-gray-300">
+                <BadgeCheck size={17} className="text-[var(--accent)]" />
+                <span>Dealer Network</span>
               </div>
 
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B7F36B]/10 text-[#B7F36B]">
-                  <Store size={21} />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-white">
-                    Easy Car Discovery
-                  </p>
-                  <p className="text-xs text-gray-400">New and used vehicles</p>
-                </div>
+              <div className="flex items-center gap-2 text-xs text-gray-300">
+                <CarFront size={17} className="text-[var(--accent)]" />
+                <span>New & Used Cars</span>
               </div>
             </div>
-          </motion.div>
+          </div>
+        </div>
+
+        {/* Slider Controls */}
+        <div className="absolute bottom-16 left-0 right-0 z-20 mx-auto flex w-full max-w-7xl items-center justify-between px-4 sm:bottom-20 sm:px-6 lg:px-8">
+          {/* Slide Indicators */}
+          <div className="flex items-center gap-2.5">
+            {heroSlides.map((slide, index) => (
+              <button
+                key={slide.id}
+                type="button"
+                onClick={() => goToSlide(index)}
+                aria-label={`Go to slide ${index + 1}`}
+                aria-current={activeSlide === index ? "true" : undefined}
+                className={`h-2 rounded-full transition-all duration-300 ${
+                  activeSlide === index
+                    ? "w-9 bg-[var(--accent)]"
+                    : "w-2 bg-white/40 hover:bg-white/75"
+                }`}
+              />
+            ))}
+          </div>
+
+          {/* Previous / Next Controls */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={goToPrevious}
+              aria-label="Previous slide"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/5 text-white backdrop-blur-md transition hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[#101510]"
+            >
+              <ArrowLeft size={18} />
+            </button>
+
+            <button
+              type="button"
+              onClick={goToNext}
+              aria-label="Next slide"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/5 text-white backdrop-blur-md transition hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[#101510]"
+            >
+              <ArrowRight size={18} />
+            </button>
+          </div>
         </div>
       </section>
 
-      {/* SEARCH PANEL */}
+      {/* Homepage Sections */}
       <CarSearch />
 
-      {/* FEATURED NEW CARS */}
+      <PopularSearches />
+
       <FeaturedNewCars />
 
-      {/* FEATURED USED CARS */}
       <FeaturedCars />
 
-      {/* SPECIAL OFFERS & PROMOTIONS */}
       <SpecialOffersSection />
 
-      {/* POPULAR BRANDS */}
       <PopularBrands />
 
-      {/* BODY TYPES */}
       <CarCategories />
 
-      {/* SELLER CTA */}
+      <FeaturedShowrooms />
+
+      <RecentlyViewedCars />
+
       <SellerCTA />
-    </>
+    </main>
   );
-}
+};
 
 export default HomePage;
