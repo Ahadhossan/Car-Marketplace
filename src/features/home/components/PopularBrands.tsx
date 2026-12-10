@@ -1,44 +1,162 @@
-import { ArrowRight } from "lucide-react";
-import { Link } from "react-router-dom";
 import { useMemo } from "react";
+import { ArrowRight, CarFront, Sparkles } from "lucide-react";
+import { Link } from "react-router-dom";
 
+import { newCars } from "../../../data/newCars";
 import { usedCars } from "../../../data/usedCars";
 
+import { useNewCarStore } from "../../../store/newCarStore";
+import { useUsedCarStore } from "../../../store/usedCarStore";
+
+import type { NewCar } from "../../../types/newCar";
+import type { UsedCar } from "../../../types/usedCar";
+
+interface BrandSummary {
+  name: string;
+  newCount: number;
+  usedCount: number;
+  totalCount: number;
+  logo: string;
+}
+
 function PopularBrands() {
+  const storeNewCars = useNewCarStore((state) => state.cars);
+  const deletedNewCars = useNewCarStore((state) => state.deletedCars);
+
+  const storeUsedCars = useUsedCarStore((state) => state.cars);
+  const deletedUsedCars = useUsedCarStore((state) => state.deletedCars);
+
   const popularBrands = useMemo(() => {
-    const brandMap = new Map<string, number>();
+    // Deleted car IDs.
+    const deletedNewCarIds = new Set(deletedNewCars.map((item) => item.car.id));
 
-    usedCars
-      .filter((car) => car.status === "available")
-      .forEach((car) => {
-        brandMap.set(car.brand, (brandMap.get(car.brand) || 0) + 1);
-      });
+    const deletedUsedCarIds = new Set(
+      deletedUsedCars.map((item) => item.car.id),
+    );
 
-    return Array.from(brandMap.entries())
-      .map(([name, count]) => ({
+    // Merge New Cars: Store overrides demo data by slug.
+    const newCarMap = new Map<string, NewCar>();
+
+    newCars.forEach((car) => {
+      newCarMap.set(car.slug, car);
+    });
+
+    storeNewCars.forEach((car) => {
+      newCarMap.set(car.slug, car);
+    });
+
+    // Merge Used Cars: Store overrides demo data by slug.
+    const usedCarMap = new Map<string, UsedCar>();
+
+    usedCars.forEach((car) => {
+      usedCarMap.set(car.slug, car);
+    });
+
+    storeUsedCars.forEach((car) => {
+      usedCarMap.set(car.slug, car);
+    });
+
+    // Aggregate brands from both marketplaces.
+    const brandMap = new Map<
+      string,
+      {
+        name: string;
+        newCount: number;
+        usedCount: number;
+      }
+    >();
+
+    const getBrandKey = (brand: string) => brand.trim().toLowerCase();
+
+    const addBrand = (brand: string, type: "new" | "used") => {
+      const name = brand.trim();
+
+      if (!name) return;
+
+      const key = getBrandKey(name);
+      const existing = brandMap.get(key);
+
+      if (existing) {
+        if (type === "new") {
+          existing.newCount += 1;
+        } else {
+          existing.usedCount += 1;
+        }
+        return;
+      }
+
+      brandMap.set(key, {
         name,
-        count,
-        logo: name.charAt(0),
-      }))
-      .sort((a, b) => b.count - a.count)
+        newCount: type === "new" ? 1 : 0,
+        usedCount: type === "used" ? 1 : 0,
+      });
+    };
+
+    // Count available New Cars.
+    Array.from(newCarMap.values())
+      .filter(
+        (car) =>
+          car.status === "available" &&
+          car.stock > 0 &&
+          !deletedNewCarIds.has(car.id),
+      )
+      .forEach((car) => addBrand(car.brand, "new"));
+
+    // Count available Used Cars.
+    Array.from(usedCarMap.values())
+      .filter(
+        (car) => car.status === "available" && !deletedUsedCarIds.has(car.id),
+      )
+      .forEach((car) => addBrand(car.brand, "used"));
+
+    // Sort by total available vehicles and show top 6.
+    return Array.from(brandMap.values())
+      .map((brand): BrandSummary => {
+        const totalCount = brand.newCount + brand.usedCount;
+
+        return {
+          ...brand,
+          totalCount,
+          logo: brand.name.charAt(0).toUpperCase(),
+        };
+      })
+      .sort(
+        (a, b) => b.totalCount - a.totalCount || a.name.localeCompare(b.name),
+      )
       .slice(0, 6);
-  }, []);
+  }, [storeNewCars, deletedNewCars, storeUsedCars, deletedUsedCars]);
 
   return (
-    <section className="border-y border-[var(--border)] bg-[var(--surface)] px-5 py-20 lg:px-8">
-      <div className="mx-auto max-w-7xl">
-        {/* Section Heading */}
-        <div className="mb-10 text-center">
-          <span className="text-sm font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
-            Explore by manufacturer
-          </span>
+    <section className="relative isolate overflow-hidden border-y border-[var(--border)] bg-[var(--surface)] px-5 py-20 lg:px-8">
+      {/* Background Decorations */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -left-40 top-10 -z-10 h-80 w-80 rounded-full bg-[var(--accent)]/5 blur-[110px]"
+      />
 
-          <h2 className="mt-3 font-heading text-3xl font-extrabold text-[var(--text)] md:text-4xl">
-            Popular Car Brands
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-40 bottom-0 -z-10 h-80 w-80 rounded-full bg-[var(--accent)]/5 blur-[110px]"
+      />
+
+      <div className="mx-auto max-w-7xl">
+        {/* Section Header */}
+        <div className="mb-12 flex flex-col items-center text-center">
+          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[var(--accent)]/20 bg-[var(--accent)]/10 px-4 py-2">
+            <Sparkles size={14} className="text-[var(--accent)]" />
+
+            <span className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--accent)]">
+              Explore by Manufacturer
+            </span>
+          </div>
+
+          <h2 className="font-heading text-3xl font-extrabold tracking-tight text-[var(--text)] sm:text-4xl lg:text-5xl">
+            Popular Car <span className="text-[var(--accent)]">Brands</span>
           </h2>
 
-          <p className="mt-3 text-sm text-[var(--muted)]">
-            Find vehicles from brands you know and trust.
+          <p className="mt-4 max-w-xl text-sm leading-7 text-[var(--muted)] sm:text-base">
+            Explore available new and used vehicles from leading automotive
+            brands. Find the right car from manufacturers you know and trust.
           </p>
         </div>
 
@@ -46,33 +164,114 @@ function PopularBrands() {
         {popularBrands.length > 0 ? (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
             {popularBrands.map((brand) => (
-              <Link
+              <div
                 key={brand.name}
-                to={`/cars?brand=${encodeURIComponent(brand.name)}`}
-                className="group flex flex-col items-center rounded-2xl border border-[var(--border)] bg-[var(--background)] p-6 text-center transition duration-300 hover:-translate-y-1 hover:border-[var(--accent)]"
+                className="group relative flex flex-col items-center overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--background)] px-4 py-7 text-center transition-all duration-300 hover:-translate-y-1 hover:border-[var(--accent)]/50 hover:shadow-xl hover:shadow-black/5"
               >
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--surface-secondary)] font-heading text-2xl font-extrabold text-[var(--text)] transition group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-foreground)]">
-                  {brand.logo}
+                {/* Hover Glow */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[var(--accent)]/10 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+                />
+
+                {/* Brand Icon */}
+                <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition-all duration-300 group-hover:border-[var(--accent)]/30 group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-foreground)]">
+                  <span className="font-heading text-3xl font-extrabold text-[var(--text)] transition-colors group-hover:text-[var(--accent-foreground)]">
+                    {brand.logo}
+                  </span>
                 </div>
 
-                <h3 className="mt-4 font-bold text-[var(--text)]">
+                {/* Brand Name */}
+                <h3 className="relative mt-5 text-base font-extrabold text-[var(--text)] transition-colors group-hover:text-[var(--accent)]">
                   {brand.name}
                 </h3>
 
-                <p className="mt-1 text-xs text-[var(--muted)]">
-                  {brand.count} {brand.count === 1 ? "Car" : "Cars"}
-                </p>
+                {/* Marketplace Counts */}
+                <div className="relative mt-4 flex w-full flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                    <span className="text-xs font-medium text-[var(--muted)]">
+                      New Cars
+                    </span>
 
-                <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)]">
-                  Explore <ArrowRight size={13} />
-                </span>
-              </Link>
+                    <span className="text-xs font-bold text-[var(--text)]">
+                      {brand.newCount}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                    <span className="text-xs font-medium text-[var(--muted)]">
+                      Used Cars
+                    </span>
+
+                    <span className="text-xs font-bold text-[var(--text)]">
+                      {brand.usedCount}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Marketplace Links */}
+                <div className="relative mt-5 flex w-full flex-col gap-2">
+                  {brand.newCount > 0 && (
+                    <Link
+                      to={`/new-cars?brand=${encodeURIComponent(brand.name)}`}
+                      aria-label={`Explore ${brand.name} new cars`}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-2.5 text-xs font-bold text-[var(--accent-foreground)] transition-all hover:brightness-95"
+                    >
+                      Explore New
+                      <ArrowRight size={13} />
+                    </Link>
+                  )}
+
+                  {brand.usedCount > 0 && (
+                    <Link
+                      to={`/cars?brand=${encodeURIComponent(brand.name)}`}
+                      aria-label={`Explore ${brand.name} used cars`}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-2.5 text-xs font-bold text-[var(--text)] transition-all hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      Explore Used
+                      <ArrowRight size={13} />
+                    </Link>
+                  )}
+                </div>
+
+                <p className="relative mt-3 text-[11px] font-medium text-[var(--muted)]">
+                  {brand.totalCount}{" "}
+                  {brand.totalCount === 1 ? "Vehicle" : "Vehicles"} Available
+                </p>
+              </div>
             ))}
           </div>
         ) : (
-          <p className="py-10 text-center text-sm text-[var(--muted)]">
-            No car brands available yet.
-          </p>
+          /* Empty State */
+          <div className="rounded-3xl border border-dashed border-[var(--border)] bg-[var(--background)] px-6 py-14 text-center">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--accent)]/20 bg-[var(--accent)]/10">
+              <CarFront size={30} className="text-[var(--accent)]" />
+            </div>
+
+            <h3 className="mt-5 text-lg font-bold text-[var(--text)]">
+              No Car Brands Available
+            </h3>
+
+            <p className="mt-2 text-sm text-[var(--muted)]">
+              Popular brands will appear here when vehicles become available.
+            </p>
+
+            <Link
+              to="/new-cars"
+              className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-[var(--accent)] transition hover:gap-3"
+            >
+              Explore New Cars
+              <ArrowRight size={16} />
+            </Link>
+          </div>
+        )}
+
+        {/* Bottom Note */}
+        {popularBrands.length > 0 && (
+          <div className="mt-8 flex items-center justify-center gap-2 text-center text-xs text-[var(--muted)]">
+            <CarFront size={15} className="text-[var(--accent)]" />
+            Discover available new and used cars from popular manufacturers.
+          </div>
         )}
       </div>
     </section>

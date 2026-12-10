@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Search,
@@ -8,6 +9,8 @@ import {
   Tag,
   Banknote,
   RotateCcw,
+  Building2,
+  LocateFixed,
 } from "lucide-react";
 
 import { newCars } from "../../../data/newCars";
@@ -15,7 +18,11 @@ import { usedCars } from "../../../data/usedCars";
 import { useNewCarStore } from "../../../store/newCarStore";
 import { useUsedCarStore } from "../../../store/usedCarStore";
 
+import type { NewCar } from "../../../types/newCar";
+import type { UsedCar } from "../../../types/usedCar";
+
 type CarType = "used" | "new";
+type MarketplaceCar = NewCar | UsedCar;
 
 const budgetOptions = [
   { label: "Under ৳15 Lac", min: "0", max: "1500000" },
@@ -25,6 +32,20 @@ const budgetOptions = [
   { label: "Above ৳1 Crore", min: "10000000", max: "999999999" },
 ];
 
+function getCarDistrict(car: MarketplaceCar): string {
+  return car.locationDetails?.district || car.location;
+}
+
+function getCarCity(car: MarketplaceCar): string {
+  return (
+    car.locationDetails?.city || car.locationDetails?.district || car.location
+  );
+}
+
+function getCarArea(car: MarketplaceCar): string {
+  return car.locationDetails?.area || "";
+}
+
 function CarSearch() {
   const navigate = useNavigate();
 
@@ -32,13 +53,16 @@ function CarSearch() {
   const customerCars = useUsedCarStore((state) => state.cars);
 
   const [carType, setCarType] = useState<CarType>("used");
+  const [keyword, setKeyword] = useState("");
   const [brand, setBrand] = useState("");
-  const [location, setLocation] = useState("");
+  const [district, setDistrict] = useState("");
+  const [city, setCity] = useState("");
+  const [area, setArea] = useState("");
   const [budget, setBudget] = useState("");
 
-  // Combine New Car data
+  // Combine demo and dealer-added new cars.
   const availableNewCars = useMemo(() => {
-    const carMap = new Map();
+    const carMap = new Map<string, NewCar>();
 
     newCars.forEach((car) => {
       carMap.set(car.slug, car);
@@ -53,36 +77,110 @@ function CarSearch() {
     );
   }, [newStoreCars]);
 
-  // Combine Used Car data
-  const availableUsedCars = useMemo(
-    () =>
-      [...customerCars, ...usedCars].filter(
-        (car) => car.status === "available" || car.status === "approved",
-      ),
-    [customerCars],
+  // Combine demo and customer-added used cars.
+  const availableUsedCars = useMemo(() => {
+    const carMap = new Map<string, UsedCar>();
+
+    usedCars.forEach((car) => {
+      carMap.set(car.slug, car);
+    });
+
+    customerCars.forEach((car) => {
+      carMap.set(car.slug, car);
+    });
+
+    return Array.from(carMap.values()).filter(
+      (car) => car.status === "available",
+    );
+  }, [customerCars]);
+
+  // Active marketplace inventory.
+  const availableCars = useMemo<MarketplaceCar[]>(
+    () => (carType === "new" ? availableNewCars : availableUsedCars),
+    [carType, availableNewCars, availableUsedCars],
   );
 
-  // Dynamic brand options
-  const brands = useMemo(() => {
-    const cars = carType === "new" ? availableNewCars : availableUsedCars;
+  // Dynamic brand options.
+  const brands = useMemo(
+    () =>
+      [...new Set(availableCars.map((car) => car.brand))]
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b)),
+    [availableCars],
+  );
 
-    return [...new Set(cars.map((car) => car.brand))].sort();
-  }, [carType, availableNewCars, availableUsedCars]);
+  // Dynamic district options.
+  const districts = useMemo(
+    () =>
+      [...new Set(availableCars.map(getCarDistrict))]
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b)),
+    [availableCars],
+  );
 
-  // Dynamic location options
-  const locations = useMemo(() => {
-    const cars = carType === "new" ? availableNewCars : availableUsedCars;
+  // City options depend on selected district.
+  const cities = useMemo(() => {
+    if (!district) return [];
 
-    return [...new Set(cars.map((car) => car.location))].sort();
-  }, [carType, availableNewCars, availableUsedCars]);
+    return [
+      ...new Set(
+        availableCars
+          .filter((car) => getCarDistrict(car) === district)
+          .map(getCarCity),
+      ),
+    ]
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+  }, [availableCars, district]);
 
-  const handleSearch = (event: React.FormEvent<HTMLFormElement>) => {
+  // Area options depend on selected district and city.
+  const areas = useMemo(() => {
+    if (!district || !city) return [];
+
+    return [
+      ...new Set(
+        availableCars
+          .filter(
+            (car) =>
+              getCarDistrict(car) === district && getCarCity(car) === city,
+          )
+          .map(getCarArea),
+      ),
+    ]
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+  }, [availableCars, district, city]);
+
+  // Submit marketplace search with URL query parameters.
+  const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const params = new URLSearchParams();
 
-    if (brand) params.set("brand", brand);
-    if (location) params.set("location", location);
+    if (keyword.trim()) {
+      params.set("search", keyword.trim());
+    }
+
+    if (brand) {
+      params.set("brand", brand);
+    }
+
+    if (district) {
+      params.set("district", district);
+
+      // Backward compatibility with the existing NewCarsPage location filter.
+      if (carType === "new") {
+        params.set("location", district);
+      }
+    }
+
+    if (city) {
+      params.set("city", city);
+    }
+
+    if (area) {
+      params.set("area", area);
+    }
 
     if (budget) {
       const selectedBudget = budgetOptions.find(
@@ -96,21 +194,46 @@ function CarSearch() {
     }
 
     const destination = carType === "new" ? "/new-cars" : "/cars";
+
     const queryString = params.toString();
 
     navigate(queryString ? `${destination}?${queryString}` : destination);
   };
 
   const clearFilters = () => {
+    setKeyword("");
     setBrand("");
-    setLocation("");
+    setDistrict("");
+    setCity("");
+    setArea("");
     setBudget("");
   };
 
-  const selectClass =
-    "w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3.5 text-sm text-[var(--text)] outline-none transition hover:border-[var(--accent)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/10";
+  const handleCarTypeChange = (type: CarType) => {
+    setCarType(type);
+    clearFilters();
+  };
 
-  const hasFilters = Boolean(brand || location || budget);
+  const handleDistrictChange = (value: string) => {
+    setDistrict(value);
+    setCity("");
+    setArea("");
+  };
+
+  const handleCityChange = (value: string) => {
+    setCity(value);
+    setArea("");
+  };
+
+  const selectClass =
+    "w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3.5 text-sm text-[var(--text)] outline-none transition hover:border-[var(--accent)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/10 disabled:cursor-not-allowed disabled:opacity-50";
+
+  const inputClass =
+    "w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3.5 text-sm text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] hover:border-[var(--accent)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/10";
+
+  const hasFilters = Boolean(
+    keyword.trim() || brand || district || city || area || budget,
+  );
 
   return (
     <section className="relative z-10 -mt-10 px-5 lg:px-8">
@@ -147,10 +270,7 @@ function CarSearch() {
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => {
-                setCarType("used");
-                clearFilters();
-              }}
+              onClick={() => handleCarTypeChange("used")}
               aria-pressed={carType === "used"}
               className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3.5 text-sm font-bold transition ${
                 carType === "used"
@@ -164,10 +284,7 @@ function CarSearch() {
 
             <button
               type="button"
-              onClick={() => {
-                setCarType("new");
-                clearFilters();
-              }}
+              onClick={() => handleCarTypeChange("new")}
               aria-pressed={carType === "new"}
               className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3.5 text-sm font-bold transition ${
                 carType === "new"
@@ -184,6 +301,26 @@ function CarSearch() {
         {/* Search Form */}
         <form onSubmit={handleSearch} className="p-5 md:p-7">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {/* Keyword */}
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="car-keyword"
+                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--text)]"
+              >
+                <Search size={15} className="text-[var(--accent)]" />
+                Search Cars
+              </label>
+
+              <input
+                id="car-keyword"
+                type="search"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+                placeholder="Search by brand, model or keyword..."
+                className={inputClass}
+              />
+            </div>
+
             {/* Brand */}
             <div>
               <label
@@ -210,25 +347,79 @@ function CarSearch() {
               </select>
             </div>
 
-            {/* Location */}
+            {/* District */}
             <div>
               <label
-                htmlFor="car-location"
+                htmlFor="car-district"
                 className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--text)]"
               >
                 <MapPin size={15} className="text-[var(--accent)]" />
-                Location
+                District
               </label>
 
               <select
-                id="car-location"
-                value={location}
-                onChange={(event) => setLocation(event.target.value)}
+                id="car-district"
+                value={district}
+                onChange={(event) => handleDistrictChange(event.target.value)}
                 className={selectClass}
               >
-                <option value="">All Locations</option>
+                <option value="">All Districts</option>
 
-                {locations.map((item) => (
+                {districts.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* City */}
+            <div>
+              <label
+                htmlFor="car-city"
+                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--text)]"
+              >
+                <Building2 size={15} className="text-[var(--accent)]" />
+                City
+              </label>
+
+              <select
+                id="car-city"
+                value={city}
+                onChange={(event) => handleCityChange(event.target.value)}
+                disabled={!district || cities.length === 0}
+                className={selectClass}
+              >
+                <option value="">All Cities</option>
+
+                {cities.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Area */}
+            <div>
+              <label
+                htmlFor="car-area"
+                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--text)]"
+              >
+                <LocateFixed size={15} className="text-[var(--accent)]" />
+                Area
+              </label>
+
+              <select
+                id="car-area"
+                value={area}
+                onChange={(event) => setArea(event.target.value)}
+                disabled={!city || areas.length === 0}
+                className={selectClass}
+              >
+                <option value="">All Areas</option>
+
+                {areas.map((item) => (
                   <option key={item} value={item}>
                     {item}
                   </option>
