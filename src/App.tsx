@@ -5,25 +5,32 @@ import HomePage from "./features/home/HomePage";
 import PlaceholderPage from "./components/common/PlaceholderPage";
 import ThemeProvider from "./app/ThemeProvider";
 
+// New Cars
 import NewCarsPage from "./features/new-cars/pages/NewCarsPage";
-import UsedCarsPage from "./features/used-cars/pages/UsedCarsPage";
-import UsedCarDetailsPage from "./features/used-cars/pages/UsedCarDetailsPage";
 import NewCarDetailsPage from "./features/new-cars/pages/NewCarDetailsPage";
-
-import DealerDetailsPage from "./features/dealers/pages/DealerDetailsPage";
-import DealersPage from "./features/dealers/pages/DealersPage";
-import ShowroomsPage from "./features/dealers/pages/ShowroomsPage";
-
 import BookingPage from "./features/new-cars/pages/BookingPage";
 import BookingConfirmationPage from "./features/new-cars/pages/BookingConfirmationPage";
 import MyBookingsPage from "./features/new-cars/pages/MyBookingsPage";
 
+// Used Cars
+import UsedCarsPage from "./features/used-cars/pages/UsedCarsPage";
+import UsedCarDetailsPage from "./features/used-cars/pages/UsedCarDetailsPage";
+
+// Dealer and Showroom Directory
+import DealerDetailsPage from "./features/dealers/pages/DealerDetailsPage";
+import DealersPage from "./features/dealers/pages/DealersPage";
+import ShowroomsPage from "./features/dealers/pages/ShowroomsPage";
+import ShowroomDetailsPage from "./features/dealers/pages/ShowroomDetailsPage";
+
+// Wishlist and Comparison
 import WishlistPage from "./features/wishlist/pages/WishlistPage";
 import ComparisonPage from "./features/comparison/pages/ComparisonPage";
 
+// Sell Car
 import SellCarPage from "./features/sell-car/pages/SellCarPage";
 import CreateCarListingPage from "./features/sell-car/pages/CreateCarListingPage";
 
+// General Pages
 import AboutPage from "./features/About/pages/AboutPage";
 import ContactPage from "./features/contact/pages/ContactPage";
 
@@ -54,9 +61,11 @@ import DealerRegistrationCategoryPage from "./features/dealer/registration/pages
 import AuthorizedDealerRegistrationPage from "./features/dealer/registration/pages/AuthorizedDealerRegistrationPage";
 import RegisteredShowroomRegistrationPage from "./features/dealer/registration/pages/RegisteredShowroomRegistrationPage";
 
-// Admin
+// Admin Authentication
 import AdminLoginPage from "./features/admin/auth/pages/AdminLoginPage";
 import ProtectedAdminRoute from "./features/admin/auth/components/ProtectedAdminRoute";
+
+// Admin Panel
 import AdminLayout from "./features/admin/layouts/AdminLayout";
 import AdminDashboardPage from "./features/admin/pages/AdminDashboardPage";
 import AdminBookingManagementPage from "./features/admin/pages/AdminBookingManagementPage";
@@ -73,15 +82,23 @@ function App() {
   return (
     <ThemeProvider>
       <Routes>
-        {/* Main Website Layout */}
+        {/* =========================================
+            Main Website Layout
+        ========================================= */}
         <Route element={<MainLayout />}>
+          {/* Homepage */}
           <Route path="/" element={<HomePage />} />
 
-          {/* New Cars Marketplace */}
+          {/* =========================================
+              New Cars Marketplace
+          ========================================= */}
           <Route path="/new-cars" element={<NewCarsPage />} />
+
           <Route path="/new-cars/:slug" element={<NewCarDetailsPage />} />
+
           <Route path="/new-cars/:slug/book" element={<BookingPage />} />
 
+          {/* Booking Confirmation */}
           <Route
             path="/booking/confirmation/:reference"
             element={<BookingConfirmationPage />}
@@ -97,23 +114,39 @@ function App() {
             }
           />
 
-          {/* Car Comparison */}
+          {/* =========================================
+              Car Comparison and Wishlist
+          ========================================= */}
           <Route path="/compare" element={<ComparisonPage />} />
 
-          {/* Wishlist */}
           <Route path="/wishlist" element={<WishlistPage />} />
 
-          {/* Used Cars Marketplace */}
+          {/* =========================================
+              Used Cars Marketplace
+          ========================================= */}
           <Route path="/cars" element={<UsedCarsPage />} />
+
           <Route path="/cars/:slug" element={<UsedCarDetailsPage />} />
 
-          {/* Dealer and Showroom Directory */}
+          {/* =========================================
+              Dealer Directory and Profiles
+          ========================================= */}
           <Route path="/dealers" element={<DealersPage />} />
+
           <Route path="/dealers/:slug" element={<DealerDetailsPage />} />
+
+          {/* =========================================
+              Showroom Directory and Profiles
+          ========================================= */}
           <Route path="/showrooms" element={<ShowroomsPage />} />
 
-          {/* Customer Authentication */}
+          <Route path="/showrooms/:slug" element={<ShowroomDetailsPage />} />
+
+          {/* =========================================
+              Customer Authentication
+          ========================================= */}
           <Route path="/customer/login" element={<CustomerLoginPage />} />
+
           <Route path="/customer/register" element={<CustomerRegisterPage />} />
 
           <Route
@@ -131,17 +164,21 @@ function App() {
             }
           />
 
-          {/* Dealer Authentication */}
+          {/* =========================================
+              Dealer Authentication
+          ========================================= */}
           <Route path="/dealer/login" element={<DealerLoginPage />} />
+
           <Route path="/dealer/register" element={<DealerRegisterPage />} />
 
-          {/* Dealer Forced Password Change */}
           <Route
             path="/dealer/change-password"
             element={<DealerChangePasswordPage />}
           />
 
-          {/* Used Car Selling */}
+          {/* =========================================
+              Used Car Selling
+          ========================================= */}
           <Route path="/sell-car" element={<SellCarPage />} />
 
           <Route
@@ -153,15 +190,22 @@ function App() {
             }
           />
 
-          {/* Other Pages */}
+          {/* =========================================
+              General Pages
+          ========================================= */}
           <Route path="/about" element={<AboutPage />} />
+
           <Route path="/contact" element={<ContactPage />} />
         </Route>
 
-        {/* Admin Login */}
+        {/* =========================================
+            Admin Authentication
+        ========================================= */}
         <Route path="/admin/login" element={<AdminLoginPage />} />
 
-        {/* Protected Admin Panel */}
+        {/* =========================================
+            Protected Admin Panel
+        ========================================= */}
         <Route element={<ProtectedAdminRoute />}>
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<Navigate to="/admin/dashboard" replace />} />
@@ -178,17 +222,19 @@ function App() {
               element={<AdminPromotionManagementPage />}
             />
 
-            {/* Accounts Overview */}
+            {/* Customer Accounts */}
             <Route
               path="accounts/customers"
               element={<AdminCustomerAccountsPage />}
             />
 
+            {/* Authorized Dealer Accounts */}
             <Route
               path="accounts/authorized-dealers"
               element={<AdminAuthorizedDealerAccountsPage />}
             />
 
+            {/* Showroom Accounts */}
             <Route
               path="accounts/showrooms"
               element={<AdminShowroomAccountsPage />}
@@ -214,40 +260,51 @@ function App() {
           </Route>
         </Route>
 
-        {/* Dealer Portal Layout */}
+        {/* =========================================
+            Dealer Portal Layout
+        ========================================= */}
         <Route path="/dealer/dashboard" element={<DealerDashboardLayout />}>
           <Route index element={<DealerDashboardPage />} />
 
+          {/* Add New Car */}
           <Route path="add-car" element={<AddNewCarPage />} />
 
+          {/* Brand Authorization */}
           <Route path="authorization" element={<BrandAuthorizationPage />} />
 
-          {/* Dealer Promotions */}
+          {/* Promotions */}
           <Route path="promotions" element={<OffersPromotionsPage />} />
 
+          {/* Business Documents */}
           <Route path="documents" element={<BusinessDocumentsPage />} />
 
+          {/* Inventory */}
           <Route path="inventory" element={<DealerInventoryPage />} />
 
-          {/* Dealer / Showroom Bookings */}
+          {/* Bookings */}
           <Route path="bookings" element={<DealerBookingsPage />} />
 
+          {/* Inquiries */}
           <Route
             path="inquiries"
             element={<PlaceholderPage title="Dealer Inquiries" />}
           />
 
+          {/* Test Drives */}
           <Route
             path="test-drives"
             element={<PlaceholderPage title="Test Drive Requests" />}
           />
 
+          {/* Dealer Profile Settings */}
           <Route
             path="profile"
             element={<PlaceholderPage title="Dealer Profile Settings" />}
           />
 
-          {/* Dealer Registration */}
+          {/* =========================================
+              Dealer Registration
+          ========================================= */}
           <Route
             path="complete-registration"
             element={<DealerRegistrationCategoryPage />}
@@ -264,7 +321,9 @@ function App() {
           />
         </Route>
 
-        {/* 404 Page */}
+        {/* =========================================
+            404 Page
+        ========================================= */}
         <Route path="*" element={<PlaceholderPage title="Page Not Found" />} />
       </Routes>
     </ThemeProvider>
