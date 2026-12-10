@@ -13,6 +13,7 @@ import {
   Trash2,
   Eye,
   CalendarDays,
+  MessageCircle,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -22,7 +23,15 @@ import {
 } from "../../../../store/customerAuthStore";
 import { useUsedCarStore } from "../../../../store/usedCarStore";
 
-type AccountTab = "profile" | "listings" | "password";
+import CustomerBookingsSection from "../components/CustomerBookingsSection";
+import CustomerInquiriesSection from "../components/CustomerInquiriesSection";
+
+type AccountTab =
+  | "profile"
+  | "bookings"
+  | "listings"
+  | "inquiries"
+  | "password";
 
 const tabs: {
   id: AccountTab;
@@ -30,7 +39,9 @@ const tabs: {
   icon: typeof UserRound;
 }[] = [
   { id: "profile", label: "My Profile", icon: UserRound },
+  { id: "bookings", label: "My Bookings", icon: CalendarDays },
   { id: "listings", label: "My Car Listings", icon: CarFront },
+  { id: "inquiries", label: "My Inquiries", icon: MessageCircle },
   { id: "password", label: "Change Password", icon: LockKeyhole },
 ];
 
@@ -55,20 +66,11 @@ function formatDate(date: string) {
 function getListingStatus(status: "available" | "sold" | "pending") {
   switch (status) {
     case "available":
-      return {
-        label: "Available",
-        className: "bg-green-500/90 text-white",
-      };
+      return { label: "Available", className: "bg-green-500/90 text-white" };
     case "pending":
-      return {
-        label: "Pending",
-        className: "bg-yellow-500/90 text-white",
-      };
+      return { label: "Pending", className: "bg-yellow-500/90 text-white" };
     case "sold":
-      return {
-        label: "Sold",
-        className: "bg-gray-700/90 text-white",
-      };
+      return { label: "Sold", className: "bg-gray-700/90 text-white" };
   }
 }
 
@@ -76,11 +78,9 @@ function CustomerAccountPage() {
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
   );
-
   const updateCustomerProfile = useCustomerAuthStore(
     (state) => state.updateCustomerProfile,
   );
-
   const changeCustomerPassword = useCustomerAuthStore(
     (state) => state.changeCustomerPassword,
   );
@@ -102,7 +102,6 @@ function CustomerAccountPage() {
     confirmPassword: "",
   });
 
-  // Keep the form synchronized with the active customer.
   useEffect(() => {
     if (!currentCustomer) return;
 
@@ -118,7 +117,6 @@ function CustomerAccountPage() {
     currentCustomer?.address,
   ]);
 
-  // Only show listings belonging to the logged-in customer.
   const myListings = useMemo(
     () =>
       currentCustomer
@@ -185,7 +183,6 @@ function CustomerAccountPage() {
     }
 
     toast.success(result.message);
-
     setPasswordData({
       currentPassword: "",
       newPassword: "",
@@ -194,7 +191,6 @@ function CustomerAccountPage() {
   };
 
   const handleDeleteListing = (id: string) => {
-    // Verify ownership again before deleting.
     const listing = customerCars.find((car) => car.id === id);
 
     if (!listing || listing.sellerId !== currentCustomer.id) {
@@ -220,34 +216,29 @@ function CustomerAccountPage() {
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-10 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl">
-        {/* Header */}
         <div className="mb-8">
           <p className="mb-2 text-sm font-medium text-[var(--accent)]">
             CUSTOMER ACCOUNT
           </p>
-
           <h1 className="text-3xl font-bold text-[var(--text)] sm:text-4xl">
             My Account
           </h1>
-
           <p className="mt-2 text-sm text-[var(--muted)]">
-            Manage your personal information, car listings and account settings.
+            Manage your personal information, bookings, inquiries and account
+            settings.
           </p>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
-          {/* Sidebar */}
+        <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
           <aside className="h-fit rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
             <div className="mb-6 flex items-center gap-3 border-b border-[var(--border)] pb-5">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-lg font-bold text-[var(--accent-foreground)]">
                 {currentCustomer.fullName.charAt(0).toUpperCase()}
               </div>
-
               <div className="min-w-0">
                 <h2 className="truncate font-semibold text-[var(--text)]">
                   {currentCustomer.fullName}
                 </h2>
-
                 <p className="truncate text-xs text-[var(--muted)]">
                   {currentCustomer.email}
                 </p>
@@ -282,27 +273,16 @@ function CustomerAccountPage() {
                   </button>
                 );
               })}
-
-              <Link
-                to="/my-bookings"
-                className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium text-[var(--muted)] transition hover:bg-[var(--surface-secondary)] hover:text-[var(--text)]"
-              >
-                <CalendarDays size={18} />
-                My Bookings
-              </Link>
             </nav>
           </aside>
 
-          {/* Main Content */}
-          <main className="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7">
-            {/* Profile */}
+          <main className="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-7">
             {activeTab === "profile" && (
               <section>
                 <div className="mb-7">
                   <h2 className="text-xl font-bold text-[var(--text)]">
                     Personal Information
                   </h2>
-
                   <p className="mt-1 text-sm text-[var(--muted)]">
                     Update your personal account information.
                   </p>
@@ -316,13 +296,11 @@ function CustomerAccountPage() {
                     <label htmlFor="account-full-name" className={labelClass}>
                       Full Name
                     </label>
-
                     <div className="relative">
                       <UserRound
                         size={17}
                         className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]"
                       />
-
                       <input
                         id="account-full-name"
                         type="text"
@@ -346,13 +324,11 @@ function CustomerAccountPage() {
                     <label htmlFor="account-email" className={labelClass}>
                       Email Address
                     </label>
-
                     <div className="relative">
                       <Mail
                         size={17}
                         className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]"
                       />
-
                       <input
                         id="account-email"
                         type="email"
@@ -362,7 +338,6 @@ function CustomerAccountPage() {
                         className={`${inputClass} cursor-not-allowed pl-11 opacity-60`}
                       />
                     </div>
-
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       Email address cannot be changed here.
                     </p>
@@ -372,13 +347,11 @@ function CustomerAccountPage() {
                     <label htmlFor="account-phone" className={labelClass}>
                       Mobile Number
                     </label>
-
                     <div className="relative">
                       <Phone
                         size={17}
                         className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]"
                       />
-
                       <input
                         id="account-phone"
                         type="tel"
@@ -397,7 +370,6 @@ function CustomerAccountPage() {
                         className={`${inputClass} pl-11`}
                       />
                     </div>
-
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       Use a valid Bangladesh mobile number.
                     </p>
@@ -407,13 +379,11 @@ function CustomerAccountPage() {
                     <label htmlFor="account-address" className={labelClass}>
                       Address
                     </label>
-
                     <div className="relative">
                       <MapPin
                         size={17}
                         className="absolute left-4 top-4 text-[var(--muted)]"
                       />
-
                       <textarea
                         id="account-address"
                         rows={3}
@@ -434,7 +404,7 @@ function CustomerAccountPage() {
 
                   <button
                     type="submit"
-                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
                   >
                     Save Changes
                   </button>
@@ -445,12 +415,10 @@ function CustomerAccountPage() {
                     size={20}
                     className="mt-0.5 shrink-0 text-[var(--accent)]"
                   />
-
                   <div>
                     <p className="text-sm font-semibold text-[var(--text)]">
                       Account Information
                     </p>
-
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       Member since {formatDate(currentCustomer.createdAt)}
                     </p>
@@ -459,7 +427,8 @@ function CustomerAccountPage() {
               </section>
             )}
 
-            {/* Car Listings */}
+            {activeTab === "bookings" && <CustomerBookingsSection />}
+
             {activeTab === "listings" && (
               <section>
                 <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
@@ -467,43 +436,36 @@ function CustomerAccountPage() {
                     <h2 className="text-xl font-bold text-[var(--text)]">
                       My Car Listings
                     </h2>
-
                     <p className="mt-1 text-sm text-[var(--muted)]">
                       Manage the used cars you post on AutoNest.
                     </p>
                   </div>
-
                   <Link
                     to="/sell-car/create"
-                    className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+                    className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
                   >
-                    <CarFront size={17} />
-                    Post Your Car
+                    <CarFront size={17} /> Post Your Car
                   </Link>
                 </div>
 
                 {myListings.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-[var(--border)] px-5 py-14 text-center">
+                  <div className="rounded-xl border border-dashed border-[var(--border)] px-5 py-14 text-center">
                     <CarFront
                       size={42}
                       className="mx-auto mb-4 text-[var(--muted)]"
                     />
-
                     <h3 className="font-semibold text-[var(--text)]">
                       No car listings yet
                     </h3>
-
                     <p className="mx-auto mt-2 max-w-md text-sm text-[var(--muted)]">
                       Post your first car on AutoNest and manage your listing
                       from here.
                     </p>
-
                     <Link
                       to="/sell-car/create"
                       className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[var(--accent-foreground)]"
                     >
-                      Post Your Car
-                      <ArrowRight size={16} />
+                      Post Your Car <ArrowRight size={16} />
                     </Link>
                   </div>
                 ) : (
@@ -514,7 +476,7 @@ function CustomerAccountPage() {
                       return (
                         <article
                           key={car.id}
-                          className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition hover:border-[var(--accent)]"
+                          className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]"
                         >
                           <div className="relative h-52 bg-[var(--surface-secondary)]">
                             {car.images[0] ? (
@@ -533,7 +495,6 @@ function CustomerAccountPage() {
                                 />
                               </div>
                             )}
-
                             <span
                               className={`absolute right-3 top-3 rounded-full px-3 py-1 text-xs font-semibold ${status.className}`}
                             >
@@ -545,10 +506,8 @@ function CustomerAccountPage() {
                             <h3 className="line-clamp-1 text-lg font-bold text-[var(--text)]">
                               {car.title}
                             </h3>
-
                             <p className="mt-2 text-xl font-bold text-[var(--accent)]">
                               {formatPrice(car.price)}
-
                               {car.negotiable && (
                                 <span className="ml-2 text-xs font-normal text-[var(--muted)]">
                                   Negotiable
@@ -558,22 +517,19 @@ function CustomerAccountPage() {
 
                             <div className="mt-4 grid grid-cols-2 gap-3 text-xs text-[var(--muted)]">
                               <div className="flex items-center gap-2">
-                                <CarFront size={15} />
+                                <CarFront size={15} />{" "}
                                 {car.manufacturingYear.toLocaleString("en-BD")}
                               </div>
-
                               <div className="flex items-center gap-2">
-                                <Clock size={15} />
+                                <Clock size={15} />{" "}
                                 {car.mileage.toLocaleString("en-BD")} KM
                               </div>
-
                               <div className="flex items-center gap-2">
-                                <MapPin size={15} />
+                                <MapPin size={15} />{" "}
                                 <span className="truncate">{car.location}</span>
                               </div>
-
                               <div className="flex items-center gap-2">
-                                <CalendarDays size={15} />
+                                <CalendarDays size={15} />{" "}
                                 {formatDate(car.createdAt)}
                               </div>
                             </div>
@@ -581,20 +537,17 @@ function CustomerAccountPage() {
                             <div className="mt-5 flex gap-2 border-t border-[var(--border)] pt-4">
                               <Link
                                 to={`/cars/${car.slug}`}
-                                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3 py-2.5 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+                                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-3 py-2.5 text-sm font-semibold text-[var(--accent-foreground)]"
                               >
-                                <Eye size={16} />
-                                View Details
+                                <Eye size={16} /> View Details
                               </Link>
-
                               <button
                                 type="button"
                                 onClick={() => handleDeleteListing(car.id)}
-                                className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/10"
+                                className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-500 hover:bg-red-500/10"
                                 aria-label={`Delete ${car.title}`}
                               >
-                                <Trash2 size={16} />
-                                Delete
+                                <Trash2 size={16} /> Delete
                               </button>
                             </div>
                           </div>
@@ -606,14 +559,14 @@ function CustomerAccountPage() {
               </section>
             )}
 
-            {/* Change Password */}
+            {activeTab === "inquiries" && <CustomerInquiriesSection />}
+
             {activeTab === "password" && (
               <section>
                 <div className="mb-7">
                   <h2 className="text-xl font-bold text-[var(--text)]">
                     Change Password
                   </h2>
-
                   <p className="mt-1 text-sm text-[var(--muted)]">
                     Choose a strong password to protect your account.
                   </p>
@@ -627,7 +580,6 @@ function CustomerAccountPage() {
                     <label htmlFor="current-password" className={labelClass}>
                       Current Password
                     </label>
-
                     <input
                       id="current-password"
                       type="password"
@@ -649,7 +601,6 @@ function CustomerAccountPage() {
                     <label htmlFor="new-password" className={labelClass}>
                       New Password
                     </label>
-
                     <input
                       id="new-password"
                       type="password"
@@ -667,7 +618,6 @@ function CustomerAccountPage() {
                       placeholder="Enter new password"
                       className={inputClass}
                     />
-
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       Password must be at least 8 characters.
                     </p>
@@ -677,7 +627,6 @@ function CustomerAccountPage() {
                     <label htmlFor="confirm-password" className={labelClass}>
                       Confirm New Password
                     </label>
-
                     <input
                       id="confirm-password"
                       type="password"
@@ -699,7 +648,7 @@ function CustomerAccountPage() {
 
                   <button
                     type="submit"
-                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
                   >
                     Update Password
                   </button>

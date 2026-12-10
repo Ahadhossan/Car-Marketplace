@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
@@ -13,6 +14,7 @@ import {
   ChevronDown,
   Package,
   AlertTriangle,
+  MapPin,
 } from "lucide-react";
 
 import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
@@ -30,13 +32,48 @@ type InventoryNavigationState = {
   listingType?: ListingType;
 };
 
-const initialForm = {
+interface FormData {
+  brand: string;
+  model: string;
+  variant: string;
+  manufacturingYear: string;
+  modelYear: string;
+  registrationYear: string;
+  price: string;
+  fuel: string;
+  transmission: string;
+  engineCC: string;
+  bodyType: string;
+  exteriorColor: string;
+  interiorColor: string;
+  location: string;
+  division: string;
+  district: string;
+  city: string;
+  area: string;
+  address: string;
+  description: string;
+  mileage: string;
+  condition: string;
+  negotiable: boolean;
+  ownership: string;
+  accidentHistory: boolean;
+  registrationStatus: string;
+  stock: string;
+  warranty: string;
+  images: string;
+  features: string;
+}
+
+const currentYear = new Date().getFullYear();
+
+const initialForm: FormData = {
   brand: "",
   model: "",
   variant: "",
-  manufacturingYear: new Date().getFullYear(),
-  modelYear: new Date().getFullYear(),
-  registrationYear: new Date().getFullYear(),
+  manufacturingYear: String(currentYear),
+  modelYear: String(currentYear),
+  registrationYear: String(currentYear),
   price: "",
   fuel: "Petrol",
   transmission: "Automatic",
@@ -45,6 +82,10 @@ const initialForm = {
   exteriorColor: "",
   interiorColor: "",
   location: "",
+  division: "",
+  district: "",
+  city: "",
+  area: "",
   address: "",
   description: "",
   mileage: "",
@@ -59,8 +100,6 @@ const initialForm = {
   features: "",
 };
 
-type FormData = typeof initialForm;
-
 const inputClass =
   "w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)]";
 
@@ -72,11 +111,46 @@ const sectionClass =
 const formatPrice = (price: number) => `৳ ${price.toLocaleString("en-BD")}`;
 
 const createSlug = (brand: string, model: string, year: number) =>
-  `${brand}-${model}-${year}-${Date.now()}`
+  `${brand}-${model}-${year}`
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+
+const createUniqueId = (prefix: string, existingIds: string[]) => {
+  const existing = new Set(existingIds);
+  let id = `${prefix}-${Date.now()}`;
+  let counter = 1;
+
+  while (existing.has(id)) {
+    id = `${prefix}-${Date.now()}-${counter++}`;
+  }
+
+  return id;
+};
+
+const createUniqueSlug = (baseSlug: string, existingSlugs: string[]) => {
+  const existing = new Set(existingSlugs);
+
+  if (!existing.has(baseSlug)) return baseSlug;
+
+  let counter = 2;
+
+  while (existing.has(`${baseSlug}-${counter}`)) {
+    counter++;
+  }
+
+  return `${baseSlug}-${counter}`;
+};
+
+const isValidImageUrl = (value: string) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
 
 const AddNewCarPage = () => {
   const location = useLocation();
@@ -107,7 +181,7 @@ const AddNewCarPage = () => {
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState<"all" | ListingType>("all");
-  const [form, setForm] = useState<FormData>(initialForm);
+  const [form, setForm] = useState<FormData>({ ...initialForm });
 
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
@@ -124,7 +198,15 @@ const AddNewCarPage = () => {
   const dealerName = currentDealer?.businessName ?? "";
   const dealerPhone = currentDealer?.phone ?? "";
 
-  const dealerVerified = currentDealer?.registrationStatus === "approved";
+  const dealerVerified = Boolean(
+    currentDealer?.registrationCategory &&
+    currentDealer?.registrationCompletedAt &&
+    currentDealer?.registrationStatus === "approved" &&
+    (currentDealer?.accountStatus ?? "active") === "active",
+  );
+
+  const dealerAccountActive =
+    (currentDealer?.accountStatus ?? "active") === "active";
 
   const myNewCars = useMemo(
     () => newCars.filter((car) => car.dealerId === dealerId),
@@ -145,7 +227,11 @@ const AddNewCarPage = () => {
   );
 
   const myDeletedUsedCars = useMemo(
-    () => deletedUsedCars.filter((item) => item.car.sellerId === dealerId),
+    () =>
+      deletedUsedCars.filter(
+        (item) =>
+          item.car.sellerId === dealerId && item.car.sellerType === "dealer",
+      ),
     [deletedUsedCars, dealerId],
   );
 
@@ -215,7 +301,10 @@ const AddNewCarPage = () => {
     return matchesSearch && matchesType;
   });
 
-  const updateField = (field: keyof FormData, value: string | boolean) => {
+  const updateField = <K extends keyof FormData>(
+    field: K,
+    value: FormData[K],
+  ) => {
     setForm((previous) => ({
       ...previous,
       [field]: value,
@@ -223,14 +312,14 @@ const AddNewCarPage = () => {
   };
 
   const resetForm = () => {
-    setForm(initialForm);
+    setForm({ ...initialForm });
     setEditingCar(null);
     setShowForm(false);
   };
 
   const openAddForm = () => {
     setListingType("new");
-    setForm(initialForm);
+    setForm({ ...initialForm });
     setEditingCar(null);
     setShowForm(true);
 
@@ -255,6 +344,8 @@ const AddNewCarPage = () => {
         return;
       }
 
+      const locationDetails = car.locationDetails;
+
       setListingType(type);
       setEditingCar({ id, type });
 
@@ -263,9 +354,11 @@ const AddNewCarPage = () => {
         brand: car.brand,
         model: car.model,
         variant: car.variant,
-        manufacturingYear: car.manufacturingYear,
-        modelYear: newCar?.modelYear ?? car.manufacturingYear,
-        registrationYear: usedCar?.registrationYear ?? car.manufacturingYear,
+        manufacturingYear: String(car.manufacturingYear),
+        modelYear: String(newCar?.modelYear ?? car.manufacturingYear),
+        registrationYear: String(
+          usedCar?.registrationYear ?? car.manufacturingYear,
+        ),
         price: String(car.price),
         fuel: car.fuel,
         transmission: car.transmission,
@@ -274,6 +367,10 @@ const AddNewCarPage = () => {
         exteriorColor: car.exteriorColor,
         interiorColor: car.interiorColor,
         location: car.location,
+        division: locationDetails?.division ?? "",
+        district: locationDetails?.district ?? "",
+        city: locationDetails?.city ?? "",
+        area: locationDetails?.area ?? "",
         address: usedCar?.address ?? "",
         description: car.description,
         mileage: String(usedCar?.mileage ?? ""),
@@ -299,7 +396,6 @@ const AddNewCarPage = () => {
     [myNewCars, myUsedCars],
   );
 
-  // Inventory page থেকে Edit request গ্রহণ করা
   useEffect(() => {
     const navigationState = location.state as InventoryNavigationState | null;
 
@@ -309,18 +405,22 @@ const AddNewCarPage = () => {
 
     handleEdit(navigationState.editCarId, navigationState.listingType);
 
-    // State clear করা হচ্ছে, যাতে refresh করলে আবার edit trigger না হয়
     navigate(location.pathname, {
       replace: true,
       state: null,
     });
   }, [location.key, location.pathname, location.state, navigate, handleEdit]);
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (!currentDealer) {
+    if (!currentDealer || !dealerId) {
       toast.error("Please login with your dealer account.");
+      return;
+    }
+
+    if (!dealerAccountActive) {
+      toast.error("Your dealer account is inactive.");
       return;
     }
 
@@ -333,16 +433,50 @@ const AddNewCarPage = () => {
       form.description,
     ];
 
-    if (requiredFields.some((value) => !String(value).trim())) {
+    if (requiredFields.some((value) => !value.trim())) {
       toast.error("Please fill in all required fields.");
       return;
     }
 
+    if (editingCar && editingCar.type !== listingType) {
+      toast.error("Listing type cannot be changed while editing.");
+      return;
+    }
+
     const price = Number(form.price);
-    const engineCC = Number(form.engineCC) || 0;
+    const year = Number(form.manufacturingYear);
+    const engineCC = form.engineCC.trim() ? Number(form.engineCC) : 0;
+    const now = new Date().getFullYear();
 
     if (!Number.isFinite(price) || price <= 0) {
       toast.error("Please enter a valid car price.");
+      return;
+    }
+
+    if (!Number.isInteger(year) || year < 1950 || year > now + 1) {
+      toast.error("Please enter a valid manufacturing year.");
+      return;
+    }
+
+    if (!Number.isInteger(engineCC) || engineCC < 0) {
+      toast.error("Engine CC must be a valid non-negative whole number.");
+      return;
+    }
+
+    const hasStructuredLocation = Boolean(
+      form.division.trim() ||
+      form.district.trim() ||
+      form.city.trim() ||
+      form.area.trim(),
+    );
+
+    if (hasStructuredLocation && !form.district.trim()) {
+      toast.error("District is required when using structured location.");
+      return;
+    }
+
+    if (form.district.trim() && !form.division.trim()) {
+      toast.error("Division is required when district is entered.");
       return;
     }
 
@@ -351,23 +485,28 @@ const AddNewCarPage = () => {
       .map((item) => item.trim())
       .filter(Boolean);
 
+    const invalidImage = images.find((imageUrl) => !isValidImageUrl(imageUrl));
+
+    if (invalidImage) {
+      toast.error("Please enter valid HTTP or HTTPS image URLs.");
+      return;
+    }
+
     const features = form.features
       .split(",")
       .map((item) => item.trim())
       .filter(Boolean);
 
-    const year = Number(form.manufacturingYear);
-    const now = new Date().getFullYear();
+    const locationDetails = hasStructuredLocation
+      ? {
+          ...(form.division.trim() ? { division: form.division.trim() } : {}),
+          district: form.district.trim(),
+          ...(form.city.trim() ? { city: form.city.trim() } : {}),
+          ...(form.area.trim() ? { area: form.area.trim() } : {}),
+        }
+      : undefined;
 
-    if (year < 1950 || year > now + 1) {
-      toast.error("Please enter a valid manufacturing year.");
-      return;
-    }
-
-    if (editingCar && editingCar.type !== listingType) {
-      toast.error("Listing type cannot be changed while editing.");
-      return;
-    }
+    const baseSlug = createSlug(form.brand.trim(), form.model.trim(), year);
 
     if (listingType === "new") {
       const existingCar = editingCar
@@ -379,40 +518,110 @@ const AddNewCarPage = () => {
         return;
       }
 
+      const modelYear = Number(form.modelYear);
+
+      if (
+        !Number.isInteger(modelYear) ||
+        modelYear < year ||
+        modelYear > now + 1
+      ) {
+        toast.error(
+          "Model year must be between manufacturing year and next year.",
+        );
+        return;
+      }
+
+      const stock = Number(form.stock);
+
+      if (!Number.isInteger(stock) || stock < 0) {
+        toast.error("Stock quantity must be zero or greater.");
+        return;
+      }
+
+      const newStore = useNewCarStore.getState();
+      const usedStore = useUsedCarStore.getState();
+
+      const allExistingNewCars = [
+        ...newStore.cars,
+        ...newStore.deletedCars.map((item) => item.car),
+      ];
+
+      const allExistingUsedCars = [
+        ...usedStore.cars,
+        ...usedStore.deletedCars.map((item) => item.car),
+      ];
+
+      const id =
+        existingCar?.id ??
+        createUniqueId("new-car", [
+          ...allExistingNewCars.map((car) => car.id),
+          ...allExistingUsedCars.map((car) => car.id),
+        ]);
+
+      const allSlugs = [
+        ...allExistingNewCars
+          .filter((car) => car.id !== existingCar?.id)
+          .map((car) => car.slug),
+        ...allExistingUsedCars.map((car) => car.slug),
+      ];
+
+      const slug = existingCar?.slug ?? createUniqueSlug(baseSlug, allSlugs);
+
+      if (
+        !existingCar &&
+        [...allExistingNewCars, ...allExistingUsedCars].some(
+          (car) => car.id === id || car.slug === slug,
+        )
+      ) {
+        toast.error("A listing with the same ID or slug already exists.");
+        return;
+      }
+
       const car: NewCar = {
-        id: editingCar?.id ?? `new-car-${Date.now()}`,
-        slug: createSlug(form.brand, form.model, year),
+        id,
+        slug,
         brand: form.brand.trim(),
         model: form.model.trim(),
         variant: form.variant.trim(),
         title: `${form.brand.trim()} ${form.model.trim()} ${form.variant.trim()}`,
         manufacturingYear: year,
-        modelYear: Number(form.modelYear) || year,
+        modelYear,
         price,
         fuel: form.fuel as NewCar["fuel"],
         transmission: form.transmission as NewCar["transmission"],
         engineCC,
         bodyType: form.bodyType,
-        exteriorColor: form.exteriorColor,
-        interiorColor: form.interiorColor,
-        stock: Number(form.stock) || 1,
-        warranty: form.warranty,
+        exteriorColor: form.exteriorColor.trim(),
+        interiorColor: form.interiorColor.trim(),
+        stock,
+        warranty: form.warranty.trim() || "No Warranty",
         description: form.description.trim(),
         features,
         images,
         location: form.location.trim(),
+        ...(locationDetails ? { locationDetails } : {}),
         dealerId,
         dealerName,
         dealerVerified,
-        status: existingCar?.status ?? "available",
+        status: stock > 0 ? "available" : "out-of-stock",
         createdAt: existingCar?.createdAt ?? new Date().toISOString(),
       };
 
-      if (editingCar) {
-        useNewCarStore.getState().updateCar(car.id, car);
+      if (existingCar) {
+        newStore.updateCar(id, car);
         toast.success("New car listing updated.");
       } else {
         addNewCar(car);
+
+        const saved = useNewCarStore
+          .getState()
+          .cars.some((item) => item.id === id);
+
+        if (!saved) {
+          toast.error("Could not add the new car listing.");
+          return;
+        }
+
         toast.success("New car listing added.");
       }
     } else {
@@ -425,47 +634,122 @@ const AddNewCarPage = () => {
         return;
       }
 
+      const registrationYear = Number(form.registrationYear);
+      const mileage = form.mileage.trim() ? Number(form.mileage) : 0;
+      const ownership = Number(form.ownership);
+
+      if (
+        !Number.isInteger(registrationYear) ||
+        registrationYear < year ||
+        registrationYear > now + 1
+      ) {
+        toast.error(
+          "Registration year must be between manufacturing year and next year.",
+        );
+        return;
+      }
+
+      if (!Number.isInteger(mileage) || mileage < 0) {
+        toast.error("Mileage must be a valid non-negative whole number.");
+        return;
+      }
+
+      if (!Number.isInteger(ownership) || ownership < 1 || ownership > 5) {
+        toast.error("Ownership must be between 1 and 5.");
+        return;
+      }
+
+      const usedStore = useUsedCarStore.getState();
+      const newStore = useNewCarStore.getState();
+
+      const allExistingUsedCars = [
+        ...usedStore.cars,
+        ...usedStore.deletedCars.map((item) => item.car),
+      ];
+
+      const allExistingNewCars = [
+        ...newStore.cars,
+        ...newStore.deletedCars.map((item) => item.car),
+      ];
+
+      const id =
+        existingCar?.id ??
+        createUniqueId("used-car", [
+          ...allExistingUsedCars.map((car) => car.id),
+          ...allExistingNewCars.map((car) => car.id),
+        ]);
+
+      const allSlugs = [
+        ...allExistingUsedCars
+          .filter((car) => car.id !== existingCar?.id)
+          .map((car) => car.slug),
+        ...allExistingNewCars.map((car) => car.slug),
+      ];
+
+      const slug = existingCar?.slug ?? createUniqueSlug(baseSlug, allSlugs);
+
+      if (
+        !existingCar &&
+        [...allExistingUsedCars, ...allExistingNewCars].some(
+          (car) => car.id === id || car.slug === slug,
+        )
+      ) {
+        toast.error("A listing with the same ID or slug already exists.");
+        return;
+      }
+
       const car: UsedCar = {
-        id: editingCar?.id ?? `used-car-${Date.now()}`,
-        slug: createSlug(form.brand, form.model, year),
+        id,
+        slug,
         brand: form.brand.trim(),
         model: form.model.trim(),
         variant: form.variant.trim(),
         title: `${form.brand.trim()} ${form.model.trim()} ${form.variant.trim()}`,
         manufacturingYear: year,
-        registrationYear: Number(form.registrationYear) || year,
+        registrationYear,
         price,
-        negotiable: Boolean(form.negotiable),
-        mileage: Number(form.mileage) || 0,
+        negotiable: form.negotiable,
+        mileage,
         condition: form.condition as UsedCar["condition"],
         fuel: form.fuel as UsedCar["fuel"],
         transmission: form.transmission as UsedCar["transmission"],
         engineCC,
         bodyType: form.bodyType,
-        exteriorColor: form.exteriorColor,
-        interiorColor: form.interiorColor,
+        exteriorColor: form.exteriorColor.trim(),
+        interiorColor: form.interiorColor.trim(),
         description: form.description.trim(),
         features,
         images,
         location: form.location.trim(),
         address: form.address.trim() || form.location.trim(),
+        ...(locationDetails ? { locationDetails } : {}),
         sellerType: "dealer",
         sellerId: dealerId,
         sellerName: dealerName,
         sellerVerified: dealerVerified,
         phone: dealerPhone,
-        ownership: Number(form.ownership) || 1,
-        accidentHistory: Boolean(form.accidentHistory),
-        registrationStatus: form.registrationStatus,
+        ownership,
+        accidentHistory: form.accidentHistory,
+        registrationStatus: form.registrationStatus.trim(),
         status: existingCar?.status ?? "available",
         createdAt: existingCar?.createdAt ?? new Date().toISOString(),
       };
 
-      if (editingCar) {
-        useUsedCarStore.getState().updateCar(car.id, car);
+      if (existingCar) {
+        usedStore.updateCar(id, car);
         toast.success("Used car listing updated.");
       } else {
         addUsedCar(car);
+
+        const saved = useUsedCarStore
+          .getState()
+          .cars.some((item) => item.id === id);
+
+        if (!saved) {
+          toast.error("Could not add the used car listing.");
+          return;
+        }
+
         toast.success("Used car listing added.");
       }
     }
@@ -476,22 +760,60 @@ const AddNewCarPage = () => {
   const handleConfirmDelete = () => {
     if (!deleteTarget) return;
 
-    if (deleteTarget.type === "new") {
-      if (deleteTarget.permanent) {
-        permanentlyDeleteNewCar(deleteTarget.id);
+    const { id, type, permanent } = deleteTarget;
+
+    if (type === "new") {
+      if (permanent) {
+        const exists = myDeletedNewCars.some((item) => item.car.id === id);
+
+        if (!exists) {
+          toast.error("Deleted listing not found.");
+          setDeleteTarget(null);
+          return;
+        }
+
+        permanentlyDeleteNewCar(id);
         toast.success("Listing permanently deleted.");
       } else {
-        deleteNewCar(deleteTarget.id);
+        const exists = myNewCars.some((car) => car.id === id);
+
+        if (!exists) {
+          toast.error("Your active listing was not found.");
+          setDeleteTarget(null);
+          return;
+        }
+
+        deleteNewCar(id);
         toast.success("Listing moved to Deleted Listings.");
       }
     } else {
-      if (deleteTarget.permanent) {
-        permanentlyDeleteUsedCar(deleteTarget.id);
+      if (permanent) {
+        const exists = myDeletedUsedCars.some((item) => item.car.id === id);
+
+        if (!exists) {
+          toast.error("Deleted listing not found.");
+          setDeleteTarget(null);
+          return;
+        }
+
+        permanentlyDeleteUsedCar(id);
         toast.success("Listing permanently deleted.");
       } else {
-        deleteUsedCar(deleteTarget.id);
+        const exists = myUsedCars.some((car) => car.id === id);
+
+        if (!exists) {
+          toast.error("Your active listing was not found.");
+          setDeleteTarget(null);
+          return;
+        }
+
+        deleteUsedCar(id);
         toast.success("Listing moved to Deleted Listings.");
       }
+    }
+
+    if (editingCar?.id === id && editingCar.type === type) {
+      resetForm();
     }
 
     setDeleteTarget(null);
@@ -499,15 +821,90 @@ const AddNewCarPage = () => {
 
   const handleRestore = (id: string, type: ListingType) => {
     if (type === "new") {
+      const store = useNewCarStore.getState();
+      const usedStore = useUsedCarStore.getState();
+
+      const deletedItem = store.deletedCars.find(
+        (item) => item.car.id === id && item.car.dealerId === dealerId,
+      );
+
+      if (!deletedItem) {
+        toast.error("Deleted listing not found.");
+        return;
+      }
+
+      const conflict =
+        store.cars.some(
+          (car) => car.id === id || car.slug === deletedItem.car.slug,
+        ) ||
+        usedStore.cars.some(
+          (car) => car.id === id || car.slug === deletedItem.car.slug,
+        );
+
+      if (conflict) {
+        toast.error(
+          "Cannot restore: another active listing has the same ID or slug.",
+        );
+        return;
+      }
+
       restoreNewCar(id);
+
+      const restored = useNewCarStore
+        .getState()
+        .cars.some((car) => car.id === id);
+
+      if (!restored) {
+        toast.error("Could not restore this listing.");
+        return;
+      }
     } else {
+      const store = useUsedCarStore.getState();
+      const newStore = useNewCarStore.getState();
+
+      const deletedItem = store.deletedCars.find(
+        (item) =>
+          item.car.id === id &&
+          item.car.sellerId === dealerId &&
+          item.car.sellerType === "dealer",
+      );
+
+      if (!deletedItem) {
+        toast.error("Deleted listing not found.");
+        return;
+      }
+
+      const conflict =
+        store.cars.some(
+          (car) => car.id === id || car.slug === deletedItem.car.slug,
+        ) ||
+        newStore.cars.some(
+          (car) => car.id === id || car.slug === deletedItem.car.slug,
+        );
+
+      if (conflict) {
+        toast.error(
+          "Cannot restore: another active listing has the same ID or slug.",
+        );
+        return;
+      }
+
       restoreUsedCar(id);
+
+      const restored = useUsedCarStore
+        .getState()
+        .cars.some((car) => car.id === id);
+
+      if (!restored) {
+        toast.error("Could not restore this listing.");
+        return;
+      }
     }
 
     toast.success("Listing restored successfully.");
   };
 
-  if (!currentDealer) {
+  if (!currentDealer || !dealerAccountActive) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-20 text-center">
         <h2 className="text-2xl font-bold text-[var(--text)]">
@@ -515,16 +912,20 @@ const AddNewCarPage = () => {
         </h2>
 
         <p className="mt-2 text-[var(--muted)]">
-          Please login to manage your car listings.
+          {!currentDealer
+            ? "Please login to manage your car listings."
+            : "Your dealer account is inactive. Please contact support."}
         </p>
 
-        <Link
-          to="/customer/login"
-          state={{ accountType: "dealer" }}
-          className="mt-6 inline-flex rounded-xl bg-[var(--accent)] px-6 py-3 font-semibold text-[var(--accent-foreground)]"
-        >
-          Login as Dealer
-        </Link>
+        {!currentDealer && (
+          <Link
+            to="/customer/login"
+            state={{ accountType: "dealer" }}
+            className="mt-6 inline-flex rounded-xl bg-[var(--accent)] px-6 py-3 font-semibold text-[var(--accent-foreground)]"
+          >
+            Login as Dealer
+          </Link>
+        )}
       </div>
     );
   }
@@ -633,7 +1034,7 @@ const AddNewCarPage = () => {
                     onClick={() => {
                       setListingType(type);
                       setEditingCar(null);
-                      setForm(initialForm);
+                      setForm({ ...initialForm });
                     }}
                     className={`rounded-xl border px-4 py-3 text-sm font-semibold capitalize transition disabled:cursor-not-allowed disabled:opacity-60 ${
                       listingType === type
@@ -696,6 +1097,9 @@ const AddNewCarPage = () => {
                 <label className={labelClass}>Manufacturing Year *</label>
                 <input
                   type="number"
+                  min="1950"
+                  max={currentYear + 1}
+                  step="1"
                   className={inputClass}
                   value={form.manufacturingYear}
                   onChange={(e) =>
@@ -710,6 +1114,9 @@ const AddNewCarPage = () => {
                   <label className={labelClass}>Model Year *</label>
                   <input
                     type="number"
+                    min="1950"
+                    max={currentYear + 1}
+                    step="1"
                     className={inputClass}
                     value={form.modelYear}
                     onChange={(e) => updateField("modelYear", e.target.value)}
@@ -721,6 +1128,9 @@ const AddNewCarPage = () => {
                   <label className={labelClass}>Registration Year *</label>
                   <input
                     type="number"
+                    min="1950"
+                    max={currentYear + 1}
+                    step="1"
                     className={inputClass}
                     value={form.registrationYear}
                     onChange={(e) =>
@@ -736,6 +1146,7 @@ const AddNewCarPage = () => {
                 <input
                   type="number"
                   min="1"
+                  step="1"
                   className={inputClass}
                   value={form.price}
                   onChange={(e) => updateField("price", e.target.value)}
@@ -776,6 +1187,8 @@ const AddNewCarPage = () => {
                 <label className={labelClass}>Engine CC</label>
                 <input
                   type="number"
+                  min="0"
+                  step="1"
                   className={inputClass}
                   value={form.engineCC}
                   onChange={(e) => updateField("engineCC", e.target.value)}
@@ -824,25 +1237,90 @@ const AddNewCarPage = () => {
                   placeholder="Black"
                 />
               </div>
+            </div>
 
-              <div>
-                <label className={labelClass}>Location *</label>
-                <input
-                  className={inputClass}
-                  value={form.location}
-                  onChange={(e) => updateField("location", e.target.value)}
-                  placeholder="Dhaka"
-                  required
-                />
+            {/* Bangladesh Location */}
+            <div className="mt-6 border-t border-[var(--border)] pt-5">
+              <div className="mb-4 flex items-center gap-2">
+                <MapPin size={19} className="text-[var(--accent)]" />
+                <div>
+                  <h3 className="font-semibold text-[var(--text)]">
+                    Vehicle Location
+                  </h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    Add structured location for marketplace filters.
+                  </p>
+                </div>
               </div>
 
-              {/* Used Car Fields */}
-              {listingType === "used" && (
-                <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <label className={labelClass}>Division</label>
+                  <input
+                    className={inputClass}
+                    value={form.division}
+                    onChange={(e) => updateField("division", e.target.value)}
+                    placeholder="Dhaka"
+                  />
+                </div>
+
+                <div>
+                  <label className={labelClass}>District</label>
+                  <input
+                    className={inputClass}
+                    value={form.district}
+                    onChange={(e) => updateField("district", e.target.value)}
+                    placeholder="Dhaka"
+                  />
+                </div>
+
+                <div>
+                  <label className={labelClass}>City</label>
+                  <input
+                    className={inputClass}
+                    value={form.city}
+                    onChange={(e) => updateField("city", e.target.value)}
+                    placeholder="Dhaka"
+                  />
+                </div>
+
+                <div>
+                  <label className={labelClass}>Area</label>
+                  <input
+                    className={inputClass}
+                    value={form.area}
+                    onChange={(e) => updateField("area", e.target.value)}
+                    placeholder="Gulshan"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className={labelClass}>Location Display Name *</label>
+                  <input
+                    className={inputClass}
+                    value={form.location}
+                    onChange={(e) => updateField("location", e.target.value)}
+                    placeholder="Gulshan, Dhaka"
+                    required
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Used Car Fields */}
+            {listingType === "used" && (
+              <div className="mt-6 border-t border-[var(--border)] pt-5">
+                <h3 className="mb-4 font-semibold text-[var(--text)]">
+                  Used Car Information
+                </h3>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   <div>
                     <label className={labelClass}>Mileage (KM)</label>
                     <input
                       type="number"
+                      min="0"
+                      step="1"
                       className={inputClass}
                       value={form.mileage}
                       onChange={(e) => updateField("mileage", e.target.value)}
@@ -889,7 +1367,7 @@ const AddNewCarPage = () => {
                     />
                   </div>
 
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className={labelClass}>Full Address</label>
                     <input
                       className={inputClass}
@@ -898,21 +1376,55 @@ const AddNewCarPage = () => {
                       placeholder="Road, Area, City"
                     />
                   </div>
-                </>
-              )}
+                </div>
 
-              {/* New Car Fields */}
-              {listingType === "new" && (
-                <>
+                <div className="mt-5 flex flex-wrap gap-5">
+                  <label className="flex items-center gap-2 text-sm text-[var(--text)]">
+                    <input
+                      type="checkbox"
+                      checked={form.negotiable}
+                      onChange={(e) =>
+                        updateField("negotiable", e.target.checked)
+                      }
+                    />
+                    Price is negotiable
+                  </label>
+
+                  <label className="flex items-center gap-2 text-sm text-[var(--text)]">
+                    <input
+                      type="checkbox"
+                      checked={form.accidentHistory}
+                      onChange={(e) =>
+                        updateField("accidentHistory", e.target.checked)
+                      }
+                    />
+                    Accident history
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* New Car Fields */}
+            {listingType === "new" && (
+              <div className="mt-6 border-t border-[var(--border)] pt-5">
+                <h3 className="mb-4 font-semibold text-[var(--text)]">
+                  New Car Inventory
+                </h3>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className={labelClass}>Stock Quantity</label>
                     <input
                       type="number"
-                      min="1"
+                      min="0"
+                      step="1"
                       className={inputClass}
                       value={form.stock}
                       onChange={(e) => updateField("stock", e.target.value)}
                     />
+                    <p className="mt-1 text-xs text-[var(--muted)]">
+                      Zero stock automatically marks this car out of stock.
+                    </p>
                   </div>
 
                   <div>
@@ -924,34 +1436,7 @@ const AddNewCarPage = () => {
                       placeholder="5 Years / 100,000 KM"
                     />
                   </div>
-                </>
-              )}
-            </div>
-
-            {/* Used Car Options */}
-            {listingType === "used" && (
-              <div className="mt-5 flex flex-wrap gap-5">
-                <label className="flex items-center gap-2 text-sm text-[var(--text)]">
-                  <input
-                    type="checkbox"
-                    checked={form.negotiable}
-                    onChange={(e) =>
-                      updateField("negotiable", e.target.checked)
-                    }
-                  />
-                  Price is negotiable
-                </label>
-
-                <label className="flex items-center gap-2 text-sm text-[var(--text)]">
-                  <input
-                    type="checkbox"
-                    checked={form.accidentHistory}
-                    onChange={(e) =>
-                      updateField("accidentHistory", e.target.checked)
-                    }
-                  />
-                  Accident history
-                </label>
+                </div>
               </div>
             )}
           </section>
@@ -1013,8 +1498,9 @@ const AddNewCarPage = () => {
             />
 
             <p className="mt-2 text-xs text-[var(--muted)]">
-              Add one image URL per line. Actual file upload will be connected
-              with backend storage later.
+              Add one image URL per line. Only HTTP and HTTPS image URLs are
+              accepted. Actual file upload will be connected with backend
+              storage later.
             </p>
           </section>
 

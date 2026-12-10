@@ -1,16 +1,18 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import MainLayout from "./layouts/MainLayout";
-import HomePage from "./features/home/HomePage";
+import HomePage from "./features/home/pages/HomePage";
 import PlaceholderPage from "./components/common/PlaceholderPage";
 import ThemeProvider from "./app/ThemeProvider";
 
 // New Cars
 import NewCarsPage from "./features/new-cars/pages/NewCarsPage";
 import NewCarDetailsPage from "./features/new-cars/pages/NewCarDetailsPage";
-import BookingPage from "./features/new-cars/pages/BookingPage";
+import BookingPage from "./features/new-cars/pages/NewCarBookingPage";
 import BookingConfirmationPage from "./features/new-cars/pages/BookingConfirmationPage";
-import MyBookingsPage from "./features/new-cars/pages/MyBookingsPage";
+
+// Test Drive
+import TestDrivePage from "./features/test-drive/pages/TestDrivePage";
 
 // Used Cars
 import UsedCarsPage from "./features/used-cars/pages/UsedCarsPage";
@@ -39,6 +41,8 @@ import CustomerLoginPage from "./features/customer/auth/pages/CustomerLoginPage"
 import CustomerRegisterPage from "./features/customer/auth/pages/CustomerRegisterPage";
 import CustomerChangePasswordPage from "./features/customer/auth/pages/CustomerChangePasswordPage";
 import CustomerProtectedRoute from "./features/customer/auth/components/CustomerProtectedRoute";
+
+// Customer Account
 import CustomerAccountPage from "./features/customer/account/pages/CustomerAccountPage";
 
 // Dealer Authentication
@@ -55,7 +59,8 @@ import OffersPromotionsPage from "./features/dealer/dashboard/pages/OffersPromot
 import BusinessDocumentsPage from "./features/dealer/dashboard/pages/BusinessDocumentsPage";
 import DealerInventoryPage from "./features/dealer/dashboard/pages/DealerInventoryPage";
 import DealerBookingsPage from "./features/dealer/dashboard/pages/DealerBookingsPage";
-
+import DealerTestDrivesPage from "./features/dealer/dashboard/pages/DealerTestDrivesPage";
+import DealerInquiriesPage from "./features/dealer/dashboard/pages/DealerInquiriesPage";
 // Dealer Registration
 import DealerRegistrationCategoryPage from "./features/dealer/registration/pages/DealerRegistrationCategoryPage";
 import AuthorizedDealerRegistrationPage from "./features/dealer/registration/pages/AuthorizedDealerRegistrationPage";
@@ -98,20 +103,27 @@ function App() {
 
           <Route path="/new-cars/:slug/book" element={<BookingPage />} />
 
+          {/* Test Drive Request */}
+          <Route
+            path="/new-cars/:slug/test-drive"
+            element={<TestDrivePage />}
+          />
+
           {/* Booking Confirmation */}
           <Route
             path="/booking/confirmation/:reference"
             element={<BookingConfirmationPage />}
           />
 
-          {/* Protected Customer Bookings */}
+          {/* Old Customer Dashboard URLs */}
           <Route
             path="/my-bookings"
-            element={
-              <CustomerProtectedRoute>
-                <MyBookingsPage />
-              </CustomerProtectedRoute>
-            }
+            element={<Navigate to="/account" replace />}
+          />
+
+          <Route
+            path="/my-inquiries"
+            element={<Navigate to="/account" replace />}
           />
 
           {/* =========================================
@@ -154,7 +166,9 @@ function App() {
             element={<CustomerChangePasswordPage />}
           />
 
-          {/* Protected Customer Account */}
+          {/* =========================================
+              Customer Account
+          ========================================= */}
           <Route
             path="/account"
             element={
@@ -266,8 +280,14 @@ function App() {
         <Route path="/dealer/dashboard" element={<DealerDashboardLayout />}>
           <Route index element={<DealerDashboardPage />} />
 
-          {/* Add New Car */}
-          <Route path="add-car" element={<AddNewCarPage />} />
+          {/* New Car Management */}
+          <Route path="add-new-car" element={<AddNewCarPage />} />
+
+          {/* Legacy Route */}
+          <Route
+            path="add-car"
+            element={<Navigate to="/dealer/dashboard/add-new-car" replace />}
+          />
 
           {/* Brand Authorization */}
           <Route path="authorization" element={<BrandAuthorizationPage />} />
@@ -285,16 +305,10 @@ function App() {
           <Route path="bookings" element={<DealerBookingsPage />} />
 
           {/* Inquiries */}
-          <Route
-            path="inquiries"
-            element={<PlaceholderPage title="Dealer Inquiries" />}
-          />
+          <Route path="inquiries" element={<DealerInquiriesPage />} />
 
           {/* Test Drives */}
-          <Route
-            path="test-drives"
-            element={<PlaceholderPage title="Test Drive Requests" />}
-          />
+          <Route path="test-drives" element={<DealerTestDrivesPage />} />
 
           {/* Dealer Profile Settings */}
           <Route
@@ -302,9 +316,7 @@ function App() {
             element={<PlaceholderPage title="Dealer Profile Settings" />}
           />
 
-          {/* =========================================
-              Dealer Registration
-          ========================================= */}
+          {/* Dealer Registration */}
           <Route
             path="complete-registration"
             element={<DealerRegistrationCategoryPage />}
