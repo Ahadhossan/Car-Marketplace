@@ -287,7 +287,12 @@ const DealerInventoryPage = () => {
   };
 
   const handleEdit = (item: InventoryItem) => {
-    navigate("/dealer/dashboard/add-car", {
+    const targetPath =
+      item.type === "new"
+        ? "/dealer/dashboard/add-new-car"
+        : "/dealer/dashboard/add-used-car";
+
+    navigate(targetPath, {
       state: {
         editCarId: item.id,
         listingType: item.type,

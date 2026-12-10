@@ -11,16 +11,16 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import CarSearch from "./components/CarSearch";
-import PopularSearches from "./components/PopularSearches";
-import FeaturedNewCars from "./components/FeaturedNewCars";
-import FeaturedCars from "./components/FeaturedCars";
-import SpecialOffersSection from "./components/SpecialOffersSection";
-import PopularBrands from "./components/PopularBrands";
-import CarCategories from "./components/CarCategories";
-import FeaturedShowrooms from "./components/FeaturedShowrooms";
-import RecentlyViewedCars from "./components/RecentlyViewedCars";
-import SellerCTA from "./components/SellerCTA";
+import CarSearch from "../components/CarSearch";
+import PopularSearches from "../components/PopularSearches";
+import FeaturedNewCars from "../components/FeaturedNewCars";
+import FeaturedCars from "../components/FeaturedCars";
+import SpecialOffersSection from "../components/SpecialOffersSection";
+import PopularBrands from "../components/PopularBrands";
+import CarCategories from "../components/CarCategories";
+import FeaturedShowrooms from "../components/FeaturedShowrooms";
+import RecentlyViewedCars from "../components/RecentlyViewedCars";
+import SellerCTA from "../components/SellerCTA";
 
 const heroSlides = [
   {

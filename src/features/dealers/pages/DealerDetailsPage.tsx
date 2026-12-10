@@ -64,16 +64,16 @@ const slugify = (value: string) =>
     .replace(/^-|-$/g, "");
 
 const getLocationFromAddress = (address: string) => {
-  const parts = address.split(",").map((part) => part.trim());
+  const parts = address
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
 
-  return parts.length >= 3 ? parts[1] : parts[0] || "Bangladesh";
+  return parts.length >= 3 ? parts[parts.length - 2] : parts[0] || "Bangladesh";
 };
 
 const isImageUrl = (value: string) =>
-  value.startsWith("http://") ||
-  value.startsWith("https://") ||
-  value.startsWith("data:") ||
-  value.startsWith("/");
+  /^(https?:\/\/|data:image\/|\/)/i.test(value);
 
 const formatJoinedDate = (dateValue: string) => {
   const date = new Date(dateValue);
@@ -88,6 +88,34 @@ const formatJoinedDate = (dateValue: string) => {
   });
 };
 
+const getSafeExternalUrl = (value?: string) => {
+  if (!value?.trim()) return undefined;
+
+  try {
+    const url = new URL(value.trim());
+
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      return undefined;
+    }
+
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+};
+
+const getPhoneHref = (phone: string) => {
+  const cleanedPhone = phone.replace(/[^\d+]/g, "");
+
+  return cleanedPhone ? `tel:${cleanedPhone}` : undefined;
+};
+
+const getWhatsAppHref = (phone: string) => {
+  const digits = phone.replace(/\D/g, "");
+
+  return digits ? `https://wa.me/${digits}` : undefined;
+};
+
 export default function DealerDetailsPage() {
   const { slug } = useParams<{ slug: string }>();
 
@@ -97,15 +125,12 @@ export default function DealerDetailsPage() {
 
   const deletedCars = useNewCarStore((state) => state.deletedCars);
 
-  // Find demo dealer or showroom.
-  const demoDealer = useMemo(
-    () => demoDealers.find((item) => item.slug === slug),
-    [slug],
-  );
+  // --------------------------------------------------
+  // Resolve Registered Dealer Identity
+  // --------------------------------------------------
 
-  // Find approved and active registered dealer/showroom.
-  // Supports both full-ID and short-ID profile URLs.
-  const registeredDealer = useMemo(
+  // Supports the permanent slug and legacy profile URLs.
+  const matchedRegisteredDealer = useMemo(
     () =>
       registeredDealers.find((item) => {
         const businessSlug = slugify(item.businessName);
@@ -114,48 +139,61 @@ export default function DealerDetailsPage() {
         const shortIdSlug = `${businessSlug}-${shortId}`;
 
         return (
-          (slug === fullIdSlug || slug === shortIdSlug) &&
-          Boolean(item.registrationCompletedAt) &&
-          (item.registrationCategory === "authorized-dealer" ||
-            item.registrationCategory === "registered-showroom") &&
-          item.registrationStatus === "approved" &&
-          (item.accountStatus ?? "active") === "active"
+          item.slug === slug || slug === fullIdSlug || slug === shortIdSlug
         );
       }),
     [registeredDealers, slug],
   );
 
-  // Normalize demo and registered business data.
-  const dealer = useMemo<DealerProfile | undefined>(() => {
-    if (demoDealer) {
-      return {
-        id: demoDealer.id,
-        slug: demoDealer.slug,
-        name: demoDealer.name,
-        type: demoDealer.type,
-        logo: demoDealer.logo,
-        coverImage: demoDealer.coverImage,
-        description: demoDealer.description,
-        location: demoDealer.location,
-        address: demoDealer.address,
-        phone: demoDealer.phone,
-        email: demoDealer.email,
-        website: demoDealer.website,
-        verified: demoDealer.verified,
-        joinedAt: demoDealer.joinedAt,
-        establishedYear: demoDealer.establishedYear,
-        businessHours: demoDealer.businessHours,
-        specialties: demoDealer.specialties,
-        totalCarsSold: demoDealer.totalCarsSold,
-        socialLinks: demoDealer.socialLinks,
-        isDemo: true,
-      };
+  // Only approved and active businesses are public.
+  const registeredDealer = useMemo(() => {
+    if (!matchedRegisteredDealer) return undefined;
+
+    const isRegistrationComplete = Boolean(
+      matchedRegisteredDealer.registrationCompletedAt,
+    );
+
+    const isApproved =
+      matchedRegisteredDealer.registrationStatus === "approved";
+
+    const isActive =
+      (matchedRegisteredDealer.accountStatus ?? "active") === "active";
+
+    const hasValidCategory =
+      matchedRegisteredDealer.registrationCategory === "authorized-dealer" ||
+      matchedRegisteredDealer.registrationCategory === "registered-showroom";
+
+    if (
+      !isRegistrationComplete ||
+      !isApproved ||
+      !isActive ||
+      !hasValidCategory
+    ) {
+      return undefined;
     }
 
+    return matchedRegisteredDealer;
+  }, [matchedRegisteredDealer]);
+
+  // Do not fall back to a demo profile when this URL belongs
+  // to an existing but unapproved/inactive registered account.
+  const demoDealer = useMemo(
+    () =>
+      matchedRegisteredDealer
+        ? undefined
+        : demoDealers.find((item) => item.slug === slug),
+    [matchedRegisteredDealer, slug],
+  );
+
+  // --------------------------------------------------
+  // Normalize Dealer Profile
+  // --------------------------------------------------
+
+  const dealer = useMemo<DealerProfile | undefined>(() => {
     if (registeredDealer) {
       return {
         id: registeredDealer.id,
-        slug: slug || "",
+        slug: registeredDealer.slug,
         name: registeredDealer.businessName,
         type:
           registeredDealer.registrationCategory === "authorized-dealer"
@@ -177,56 +215,136 @@ export default function DealerDetailsPage() {
       };
     }
 
+    if (demoDealer) {
+      return {
+        id: demoDealer.id,
+        slug: demoDealer.slug,
+        name: demoDealer.name,
+        type: demoDealer.type,
+        logo: demoDealer.logo,
+        coverImage: demoDealer.coverImage,
+        description: demoDealer.description,
+        location: demoDealer.location,
+        address: demoDealer.address,
+        phone: demoDealer.phone,
+        email: demoDealer.email,
+        website: demoDealer.website,
+        verified: demoDealer.verified === true,
+        joinedAt: demoDealer.joinedAt,
+        establishedYear: demoDealer.establishedYear,
+        businessHours: demoDealer.businessHours,
+        specialties: demoDealer.specialties || [],
+        totalCarsSold: demoDealer.totalCarsSold,
+        socialLinks: demoDealer.socialLinks,
+        isDemo: true,
+      };
+    }
+
     return undefined;
-  }, [demoDealer, registeredDealer, slug]);
+  }, [registeredDealer, demoDealer]);
 
-  // Merge demo inventory and dealer-managed inventory.
-  // Dealer-managed inventory takes priority for matching slugs.
-  const allCars = useMemo(() => {
-    const carsBySlug = new Map(newCars.map((car) => [car.slug, car]));
+  // --------------------------------------------------
+  // Dealer Inventory
+  // --------------------------------------------------
 
-    dealerInventory.forEach((car) => {
-      carsBySlug.set(car.slug, car);
-    });
-
-    return Array.from(carsBySlug.values());
-  }, [dealerInventory]);
-
-  // Exclude soft-deleted inventory.
-  const deletedIds = useMemo(
-    () => new Set(deletedCars.map((item) => item.car.id)),
-    [deletedCars],
-  );
-
-  const deletedSlugs = useMemo(
-    () => new Set(deletedCars.map((item) => item.car.slug)),
-    [deletedCars],
-  );
-
-  // Get this dealer's active public inventory.
   const dealerCars = useMemo(() => {
     if (!dealer) return [];
 
-    return allCars.filter(
+    // Only collect inventory belonging to this dealer.
+    const demoInventory = newCars.filter((car) => car.dealerId === dealer.id);
+
+    const managedInventory = dealerInventory.filter(
+      (car) => car.dealerId === dealer.id,
+    );
+
+    // Merge by dealer ID + slug.
+    // Dealer-managed inventory takes priority over demo inventory.
+    const carsByKey = new Map(
+      demoInventory.map((car) => [`${car.dealerId}:${car.slug}`, car]),
+    );
+
+    managedInventory.forEach((car) => {
+      carsByKey.set(`${car.dealerId}:${car.slug}`, car);
+    });
+
+    const deletedIds = new Set(
+      deletedCars
+        .filter((item) => item.car.dealerId === dealer.id)
+        .map((item) => item.car.id),
+    );
+
+    const deletedSlugs = new Set(
+      deletedCars
+        .filter((item) => item.car.dealerId === dealer.id)
+        .map((item) => item.car.slug),
+    );
+
+    return Array.from(carsByKey.values()).filter(
       (car) =>
         car.dealerId === dealer.id &&
         !deletedIds.has(car.id) &&
         !deletedSlugs.has(car.slug),
     );
-  }, [dealer, allCars, deletedIds, deletedSlugs]);
+  }, [dealer, dealerInventory, deletedCars]);
 
-  // Only available cars with positive stock are displayed.
+  // Only valid, available cars with positive stock are public.
   const availableCars = useMemo(
     () =>
-      dealerCars.filter((car) => car.status === "available" && car.stock > 0),
+      dealerCars.filter(
+        (car) =>
+          car.status === "available" &&
+          Number.isFinite(car.stock) &&
+          car.stock > 0,
+      ),
     [dealerCars],
   );
+
+  // --------------------------------------------------
+  // Derived Profile Information
+  // --------------------------------------------------
 
   const isShowroom = dealer?.type === "registered-showroom";
 
   const directoryPath = isShowroom ? "/showrooms" : "/dealers";
 
   const businessType = isShowroom ? "Registered Showroom" : "Authorized Dealer";
+
+  const joinedDate = dealer ? formatJoinedDate(dealer.joinedAt) : "";
+
+  const yearsInBusiness =
+    dealer?.establishedYear &&
+    Number.isFinite(dealer.establishedYear) &&
+    dealer.establishedYear <= new Date().getFullYear()
+      ? new Date().getFullYear() - dealer.establishedYear
+      : null;
+
+  const phoneHref = dealer ? getPhoneHref(dealer.phone) : undefined;
+
+  const whatsappHref = dealer ? getWhatsAppHref(dealer.phone) : undefined;
+
+  const websiteUrl = getSafeExternalUrl(dealer?.website);
+
+  const socialLinks = [
+    {
+      name: "Facebook",
+      url: getSafeExternalUrl(dealer?.socialLinks?.facebook),
+      icon: FaFacebookF,
+    },
+    {
+      name: "Instagram",
+      url: getSafeExternalUrl(dealer?.socialLinks?.instagram),
+      icon: FaInstagram,
+    },
+    {
+      name: "YouTube",
+      url: getSafeExternalUrl(dealer?.socialLinks?.youtube),
+      icon: FaYoutube,
+    },
+  ].filter((item): item is typeof item & { url: string } => Boolean(item.url));
+
+  // --------------------------------------------------
+  // Not Found
+  // --------------------------------------------------
 
   if (!dealer) {
     return (
@@ -252,11 +370,9 @@ export default function DealerDetailsPage() {
     );
   }
 
-  const joinedDate = formatJoinedDate(dealer.joinedAt);
-
-  const yearsInBusiness = dealer.establishedYear
-    ? Math.max(0, new Date().getFullYear() - dealer.establishedYear)
-    : null;
+  // --------------------------------------------------
+  // Statistics
+  // --------------------------------------------------
 
   const stats = [
     {
@@ -272,7 +388,7 @@ export default function DealerDetailsPage() {
     {
       icon: CalendarDays,
       label: "Years in Business",
-      value: yearsInBusiness !== null ? yearsInBusiness : "Not available",
+      value: yearsInBusiness ?? "Not available",
     },
     {
       icon: ShieldCheck,
@@ -281,23 +397,9 @@ export default function DealerDetailsPage() {
     },
   ];
 
-  const socialLinks = [
-    {
-      name: "Facebook",
-      url: dealer.socialLinks?.facebook,
-      icon: FaFacebookF,
-    },
-    {
-      name: "Instagram",
-      url: dealer.socialLinks?.instagram,
-      icon: FaInstagram,
-    },
-    {
-      name: "YouTube",
-      url: dealer.socialLinks?.youtube,
-      icon: FaYoutube,
-    },
-  ].filter((item): item is typeof item & { url: string } => Boolean(item.url));
+  // --------------------------------------------------
+  // Render
+  // --------------------------------------------------
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
@@ -337,6 +439,9 @@ export default function DealerDetailsPage() {
               src={dealer.coverImage}
               alt={`${dealer.name} cover`}
               className="h-full w-full object-cover"
+              onError={(event) => {
+                event.currentTarget.src = DEFAULT_COVER_IMAGE;
+              }}
             />
 
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
@@ -348,6 +453,9 @@ export default function DealerDetailsPage() {
                     src={dealer.logo}
                     alt={`${dealer.name} logo`}
                     className="h-full w-full object-cover"
+                    onError={(event) => {
+                      event.currentTarget.style.display = "none";
+                    }}
                   />
                 ) : (
                   dealer.logo || dealer.name.slice(0, 2).toUpperCase()
@@ -577,12 +685,18 @@ export default function DealerDetailsPage() {
                   <div>
                     <p className="text-xs text-[var(--muted)]">Phone</p>
 
-                    <a
-                      href={`tel:${dealer.phone}`}
-                      className="mt-1 block text-sm font-medium text-[var(--text)] hover:text-[var(--accent)]"
-                    >
-                      {dealer.phone}
-                    </a>
+                    {phoneHref ? (
+                      <a
+                        href={phoneHref}
+                        className="mt-1 block text-sm font-medium text-[var(--text)] hover:text-[var(--accent)]"
+                      >
+                        {dealer.phone}
+                      </a>
+                    ) : (
+                      <p className="mt-1 text-sm text-[var(--muted)]">
+                        Not available
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -603,7 +717,7 @@ export default function DealerDetailsPage() {
                   </div>
                 )}
 
-                {dealer.website && (
+                {websiteUrl && (
                   <div className="flex gap-3">
                     <Globe
                       size={18}
@@ -614,7 +728,7 @@ export default function DealerDetailsPage() {
                       <p className="text-xs text-[var(--muted)]">Website</p>
 
                       <a
-                        href={dealer.website}
+                        href={websiteUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="mt-1 flex items-center gap-1 break-all text-sm font-medium text-[var(--text)] hover:text-[var(--accent)]"
@@ -627,22 +741,26 @@ export default function DealerDetailsPage() {
                 )}
               </div>
 
-              <a
-                href={`tel:${dealer.phone}`}
-                className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
-              >
-                <Phone size={18} />
-                Call {isShowroom ? "Showroom" : "Dealer"}
-              </a>
+              {phoneHref && (
+                <a
+                  href={phoneHref}
+                  className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
+                >
+                  <Phone size={18} />
+                  Call {isShowroom ? "Showroom" : "Dealer"}
+                </a>
+              )}
 
-              <a
-                href={`https://wa.me/${dealer.phone.replace(/\D/g, "")}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-5 py-3.5 font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
-              >
-                Contact on WhatsApp
-              </a>
+              {whatsappHref && (
+                <a
+                  href={whatsappHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-5 py-3.5 font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+                >
+                  Contact on WhatsApp
+                </a>
+              )}
 
               {/* Social Links */}
               {socialLinks.length > 0 && (

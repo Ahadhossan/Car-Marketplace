@@ -1,3 +1,4 @@
+
 import { Link } from "react-router-dom";
 import {
   CarFront,
@@ -441,6 +442,12 @@ function AuthorizedDealerDashboard({
       icon: MessageCircle,
       to: "/dealer/dashboard/inquiries",
     },
+    {
+      title: "Test Drive Requests",
+      description: "Review and manage customer test drive requests",
+      icon: CalendarDays,
+      to: "/dealer/dashboard/test-drives",
+    },
   ];
 
   return (
@@ -521,6 +528,12 @@ function ShowroomDashboard({
       description: "View customer inquiries",
       icon: MessageCircle,
       to: "/dealer/dashboard/inquiries",
+    },
+    {
+      title: "Test Drive Requests",
+      description: "Review and manage customer test drive requests",
+      icon: CalendarDays,
+      to: "/dealer/dashboard/test-drives",
     },
   ];
 
