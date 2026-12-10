@@ -9,11 +9,39 @@ import toast from "react-hot-toast";
 import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
 
 const loginSchema = z.object({
-  email: z.string().trim().email("Enter a valid email address."),
-  password: z.string().min(1, "Password is required."),
+  email: z
+    .string()
+    .trim()
+    .email("Enter a valid email address.")
+    .max(254, "Email address is too long."),
+  password: z
+    .string()
+    .min(1, "Password is required.")
+    .max(128, "Password is too long."),
 });
 
 type LoginFormData = z.infer<typeof loginSchema>;
+
+function getSafeRedirectPath(from: unknown): string {
+  if (typeof from === "string") {
+    return from.startsWith("/") && !from.startsWith("//") ? from : "/account";
+  }
+
+  if (
+    typeof from === "object" &&
+    from !== null &&
+    "pathname" in from &&
+    typeof from.pathname === "string"
+  ) {
+    const pathname = from.pathname;
+
+    return pathname.startsWith("/") && !pathname.startsWith("//")
+      ? pathname
+      : "/account";
+  }
+
+  return "/account";
+}
 
 export default function CustomerLoginPage() {
   const navigate = useNavigate();
@@ -36,7 +64,10 @@ export default function CustomerLoginPage() {
   });
 
   const onSubmit = async (data: LoginFormData) => {
-    const result = loginCustomer(data);
+    const result = loginCustomer({
+      email: data.email.trim().toLowerCase(),
+      password: data.password,
+    });
 
     if (!result.success) {
       toast.error(result.message);
@@ -45,30 +76,23 @@ export default function CustomerLoginPage() {
 
     toast.success(result.message);
 
-    // Get the latest customer state immediately after login.
+    // Read the latest customer state after login.
     const loggedInCustomer = useCustomerAuthStore.getState().currentCustomer;
 
-    // Force password change if admin reset the password.
+    // Force password change after an admin password reset.
     if (loggedInCustomer?.mustChangePassword) {
-      navigate("/customer/change-password", { replace: true });
+      navigate("/customer/change-password", {
+        replace: true,
+      });
       return;
     }
 
-    // Restore the originally requested protected page.
-    const from = location.state?.from;
+    // Restore the originally requested destination.
+    const redirectTo = getSafeRedirectPath(location.state?.from);
 
-    const redirectTo =
-      typeof from === "string"
-        ? from.startsWith("/") && !from.startsWith("//")
-          ? from
-          : "/account"
-        : typeof from?.pathname === "string" &&
-            from.pathname.startsWith("/") &&
-            !from.pathname.startsWith("//")
-          ? from.pathname
-          : "/account";
-
-    navigate(redirectTo, { replace: true });
+    navigate(redirectTo, {
+      replace: true,
+    });
   };
 
   const inputClass =
@@ -83,6 +107,8 @@ export default function CustomerLoginPage() {
             src="https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1200&q=85"
             alt="Luxury car"
             className="absolute inset-0 h-full w-full object-cover"
+            loading="lazy"
+            decoding="async"
           />
 
           <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/20" />
@@ -151,7 +177,10 @@ export default function CustomerLoginPage() {
             <form onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-5">
               {/* Email */}
               <div>
-                <label className="mb-2 block text-sm font-medium">
+                <label
+                  htmlFor="email"
+                  className="mb-2 block text-sm font-medium"
+                >
                   Email Address
                 </label>
 
@@ -162,15 +191,19 @@ export default function CustomerLoginPage() {
                   />
 
                   <input
+                    id="email"
                     {...register("email")}
                     type="email"
+                    autoComplete="email"
                     placeholder="you@example.com"
+                    aria-invalid={Boolean(errors.email)}
+                    aria-describedby={errors.email ? "email-error" : undefined}
                     className={inputClass}
                   />
                 </div>
 
                 {errors.email && (
-                  <p className="mt-1.5 text-xs text-red-500">
+                  <p id="email-error" className="mt-1.5 text-xs text-red-500">
                     {errors.email.message}
                   </p>
                 )}
@@ -178,7 +211,10 @@ export default function CustomerLoginPage() {
 
               {/* Password */}
               <div>
-                <label className="mb-2 block text-sm font-medium">
+                <label
+                  htmlFor="password"
+                  className="mb-2 block text-sm font-medium"
+                >
                   Password
                 </label>
 
@@ -189,9 +225,15 @@ export default function CustomerLoginPage() {
                   />
 
                   <input
+                    id="password"
                     {...register("password")}
                     type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
                     placeholder="Enter your password"
+                    aria-invalid={Boolean(errors.password)}
+                    aria-describedby={
+                      errors.password ? "password-error" : undefined
+                    }
                     className={inputClass}
                   />
 
@@ -208,7 +250,10 @@ export default function CustomerLoginPage() {
                 </div>
 
                 {errors.password && (
-                  <p className="mt-1.5 text-xs text-red-500">
+                  <p
+                    id="password-error"
+                    className="mt-1.5 text-xs text-red-500"
+                  >
                     {errors.password.message}
                   </p>
                 )}
@@ -218,7 +263,7 @@ export default function CustomerLoginPage() {
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3.5 font-semibold text-[var(--accent-foreground)] transition hover:brightness-95 disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3.5 font-semibold text-[var(--accent-foreground)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isSubmitting ? "Logging in..." : "Login as Customer"}
 
@@ -231,6 +276,7 @@ export default function CustomerLoginPage() {
               Don't have a customer account?{" "}
               <Link
                 to="/customer/register"
+                state={location.state}
                 className="font-semibold text-[var(--accent)] hover:underline"
               >
                 Create Account

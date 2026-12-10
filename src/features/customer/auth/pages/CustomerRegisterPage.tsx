@@ -15,17 +15,40 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import toast from "react-hot-toast";
 
-import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
+import {
+  normalizeBangladeshPhone,
+  useCustomerAuthStore,
+} from "../../../../store/customerAuthStore";
 
 const registerSchema = z
   .object({
-    fullName: z.string().trim().min(3, "Name must be at least 3 characters."),
-    email: z.string().trim().email("Enter a valid email address."),
+    fullName: z
+      .string()
+      .trim()
+      .min(3, "Name must be at least 3 characters.")
+      .max(100, "Name cannot exceed 100 characters."),
+
+    email: z
+      .string()
+      .trim()
+      .email("Enter a valid email address.")
+      .max(254, "Email address is too long."),
+
     phone: z
       .string()
-      .regex(/^01[3-9]\d{8}$/, "Enter a valid Bangladesh mobile number."),
-    password: z.string().min(8, "Password must be at least 8 characters."),
+      .trim()
+      .refine(
+        (value) => Boolean(normalizeBangladeshPhone(value)),
+        "Enter a valid Bangladesh mobile number.",
+      ),
+
+    password: z
+      .string()
+      .min(8, "Password must be at least 8 characters.")
+      .max(128, "Password cannot exceed 128 characters."),
+
     confirmPassword: z.string(),
+
     terms: z.boolean().refine((value) => value, {
       message: "You must accept the Terms & Conditions.",
     }),
@@ -74,7 +97,7 @@ export default function CustomerRegisterPage() {
 
     toast.success(result.message);
 
-    // Keep the original destination for the login page.
+    // Preserve a valid original destination for the login page.
     const from = location.state?.from;
 
     const loginState =
@@ -100,6 +123,8 @@ export default function CustomerRegisterPage() {
             src="https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1200&q=85"
             alt="Luxury car"
             className="absolute inset-0 h-full w-full object-cover"
+            loading="lazy"
+            decoding="async"
           />
 
           <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/20" />
@@ -169,7 +194,10 @@ export default function CustomerRegisterPage() {
             <form onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-5">
               {/* Full Name */}
               <div>
-                <label className="mb-2 block text-sm font-medium">
+                <label
+                  htmlFor="fullName"
+                  className="mb-2 block text-sm font-medium"
+                >
                   Full Name
                 </label>
 
@@ -180,14 +208,24 @@ export default function CustomerRegisterPage() {
                   />
 
                   <input
+                    id="fullName"
                     {...register("fullName")}
+                    type="text"
+                    autoComplete="name"
                     placeholder="Enter your full name"
+                    aria-invalid={Boolean(errors.fullName)}
+                    aria-describedby={
+                      errors.fullName ? "fullName-error" : undefined
+                    }
                     className={inputClass}
                   />
                 </div>
 
                 {errors.fullName && (
-                  <p className="mt-1.5 text-xs text-red-500">
+                  <p
+                    id="fullName-error"
+                    className="mt-1.5 text-xs text-red-500"
+                  >
                     {errors.fullName.message}
                   </p>
                 )}
@@ -195,7 +233,10 @@ export default function CustomerRegisterPage() {
 
               {/* Email */}
               <div>
-                <label className="mb-2 block text-sm font-medium">
+                <label
+                  htmlFor="email"
+                  className="mb-2 block text-sm font-medium"
+                >
                   Email Address
                 </label>
 
@@ -206,15 +247,19 @@ export default function CustomerRegisterPage() {
                   />
 
                   <input
+                    id="email"
                     {...register("email")}
                     type="email"
+                    autoComplete="email"
                     placeholder="you@example.com"
+                    aria-invalid={Boolean(errors.email)}
+                    aria-describedby={errors.email ? "email-error" : undefined}
                     className={inputClass}
                   />
                 </div>
 
                 {errors.email && (
-                  <p className="mt-1.5 text-xs text-red-500">
+                  <p id="email-error" className="mt-1.5 text-xs text-red-500">
                     {errors.email.message}
                   </p>
                 )}
@@ -222,7 +267,10 @@ export default function CustomerRegisterPage() {
 
               {/* Phone */}
               <div>
-                <label className="mb-2 block text-sm font-medium">
+                <label
+                  htmlFor="phone"
+                  className="mb-2 block text-sm font-medium"
+                >
                   Mobile Number
                 </label>
 
@@ -233,23 +281,40 @@ export default function CustomerRegisterPage() {
                   />
 
                   <input
+                    id="phone"
                     {...register("phone")}
                     type="tel"
-                    placeholder="01XXXXXXXXX"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    placeholder="01XXXXXXXXX or +8801XXXXXXXXX"
+                    aria-invalid={Boolean(errors.phone)}
+                    aria-describedby={
+                      errors.phone ? "phone-error" : "phone-hint"
+                    }
                     className={inputClass}
                   />
                 </div>
 
-                {errors.phone && (
-                  <p className="mt-1.5 text-xs text-red-500">
+                {errors.phone ? (
+                  <p id="phone-error" className="mt-1.5 text-xs text-red-500">
                     {errors.phone.message}
+                  </p>
+                ) : (
+                  <p
+                    id="phone-hint"
+                    className="mt-1.5 text-xs text-[var(--muted)]"
+                  >
+                    Use your Bangladesh mobile number.
                   </p>
                 )}
               </div>
 
               {/* Password */}
               <div>
-                <label className="mb-2 block text-sm font-medium">
+                <label
+                  htmlFor="password"
+                  className="mb-2 block text-sm font-medium"
+                >
                   Password
                 </label>
 
@@ -260,9 +325,15 @@ export default function CustomerRegisterPage() {
                   />
 
                   <input
+                    id="password"
                     {...register("password")}
                     type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
                     placeholder="Minimum 8 characters"
+                    aria-invalid={Boolean(errors.password)}
+                    aria-describedby={
+                      errors.password ? "password-error" : undefined
+                    }
                     className={`${inputClass} pr-12`}
                   />
 
@@ -279,7 +350,10 @@ export default function CustomerRegisterPage() {
                 </div>
 
                 {errors.password && (
-                  <p className="mt-1.5 text-xs text-red-500">
+                  <p
+                    id="password-error"
+                    className="mt-1.5 text-xs text-red-500"
+                  >
                     {errors.password.message}
                   </p>
                 )}
@@ -287,7 +361,10 @@ export default function CustomerRegisterPage() {
 
               {/* Confirm Password */}
               <div>
-                <label className="mb-2 block text-sm font-medium">
+                <label
+                  htmlFor="confirmPassword"
+                  className="mb-2 block text-sm font-medium"
+                >
                   Confirm Password
                 </label>
 
@@ -298,9 +375,17 @@ export default function CustomerRegisterPage() {
                   />
 
                   <input
+                    id="confirmPassword"
                     {...register("confirmPassword")}
                     type={showConfirmPassword ? "text" : "password"}
+                    autoComplete="new-password"
                     placeholder="Re-enter your password"
+                    aria-invalid={Boolean(errors.confirmPassword)}
+                    aria-describedby={
+                      errors.confirmPassword
+                        ? "confirmPassword-error"
+                        : undefined
+                    }
                     className={`${inputClass} pr-12`}
                   />
 
@@ -321,7 +406,10 @@ export default function CustomerRegisterPage() {
                 </div>
 
                 {errors.confirmPassword && (
-                  <p className="mt-1.5 text-xs text-red-500">
+                  <p
+                    id="confirmPassword-error"
+                    className="mt-1.5 text-xs text-red-500"
+                  >
                     {errors.confirmPassword.message}
                   </p>
                 )}
@@ -334,6 +422,8 @@ export default function CustomerRegisterPage() {
                     {...register("terms")}
                     type="checkbox"
                     className="mt-1 h-4 w-4 accent-[var(--accent)]"
+                    aria-invalid={Boolean(errors.terms)}
+                    aria-describedby={errors.terms ? "terms-error" : undefined}
                   />
 
                   <span>
@@ -342,7 +432,7 @@ export default function CustomerRegisterPage() {
                 </label>
 
                 {errors.terms && (
-                  <p className="mt-1.5 text-xs text-red-500">
+                  <p id="terms-error" className="mt-1.5 text-xs text-red-500">
                     {errors.terms.message}
                   </p>
                 )}
@@ -352,9 +442,9 @@ export default function CustomerRegisterPage() {
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3.5 font-semibold text-[var(--accent-foreground)] transition hover:brightness-95 disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3.5 font-semibold text-[var(--accent-foreground)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Create Account
+                {isSubmitting ? "Creating Account..." : "Create Account"}
                 <ArrowRight size={18} />
               </button>
             </form>

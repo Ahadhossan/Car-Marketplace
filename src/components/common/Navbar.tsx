@@ -21,7 +21,6 @@ import {
 import toast from "react-hot-toast";
 
 import ThemeToggle from "./ThemeToggle";
-import { dealers as demoDealers } from "../../data/dealers";
 import { useWishlistStore } from "../../store/wishlistStore";
 import { useCustomerAuthStore } from "../../store/customerAuthStore";
 import { useDealerAuthStore } from "../../store/dealerAuthStore";
@@ -35,13 +34,6 @@ const navLinks = [
   { name: "Compare", path: "/compare" },
   { name: "Contact", path: "/contact" },
 ];
-
-const slugify = (value: string) =>
-  value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 
 function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
@@ -62,8 +54,7 @@ function Navbar() {
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
   const logoutDealer = useDealerAuthStore((state) => state.logoutDealer);
 
-  const registeredDealers = useDealerAuthStore((state) => state.dealers);
-
+  // Wishlist
   const wishlistCount = useWishlistStore((state) => state.items.length);
 
   const isDealer = Boolean(currentDealer);
@@ -72,42 +63,13 @@ function Navbar() {
 
   // Current Route
   const currentPath = location.pathname;
-  const pathSegments = currentPath.split("/").filter(Boolean);
 
-  const profileSlug =
-    pathSegments.length === 2 && pathSegments[0] === "dealers"
-      ? pathSegments[1]
-      : "";
+  // Dealer and Showroom have independent routes.
+  const isDealerRoute =
+    currentPath === "/dealers" || currentPath.startsWith("/dealers/");
 
-  // Check Demo Showroom Profile
-  const isDemoShowroomProfile = demoDealers.some(
-    (dealer) =>
-      dealer.type === "registered-showroom" && dealer.slug === profileSlug,
-  );
-
-  // Check Registered Showroom Profile
-  const isRegisteredShowroomProfile = registeredDealers.some((dealer) => {
-    if (
-      dealer.registrationCategory !== "registered-showroom" ||
-      !dealer.registrationCompletedAt
-    ) {
-      return false;
-    }
-
-    const businessSlug = slugify(dealer.businessName);
-    const shortId = dealer.id.replace(/^dealer-/, "");
-
-    const shortIdSlug = `${businessSlug}-${shortId}`;
-    const fullIdSlug = `${businessSlug}-${dealer.id}`;
-
-    return profileSlug === shortIdSlug || profileSlug === fullIdSlug;
-  });
-
-  const isShowroomProfilePage =
-    Boolean(profileSlug) &&
-    (isDemoShowroomProfile || isRegisteredShowroomProfile);
-
-  const isDealerProfilePage = Boolean(profileSlug) && !isShowroomProfilePage;
+  const isShowroomRoute =
+    currentPath === "/showrooms" || currentPath.startsWith("/showrooms/");
 
   const closeMenu = () => {
     setIsOpen(false);
@@ -183,11 +145,11 @@ function Navbar() {
   // Navigation Active State
   const getNavLinkActive = (linkName: string, isActive: boolean) => {
     if (linkName === "Dealers") {
-      return currentPath === "/dealers" || isDealerProfilePage;
+      return isDealerRoute;
     }
 
     if (linkName === "Showrooms") {
-      return currentPath === "/showrooms" || isShowroomProfilePage;
+      return isShowroomRoute;
     }
 
     return isActive;

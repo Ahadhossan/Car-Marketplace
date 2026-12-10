@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import {
   UserRound,
@@ -16,7 +16,10 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 
-import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
+import {
+  normalizeBangladeshPhone,
+  useCustomerAuthStore,
+} from "../../../../store/customerAuthStore";
 import { useUsedCarStore } from "../../../../store/usedCarStore";
 
 type AccountTab = "profile" | "listings" | "password";
@@ -36,11 +39,37 @@ function formatPrice(price: number) {
 }
 
 function formatDate(date: string) {
-  return new Date(date).toLocaleDateString("en-BD", {
+  const parsedDate = new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    return "Date unavailable";
+  }
+
+  return parsedDate.toLocaleDateString("en-BD", {
     day: "numeric",
     month: "short",
     year: "numeric",
   });
+}
+
+function getListingStatus(status: "available" | "sold" | "pending") {
+  switch (status) {
+    case "available":
+      return {
+        label: "Available",
+        className: "bg-green-500/90 text-white",
+      };
+    case "pending":
+      return {
+        label: "Pending",
+        className: "bg-yellow-500/90 text-white",
+      };
+    case "sold":
+      return {
+        label: "Sold",
+        className: "bg-gray-700/90 text-white",
+      };
+  }
 }
 
 function CustomerAccountPage() {
@@ -59,15 +88,6 @@ function CustomerAccountPage() {
   const customerCars = useUsedCarStore((state) => state.cars);
   const deleteCar = useUsedCarStore((state) => state.deleteCar);
 
-  // Only show listings belonging to the logged-in customer
-  const myListings = useMemo(
-    () =>
-      currentCustomer
-        ? customerCars.filter((car) => car.sellerId === currentCustomer.id)
-        : [],
-    [customerCars, currentCustomer?.id],
-  );
-
   const [activeTab, setActiveTab] = useState<AccountTab>("profile");
 
   const [profileData, setProfileData] = useState({
@@ -82,6 +102,31 @@ function CustomerAccountPage() {
     confirmPassword: "",
   });
 
+  // Keep the form synchronized with the active customer.
+  useEffect(() => {
+    if (!currentCustomer) return;
+
+    setProfileData({
+      fullName: currentCustomer.fullName,
+      phone: currentCustomer.phone,
+      address: currentCustomer.address ?? "",
+    });
+  }, [
+    currentCustomer?.id,
+    currentCustomer?.fullName,
+    currentCustomer?.phone,
+    currentCustomer?.address,
+  ]);
+
+  // Only show listings belonging to the logged-in customer.
+  const myListings = useMemo(
+    () =>
+      currentCustomer
+        ? customerCars.filter((car) => car.sellerId === currentCustomer.id)
+        : [],
+    [customerCars, currentCustomer?.id],
+  );
+
   if (!currentCustomer) {
     return (
       <Navigate
@@ -95,23 +140,38 @@ function CustomerAccountPage() {
   const handleProfileSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (!profileData.fullName.trim()) {
-      toast.error("Please enter your full name.");
+    const fullName = profileData.fullName.trim();
+    const phone = normalizeBangladeshPhone(profileData.phone);
+
+    if (fullName.length < 3 || fullName.length > 100) {
+      toast.error("Name must be between 3 and 100 characters.");
       return;
     }
 
-    if (!/^01[3-9]\d{8}$/.test(profileData.phone.trim())) {
+    if (!phone) {
       toast.error("Enter a valid Bangladeshi mobile number.");
       return;
     }
 
-    updateCustomerProfile({
-      fullName: profileData.fullName.trim(),
-      phone: profileData.phone.trim(),
+    const result = updateCustomerProfile({
+      fullName,
+      phone,
       address: profileData.address.trim(),
     });
 
-    toast.success("Profile updated successfully.");
+    if (!result.success) {
+      toast.error(result.message);
+      return;
+    }
+
+    setProfileData((prev) => ({
+      ...prev,
+      fullName,
+      phone,
+      address: prev.address.trim(),
+    }));
+
+    toast.success(result.message);
   };
 
   const handlePasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -134,6 +194,14 @@ function CustomerAccountPage() {
   };
 
   const handleDeleteListing = (id: string) => {
+    // Verify ownership again before deleting.
+    const listing = customerCars.find((car) => car.id === id);
+
+    if (!listing || listing.sellerId !== currentCustomer.id) {
+      toast.error("You cannot delete this listing.");
+      return;
+    }
+
     const confirmed = window.confirm(
       "Are you sure you want to delete this car listing?",
     );
@@ -186,7 +254,7 @@ function CustomerAccountPage() {
               </div>
             </div>
 
-            <nav className="space-y-2">
+            <nav className="space-y-2" aria-label="Account navigation">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -196,6 +264,7 @@ function CustomerAccountPage() {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
+                    aria-current={isActive ? "page" : undefined}
                     className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${
                       isActive
                         ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
@@ -214,7 +283,6 @@ function CustomerAccountPage() {
                 );
               })}
 
-              {/* My Bookings */}
               <Link
                 to="/my-bookings"
                 className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium text-[var(--muted)] transition hover:bg-[var(--surface-secondary)] hover:text-[var(--text)]"
@@ -245,7 +313,9 @@ function CustomerAccountPage() {
                   className="max-w-2xl space-y-5"
                 >
                   <div>
-                    <label className={labelClass}>Full Name</label>
+                    <label htmlFor="account-full-name" className={labelClass}>
+                      Full Name
+                    </label>
 
                     <div className="relative">
                       <UserRound
@@ -254,6 +324,11 @@ function CustomerAccountPage() {
                       />
 
                       <input
+                        id="account-full-name"
+                        type="text"
+                        autoComplete="name"
+                        maxLength={100}
+                        required
                         value={profileData.fullName}
                         onChange={(event) =>
                           setProfileData((prev) => ({
@@ -268,7 +343,9 @@ function CustomerAccountPage() {
                   </div>
 
                   <div>
-                    <label className={labelClass}>Email Address</label>
+                    <label htmlFor="account-email" className={labelClass}>
+                      Email Address
+                    </label>
 
                     <div className="relative">
                       <Mail
@@ -277,6 +354,9 @@ function CustomerAccountPage() {
                       />
 
                       <input
+                        id="account-email"
+                        type="email"
+                        autoComplete="email"
                         value={currentCustomer.email}
                         disabled
                         className={`${inputClass} cursor-not-allowed pl-11 opacity-60`}
@@ -289,7 +369,9 @@ function CustomerAccountPage() {
                   </div>
 
                   <div>
-                    <label className={labelClass}>Mobile Number</label>
+                    <label htmlFor="account-phone" className={labelClass}>
+                      Mobile Number
+                    </label>
 
                     <div className="relative">
                       <Phone
@@ -298,6 +380,12 @@ function CustomerAccountPage() {
                       />
 
                       <input
+                        id="account-phone"
+                        type="tel"
+                        autoComplete="tel"
+                        inputMode="tel"
+                        maxLength={20}
+                        required
                         value={profileData.phone}
                         onChange={(event) =>
                           setProfileData((prev) => ({
@@ -305,15 +393,20 @@ function CustomerAccountPage() {
                             phone: event.target.value,
                           }))
                         }
-                        placeholder="01XXXXXXXXX"
-                        inputMode="numeric"
+                        placeholder="01XXXXXXXXX or +8801XXXXXXXXX"
                         className={`${inputClass} pl-11`}
                       />
                     </div>
+
+                    <p className="mt-1 text-xs text-[var(--muted)]">
+                      Use a valid Bangladesh mobile number.
+                    </p>
                   </div>
 
                   <div>
-                    <label className={labelClass}>Address</label>
+                    <label htmlFor="account-address" className={labelClass}>
+                      Address
+                    </label>
 
                     <div className="relative">
                       <MapPin
@@ -322,7 +415,10 @@ function CustomerAccountPage() {
                       />
 
                       <textarea
+                        id="account-address"
                         rows={3}
+                        maxLength={300}
+                        autoComplete="street-address"
                         value={profileData.address}
                         onChange={(event) =>
                           setProfileData((prev) => ({
@@ -412,101 +508,99 @@ function CustomerAccountPage() {
                   </div>
                 ) : (
                   <div className="grid gap-5 md:grid-cols-2">
-                    {myListings.map((car) => (
-                      <article
-                        key={car.id}
-                        className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition hover:border-[var(--accent)]"
-                      >
-                        <div className="relative h-52 bg-[var(--surface-secondary)]">
-                          {car.images[0] ? (
-                            <img
-                              src={car.images[0]}
-                              alt={car.title}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full items-center justify-center">
-                              <CarFront
-                                size={48}
-                                className="text-[var(--muted)]"
+                    {myListings.map((car) => {
+                      const status = getListingStatus(car.status);
+
+                      return (
+                        <article
+                          key={car.id}
+                          className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition hover:border-[var(--accent)]"
+                        >
+                          <div className="relative h-52 bg-[var(--surface-secondary)]">
+                            {car.images[0] ? (
+                              <img
+                                src={car.images[0]}
+                                alt={car.title}
+                                loading="lazy"
+                                decoding="async"
+                                className="h-full w-full object-cover"
                               />
-                            </div>
-                          )}
-
-                          <span
-                            className={`absolute right-3 top-3 rounded-full px-3 py-1 text-xs font-semibold capitalize ${
-                              car.status === "approved"
-                                ? "bg-green-500/90 text-white"
-                                : car.status === "pending"
-                                  ? "bg-yellow-500/90 text-white"
-                                  : car.status === "rejected"
-                                    ? "bg-red-500/90 text-white"
-                                    : "bg-gray-700/90 text-white"
-                            }`}
-                          >
-                            {car.status}
-                          </span>
-                        </div>
-
-                        <div className="p-5">
-                          <h3 className="line-clamp-1 text-lg font-bold text-[var(--text)]">
-                            {car.title}
-                          </h3>
-
-                          <p className="mt-2 text-xl font-bold text-[var(--accent)]">
-                            {formatPrice(car.price)}
-
-                            {car.negotiable && (
-                              <span className="ml-2 text-xs font-normal text-[var(--muted)]">
-                                Negotiable
-                              </span>
+                            ) : (
+                              <div className="flex h-full items-center justify-center">
+                                <CarFront
+                                  size={48}
+                                  className="text-[var(--muted)]"
+                                />
+                              </div>
                             )}
-                          </p>
 
-                          <div className="mt-4 grid grid-cols-2 gap-3 text-xs text-[var(--muted)]">
-                            <div className="flex items-center gap-2">
-                              <CarFront size={15} />
-                              {car.manufacturingYear}
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <Clock size={15} />
-                              {car.mileage.toLocaleString("en-BD")} KM
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <MapPin size={15} />
-                              {car.location}
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <CalendarDays size={15} />
-                              {formatDate(car.createdAt)}
-                            </div>
+                            <span
+                              className={`absolute right-3 top-3 rounded-full px-3 py-1 text-xs font-semibold ${status.className}`}
+                            >
+                              {status.label}
+                            </span>
                           </div>
 
-                          <div className="mt-5 flex gap-2 border-t border-[var(--border)] pt-4">
-                            <Link
-                              to={`/cars/${car.slug}`}
-                              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3 py-2.5 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
-                            >
-                              <Eye size={16} />
-                              View Details
-                            </Link>
+                          <div className="p-5">
+                            <h3 className="line-clamp-1 text-lg font-bold text-[var(--text)]">
+                              {car.title}
+                            </h3>
 
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteListing(car.id)}
-                              className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/10"
-                              aria-label={`Delete ${car.title}`}
-                            >
-                              <Trash2 size={16} />
-                              Delete
-                            </button>
+                            <p className="mt-2 text-xl font-bold text-[var(--accent)]">
+                              {formatPrice(car.price)}
+
+                              {car.negotiable && (
+                                <span className="ml-2 text-xs font-normal text-[var(--muted)]">
+                                  Negotiable
+                                </span>
+                              )}
+                            </p>
+
+                            <div className="mt-4 grid grid-cols-2 gap-3 text-xs text-[var(--muted)]">
+                              <div className="flex items-center gap-2">
+                                <CarFront size={15} />
+                                {car.manufacturingYear.toLocaleString("en-BD")}
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <Clock size={15} />
+                                {car.mileage.toLocaleString("en-BD")} KM
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <MapPin size={15} />
+                                <span className="truncate">{car.location}</span>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <CalendarDays size={15} />
+                                {formatDate(car.createdAt)}
+                              </div>
+                            </div>
+
+                            <div className="mt-5 flex gap-2 border-t border-[var(--border)] pt-4">
+                              <Link
+                                to={`/cars/${car.slug}`}
+                                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3 py-2.5 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+                              >
+                                <Eye size={16} />
+                                View Details
+                              </Link>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteListing(car.id)}
+                                className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/10"
+                                aria-label={`Delete ${car.title}`}
+                              >
+                                <Trash2 size={16} />
+                                Delete
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      </article>
-                    ))}
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -530,11 +624,15 @@ function CustomerAccountPage() {
                   className="max-w-xl space-y-5"
                 >
                   <div>
-                    <label className={labelClass}>Current Password</label>
+                    <label htmlFor="current-password" className={labelClass}>
+                      Current Password
+                    </label>
 
                     <input
+                      id="current-password"
                       type="password"
                       autoComplete="current-password"
+                      required
                       value={passwordData.currentPassword}
                       onChange={(event) =>
                         setPasswordData((prev) => ({
@@ -548,11 +646,17 @@ function CustomerAccountPage() {
                   </div>
 
                   <div>
-                    <label className={labelClass}>New Password</label>
+                    <label htmlFor="new-password" className={labelClass}>
+                      New Password
+                    </label>
 
                     <input
+                      id="new-password"
                       type="password"
                       autoComplete="new-password"
+                      minLength={8}
+                      maxLength={128}
+                      required
                       value={passwordData.newPassword}
                       onChange={(event) =>
                         setPasswordData((prev) => ({
@@ -570,11 +674,17 @@ function CustomerAccountPage() {
                   </div>
 
                   <div>
-                    <label className={labelClass}>Confirm New Password</label>
+                    <label htmlFor="confirm-password" className={labelClass}>
+                      Confirm New Password
+                    </label>
 
                     <input
+                      id="confirm-password"
                       type="password"
                       autoComplete="new-password"
+                      minLength={8}
+                      maxLength={128}
+                      required
                       value={passwordData.confirmPassword}
                       onChange={(event) =>
                         setPasswordData((prev) => ({
