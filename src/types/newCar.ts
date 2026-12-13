@@ -3,6 +3,16 @@ export type FuelType = "Petrol" | "Diesel" | "Hybrid" | "Electric" | "CNG";
 export type CarTransmission = "Automatic" | "Manual";
 
 /**
+ * Controls whether a new car listing is publicly visible.
+ * Separate from stock availability.
+ */
+export type NewCarListingStatus =
+  | "pending"
+  | "active"
+  | "inactive"
+  | "suspended";
+
+/**
  * Bangladesh vehicle location structure.
  * Optional to maintain compatibility with existing listings.
  */
@@ -51,6 +61,12 @@ export interface NewCar {
   dealerName: string;
   dealerVerified: boolean;
 
+  // Stock availability — derived from stock.
   status: "available" | "out-of-stock";
+
+  // Public listing lifecycle — separate from stock availability.
+  // Optional for backward compatibility with existing persisted records.
+  listingStatus?: NewCarListingStatus;
+
   createdAt: string;
 }
