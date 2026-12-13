@@ -5,6 +5,7 @@ import type {
   Customer,
   CustomerLoginData,
   CustomerRegisterData,
+  ContactPrivacySettings,
 } from "../features/customer/types/customer";
 
 export type CustomerAccountStatus = "active" | "inactive";
@@ -14,6 +15,7 @@ type CustomerAccount = Customer & {
   mustChangePassword: boolean;
   passwordResetAt: string | null;
   passwordChangedAt: string | null;
+  contactPrivacy: ContactPrivacySettings;
 };
 
 type LoggedInCustomer = Omit<CustomerAccount, "password">;
@@ -23,6 +25,7 @@ type PersistedCustomer = Customer & {
   mustChangePassword?: boolean;
   passwordResetAt?: string | null;
   passwordChangedAt?: string | null;
+  contactPrivacy?: Partial<ContactPrivacySettings>;
 };
 
 type PersistedAuthState = {
@@ -55,7 +58,9 @@ interface CustomerAuthState {
   updateCustomerProfile: (
     data: Partial<
       Pick<Customer, "fullName" | "phone" | "address" | "profileImage">
-    >,
+    > & {
+      contactPrivacy?: Partial<ContactPrivacySettings>;
+    },
   ) => {
     success: boolean;
     message: string;
@@ -80,6 +85,41 @@ interface CustomerAuthState {
   ) => boolean;
 
   isAuthenticated: () => boolean;
+}
+
+/**
+ * Default contact privacy settings.
+ *
+ * Existing contact behavior is preserved for new and migrated accounts.
+ */
+export const DEFAULT_CONTACT_PRIVACY: ContactPrivacySettings = {
+  showPhone: true,
+  showWhatsApp: true,
+};
+
+/**
+ * Normalize contact privacy settings.
+ */
+export function normalizeContactPrivacy(
+  value: unknown,
+): ContactPrivacySettings {
+  if (!value || typeof value !== "object") {
+    return { ...DEFAULT_CONTACT_PRIVACY };
+  }
+
+  const privacy = value as Partial<ContactPrivacySettings>;
+
+  return {
+    showPhone:
+      typeof privacy.showPhone === "boolean"
+        ? privacy.showPhone
+        : DEFAULT_CONTACT_PRIVACY.showPhone,
+
+    showWhatsApp:
+      typeof privacy.showWhatsApp === "boolean"
+        ? privacy.showWhatsApp
+        : DEFAULT_CONTACT_PRIVACY.showWhatsApp,
+  };
 }
 
 /**
@@ -125,6 +165,7 @@ const createCustomerAccount = (
   mustChangePassword: customer.mustChangePassword ?? false,
   passwordResetAt: customer.passwordResetAt ?? null,
   passwordChangedAt: customer.passwordChangedAt ?? null,
+  contactPrivacy: normalizeContactPrivacy(customer.contactPrivacy),
 });
 
 export const useCustomerAuthStore = create<CustomerAuthState>()(
@@ -189,6 +230,7 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           mustChangePassword: false,
           passwordResetAt: null,
           passwordChangedAt: null,
+          contactPrivacy: { ...DEFAULT_CONTACT_PRIVACY },
         };
 
         set((state) => ({
@@ -244,7 +286,7 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
         set({ currentCustomer: null });
       },
 
-      // Update Customer Profile
+      // Update Customer Profile and Contact Privacy
       updateCustomerProfile: (data) => {
         const currentCustomer = get().currentCustomer;
 
@@ -277,16 +319,41 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           normalizedPhone = result;
         }
 
+        if (data.contactPrivacy !== undefined) {
+          const privacy = data.contactPrivacy;
+
+          if (
+            typeof privacy !== "object" ||
+            privacy === null ||
+            (privacy.showPhone !== undefined &&
+              typeof privacy.showPhone !== "boolean") ||
+            (privacy.showWhatsApp !== undefined &&
+              typeof privacy.showWhatsApp !== "boolean")
+          ) {
+            return {
+              success: false,
+              message: "Invalid contact privacy settings.",
+            };
+          }
+        }
+
         set((state) => {
           const updatedCustomers = state.customers.map((customer) =>
             customer.id === currentCustomer.id
               ? {
                   ...customer,
                   ...data,
+
                   ...(data.fullName !== undefined
                     ? { fullName: data.fullName.trim() }
                     : {}),
+
                   ...(normalizedPhone ? { phone: normalizedPhone } : {}),
+
+                  contactPrivacy: {
+                    ...normalizeContactPrivacy(customer.contactPrivacy),
+                    ...(data.contactPrivacy ?? {}),
+                  },
                 }
               : customer,
           );

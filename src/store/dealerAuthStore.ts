@@ -9,6 +9,16 @@ export type DealerRegistrationStatus = "pending" | "approved" | "rejected";
 
 export type DealerAccountStatus = "active" | "inactive";
 
+export interface ContactPrivacySettings {
+  showPhone: boolean;
+  showWhatsApp: boolean;
+}
+
+export const DEFAULT_CONTACT_PRIVACY: ContactPrivacySettings = {
+  showPhone: true,
+  showWhatsApp: true,
+};
+
 export interface DealerRegistrationData {
   category: DealerRegistrationCategory;
   businessName: string;
@@ -28,6 +38,7 @@ export interface DealerRegistrationData {
 
 export interface Dealer {
   id: string;
+  slug: string;
   businessName: string;
   email: string;
   phone: string;
@@ -57,6 +68,8 @@ export interface Dealer {
   showroomPhotos?: string[];
   businessDocuments?: string[];
   authorizationDocuments?: string[];
+
+  contactPrivacy?: ContactPrivacySettings;
 }
 
 export type LoggedInDealer = Omit<Dealer, "password">;
@@ -92,6 +105,24 @@ interface DealerAuthState {
     data: DealerRegistrationData,
   ) => DealerActionResponse;
 
+  updateDealerProfile: (
+    data: Partial<
+      Pick<
+        Dealer,
+        | "businessName"
+        | "phone"
+        | "address"
+        | "contactPerson"
+        | "description"
+        | "logo"
+        | "coverImage"
+        | "specialties"
+      >
+    > & {
+      contactPrivacy?: Partial<ContactPrivacySettings>;
+    },
+  ) => DealerActionResponse;
+
   approveDealer: (dealerId: string) => DealerActionResponse;
 
   rejectDealer: (dealerId: string, reason?: string) => DealerActionResponse;
@@ -112,8 +143,320 @@ interface DealerAuthState {
     confirmPassword: string;
   }) => DealerActionResponse;
 
+  getDealerById: (dealerId: string) => LoggedInDealer | undefined;
+
+  getDealerBySlug: (slug: string) => LoggedInDealer | undefined;
+
   logoutDealer: () => void;
 }
+
+interface PersistedDealerAuthState {
+  dealers?: Dealer[];
+  currentDealer?: LoggedInDealer | null;
+}
+
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
+
+const normalizeEmail = (email: string): string => email.trim().toLowerCase();
+
+const normalizeSlug = (value: string): string =>
+  value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-");
+
+const createDealerSlug = (businessName: string, dealerId: string): string => {
+  const businessSlug = normalizeSlug(businessName) || "dealer";
+  const idSlug = normalizeSlug(dealerId);
+
+  return `${businessSlug}-${idSlug}`;
+};
+
+const createUniqueDealerId = (dealers: Dealer[]): string => {
+  const existingIds = new Set(dealers.map((dealer) => dealer.id));
+
+  let id = `dealer-${Date.now()}`;
+  let attempt = 0;
+
+  while (existingIds.has(id)) {
+    attempt += 1;
+    id = `dealer-${Date.now()}-${attempt}`;
+  }
+
+  return id;
+};
+
+const getDealerWithoutPassword = (dealer: Dealer): LoggedInDealer => {
+  const { password: _password, ...safeDealer } = dealer;
+
+  return safeDealer;
+};
+
+const isValidEmail = (email: string): boolean =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+
+const isValidRegistrationCategory = (
+  category: unknown,
+): category is DealerRegistrationCategory =>
+  category === "authorized-dealer" || category === "registered-showroom";
+
+const isValidAccountStatus = (status: unknown): status is DealerAccountStatus =>
+  status === "active" || status === "inactive";
+
+const isValidRegistrationStatus = (
+  status: unknown,
+): status is DealerRegistrationStatus =>
+  status === "pending" || status === "approved" || status === "rejected";
+
+const normalizeStringArray = (items: unknown): string[] => {
+  if (!Array.isArray(items)) return [];
+
+  return [
+    ...new Set(
+      items
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ];
+};
+
+const normalizeOptionalString = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+
+  return value.trim() || undefined;
+};
+
+export function normalizeContactPrivacy(
+  value: unknown,
+): ContactPrivacySettings {
+  if (!value || typeof value !== "object") {
+    return { ...DEFAULT_CONTACT_PRIVACY };
+  }
+
+  const privacy = value as Partial<ContactPrivacySettings>;
+
+  return {
+    showPhone:
+      typeof privacy.showPhone === "boolean"
+        ? privacy.showPhone
+        : DEFAULT_CONTACT_PRIVACY.showPhone,
+
+    showWhatsApp:
+      typeof privacy.showWhatsApp === "boolean"
+        ? privacy.showWhatsApp
+        : DEFAULT_CONTACT_PRIVACY.showWhatsApp,
+  };
+}
+
+/**
+ * Public inventory eligibility.
+ *
+ * A dealer must:
+ * 1. Have completed registration.
+ * 2. Be approved by administration.
+ * 3. Have an active account.
+ *
+ * This helper is for frontend visibility only.
+ * Production authorization must be enforced by the backend.
+ */
+export function isDealerEligibleForPublicListings(
+  dealer:
+    | Pick<
+        Dealer,
+        "registrationStatus" | "registrationCompletedAt" | "accountStatus"
+      >
+    | null
+    | undefined,
+): boolean {
+  if (!dealer) return false;
+
+  return (
+    dealer.registrationStatus === "approved" &&
+    Boolean(dealer.registrationCompletedAt) &&
+    (dealer.accountStatus ?? "active") === "active"
+  );
+}
+
+/**
+ * Normalize a dealer record from localStorage.
+ */
+function normalizeDealer(value: unknown): Dealer | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const dealer = value as Partial<Dealer>;
+
+  if (
+    typeof dealer.id !== "string" ||
+    !dealer.id.trim() ||
+    typeof dealer.businessName !== "string" ||
+    !dealer.businessName.trim() ||
+    typeof dealer.email !== "string" ||
+    !isValidEmail(dealer.email) ||
+    typeof dealer.phone !== "string" ||
+    typeof dealer.password !== "string" ||
+    !dealer.password ||
+    typeof dealer.address !== "string" ||
+    typeof dealer.createdAt !== "string"
+  ) {
+    return null;
+  }
+
+  const registrationStatus = dealer.registrationStatus;
+
+  return {
+    ...dealer,
+
+    id: dealer.id.trim(),
+
+    slug:
+      normalizeSlug(dealer.slug || "") ||
+      createDealerSlug(dealer.businessName, dealer.id),
+
+    businessName: dealer.businessName.trim(),
+    email: normalizeEmail(dealer.email),
+    phone: dealer.phone.trim(),
+    address: dealer.address.trim(),
+
+    accountStatus: isValidAccountStatus(dealer.accountStatus)
+      ? dealer.accountStatus
+      : "active",
+
+    mustChangePassword: dealer.mustChangePassword === true,
+
+    passwordResetAt:
+      typeof dealer.passwordResetAt === "string"
+        ? dealer.passwordResetAt
+        : null,
+
+    passwordChangedAt:
+      typeof dealer.passwordChangedAt === "string"
+        ? dealer.passwordChangedAt
+        : null,
+
+    registrationCategory: isValidRegistrationCategory(
+      dealer.registrationCategory,
+    )
+      ? dealer.registrationCategory
+      : undefined,
+
+    registrationStatus: isValidRegistrationStatus(registrationStatus)
+      ? registrationStatus
+      : undefined,
+
+    registrationCompletedAt:
+      typeof dealer.registrationCompletedAt === "string"
+        ? dealer.registrationCompletedAt
+        : undefined,
+
+    rejectionReason: normalizeOptionalString(dealer.rejectionReason),
+
+    licenseNumber: normalizeOptionalString(dealer.licenseNumber),
+
+    contactPerson: normalizeOptionalString(dealer.contactPerson),
+
+    description: normalizeOptionalString(dealer.description),
+
+    specialties: normalizeStringArray(dealer.specialties),
+
+    logo: normalizeOptionalString(dealer.logo),
+    coverImage: normalizeOptionalString(dealer.coverImage),
+
+    showroomPhotos: normalizeStringArray(dealer.showroomPhotos),
+
+    businessDocuments: normalizeStringArray(dealer.businessDocuments),
+
+    authorizationDocuments: normalizeStringArray(dealer.authorizationDocuments),
+
+    contactPrivacy: normalizeContactPrivacy(dealer.contactPrivacy),
+  } as Dealer;
+}
+
+/**
+ * Validate complete registration information.
+ */
+function validateRegistrationData(data: DealerRegistrationData): string | null {
+  if (!isValidRegistrationCategory(data.category)) {
+    return "Please select a valid business category.";
+  }
+
+  const requiredFields = [
+    data.businessName,
+    data.address,
+    data.phone,
+    data.email,
+    data.licenseNumber,
+    data.contactPerson,
+  ];
+
+  if (
+    requiredFields.some((value) => typeof value !== "string" || !value.trim())
+  ) {
+    return "Please complete all required registration fields.";
+  }
+
+  if (!isValidEmail(data.email.trim())) {
+    return "Please enter a valid business email address.";
+  }
+
+  if (
+    !Array.isArray(data.specialties) ||
+    !Array.isArray(data.showroomPhotos ?? []) ||
+    !Array.isArray(data.businessDocuments ?? []) ||
+    !Array.isArray(data.authorizationDocuments ?? [])
+  ) {
+    return "Invalid registration information.";
+  }
+
+  return null;
+}
+
+/**
+ * Prevent duplicate dealer email addresses.
+ */
+function hasDuplicateEmail(
+  dealers: Dealer[],
+  email: string,
+  excludeDealerId?: string,
+): boolean {
+  const normalizedEmail = normalizeEmail(email);
+
+  return dealers.some(
+    (dealer) =>
+      dealer.id !== excludeDealerId &&
+      normalizeEmail(dealer.email) === normalizedEmail,
+  );
+}
+
+/**
+ * Resolve the latest canonical dealer session.
+ */
+function resolveCurrentDealer(
+  dealers: Dealer[],
+  currentDealer: LoggedInDealer | null | undefined,
+): LoggedInDealer | null {
+  if (!currentDealer?.id) return null;
+
+  const dealer = dealers.find((item) => item.id === currentDealer.id);
+
+  if (!dealer) return null;
+
+  if ((dealer.accountStatus ?? "active") !== "active") {
+    return null;
+  }
+
+  return getDealerWithoutPassword(dealer);
+}
+
+// --------------------------------------------------
+// STORE
+// --------------------------------------------------
 
 export const useDealerAuthStore = create<DealerAuthState>()(
   persist(
@@ -121,18 +464,43 @@ export const useDealerAuthStore = create<DealerAuthState>()(
       dealers: [],
       currentDealer: null,
 
-      // Dealer Account Registration
+      // ----------------------------------------------
+      // DEALER ACCOUNT REGISTRATION
+      // ----------------------------------------------
+
       registerDealer: (data) => {
-        const email = data.email.trim().toLowerCase();
+        const dealers = get().dealers;
 
-        const existingDealer = get().dealers.find(
-          (dealer) => dealer.email.toLowerCase() === email,
-        );
+        const businessName = data.businessName.trim();
+        const email = normalizeEmail(data.email);
+        const phone = data.phone.trim();
+        const address = data.address.trim();
 
-        if (existingDealer) {
+        if (!businessName || !email || !phone || !address) {
+          return {
+            success: false,
+            message: "Please complete all required fields.",
+          };
+        }
+
+        if (!isValidEmail(email)) {
+          return {
+            success: false,
+            message: "Please enter a valid email address.",
+          };
+        }
+
+        if (hasDuplicateEmail(dealers, email)) {
           return {
             success: false,
             message: "An account with this email already exists.",
+          };
+        }
+
+        if (typeof data.password !== "string" || data.password.length < 8) {
+          return {
+            success: false,
+            message: "Password must be at least 8 characters.",
           };
         }
 
@@ -143,25 +511,27 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           };
         }
 
-        if (data.password.length < 8) {
-          return {
-            success: false,
-            message: "Password must be at least 8 characters.",
-          };
-        }
+        const id = createUniqueDealerId(dealers);
 
         const newDealer: Dealer = {
-          id: `dealer-${Date.now()}`,
-          businessName: data.businessName.trim(),
+          id,
+          slug: createDealerSlug(businessName, id),
+
+          businessName,
           email,
-          phone: data.phone.trim(),
+          phone,
           password: data.password,
-          address: data.address.trim(),
+          address,
+
           createdAt: new Date().toISOString(),
+
           accountStatus: "active",
+
           mustChangePassword: false,
           passwordResetAt: null,
           passwordChangedAt: null,
+
+          contactPrivacy: { ...DEFAULT_CONTACT_PRIVACY },
         };
 
         set((state) => ({
@@ -174,13 +544,16 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // Dealer Login
+      // ----------------------------------------------
+      // DEALER LOGIN
+      // ----------------------------------------------
+
       loginDealer: (data) => {
-        const email = data.email.trim().toLowerCase();
+        const email = normalizeEmail(data.email);
 
         const dealer = get().dealers.find(
           (item) =>
-            item.email.toLowerCase() === email &&
+            normalizeEmail(item.email) === email &&
             item.password === data.password,
         );
 
@@ -191,7 +564,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           };
         }
 
-        if (dealer.accountStatus === "inactive") {
+        if ((dealer.accountStatus ?? "active") !== "active") {
           return {
             success: false,
             message:
@@ -199,10 +572,8 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           };
         }
 
-        const { password: _password, ...dealerWithoutPassword } = dealer;
-
         set({
-          currentDealer: dealerWithoutPassword,
+          currentDealer: getDealerWithoutPassword(dealer),
         });
 
         return {
@@ -213,7 +584,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // Complete Dealer Registration
+      // ----------------------------------------------
+      // COMPLETE DEALER REGISTRATION
+      // ----------------------------------------------
+
       completeDealerRegistration: (data) => {
         const currentDealer = get().currentDealer;
 
@@ -235,34 +609,91 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           };
         }
 
+        if ((existingDealer.accountStatus ?? "active") !== "active") {
+          return {
+            success: false,
+            message: "Your dealer account is inactive.",
+          };
+        }
+
+        if (existingDealer.registrationStatus === "approved") {
+          return {
+            success: false,
+            message:
+              "Your dealer registration is already approved. Please contact administration for profile changes.",
+          };
+        }
+
+        const validationError = validateRegistrationData(data);
+
+        if (validationError) {
+          return {
+            success: false,
+            message: validationError,
+          };
+        }
+
+        const businessName = data.businessName.trim();
+        const address = data.address.trim();
+        const phone = data.phone.trim();
+        const email = normalizeEmail(data.email);
+        const licenseNumber = data.licenseNumber.trim();
+        const contactPerson = data.contactPerson.trim();
+
+        if (hasDuplicateEmail(get().dealers, email, existingDealer.id)) {
+          return {
+            success: false,
+            message: "This email address is already used by another account.",
+          };
+        }
+
         const updatedDealer: Dealer = {
           ...existingDealer,
-          businessName: data.businessName.trim(),
-          address: data.address.trim(),
-          phone: data.phone.trim(),
-          email: data.email.trim().toLowerCase(),
+
+          slug:
+            existingDealer.slug ||
+            createDealerSlug(businessName, existingDealer.id),
+
+          businessName,
+          address,
+          phone,
+          email,
+
           registrationCategory: data.category,
           registrationStatus: "pending",
           registrationCompletedAt: new Date().toISOString(),
-          rejectionReason: undefined,
-          licenseNumber: data.licenseNumber.trim(),
-          contactPerson: data.contactPerson.trim(),
-          description: data.description.trim(),
-          specialties: data.specialties,
-          logo: data.logo,
-          coverImage: data.coverImage,
-          showroomPhotos: data.showroomPhotos ?? [],
-          businessDocuments: data.businessDocuments ?? [],
-          authorizationDocuments: data.authorizationDocuments ?? [],
-        };
 
-        const { password: _password, ...dealerWithoutPassword } = updatedDealer;
+          rejectionReason: undefined,
+
+          licenseNumber,
+          contactPerson,
+
+          description: data.description.trim(),
+
+          specialties: normalizeStringArray(data.specialties),
+
+          logo: normalizeOptionalString(data.logo),
+          coverImage: normalizeOptionalString(data.coverImage),
+
+          showroomPhotos: normalizeStringArray(data.showroomPhotos),
+
+          businessDocuments: normalizeStringArray(data.businessDocuments),
+
+          authorizationDocuments: normalizeStringArray(
+            data.authorizationDocuments,
+          ),
+
+          contactPrivacy: normalizeContactPrivacy(
+            existingDealer.contactPrivacy,
+          ),
+        };
 
         set((state) => ({
           dealers: state.dealers.map((dealer) =>
-            dealer.id === currentDealer.id ? updatedDealer : dealer,
+            dealer.id === existingDealer.id ? updatedDealer : dealer,
           ),
-          currentDealer: dealerWithoutPassword,
+
+          currentDealer: getDealerWithoutPassword(updatedDealer),
         }));
 
         return {
@@ -271,8 +702,198 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // Admin: Approve Dealer
+      // ----------------------------------------------
+      // DEALER: UPDATE PROFILE AND CONTACT PRIVACY
+      // ----------------------------------------------
+
+      updateDealerProfile: (data) => {
+        const currentDealer = get().currentDealer;
+
+        if (!currentDealer) {
+          return {
+            success: false,
+            message: "Please login to update your dealer profile.",
+          };
+        }
+
+        const dealer = get().dealers.find(
+          (item) => item.id === currentDealer.id,
+        );
+
+        if (!dealer) {
+          return {
+            success: false,
+            message: "Dealer account not found.",
+          };
+        }
+
+        if ((dealer.accountStatus ?? "active") !== "active") {
+          set({ currentDealer: null });
+
+          return {
+            success: false,
+            message: "Your dealer account is inactive.",
+          };
+        }
+
+        if (data.businessName !== undefined && !data.businessName.trim()) {
+          return {
+            success: false,
+            message: "Business name cannot be empty.",
+          };
+        }
+
+        if (data.phone !== undefined && !data.phone.trim()) {
+          return {
+            success: false,
+            message: "Phone number cannot be empty.",
+          };
+        }
+
+        if (
+          data.contactPrivacy !== undefined &&
+          (typeof data.contactPrivacy !== "object" ||
+            data.contactPrivacy === null ||
+            (data.contactPrivacy.showPhone !== undefined &&
+              typeof data.contactPrivacy.showPhone !== "boolean") ||
+            (data.contactPrivacy.showWhatsApp !== undefined &&
+              typeof data.contactPrivacy.showWhatsApp !== "boolean"))
+        ) {
+          return {
+            success: false,
+            message: "Invalid contact privacy settings.",
+          };
+        }
+
+        const updatedDealer: Dealer = {
+          ...dealer,
+          ...data,
+
+          businessName:
+            data.businessName !== undefined
+              ? data.businessName.trim()
+              : dealer.businessName,
+
+          phone: data.phone !== undefined ? data.phone.trim() : dealer.phone,
+
+          address:
+            data.address !== undefined ? data.address.trim() : dealer.address,
+
+          contactPerson:
+            data.contactPerson !== undefined
+              ? normalizeOptionalString(data.contactPerson)
+              : dealer.contactPerson,
+
+          description:
+            data.description !== undefined
+              ? normalizeOptionalString(data.description)
+              : dealer.description,
+
+          specialties:
+            data.specialties !== undefined
+              ? normalizeStringArray(data.specialties)
+              : dealer.specialties,
+
+          logo:
+            data.logo !== undefined
+              ? normalizeOptionalString(data.logo)
+              : dealer.logo,
+
+          coverImage:
+            data.coverImage !== undefined
+              ? normalizeOptionalString(data.coverImage)
+              : dealer.coverImage,
+
+          contactPrivacy: {
+            ...normalizeContactPrivacy(dealer.contactPrivacy),
+            ...(data.contactPrivacy ?? {}),
+          },
+        };
+
+        set((state) => ({
+          dealers: state.dealers.map((item) =>
+            item.id === dealer.id ? updatedDealer : item,
+          ),
+          currentDealer: getDealerWithoutPassword(updatedDealer),
+        }));
+
+        return {
+          success: true,
+          message: "Dealer profile updated successfully.",
+        };
+      },
+
+      // ----------------------------------------------
+      // ADMIN: APPROVE DEALER
+      // ----------------------------------------------
+
       approveDealer: (dealerId) => {
+        const dealer = get().dealers.find((item) => item.id === dealerId);
+
+        if (!dealer) {
+          return {
+            success: false,
+            message: "Dealer application not found.",
+          };
+        }
+
+        if (!dealer.registrationCompletedAt || !dealer.registrationCategory) {
+          return {
+            success: false,
+            message: "Dealer has not completed registration.",
+          };
+        }
+
+        if (dealer.registrationStatus === "approved") {
+          return {
+            success: false,
+            message: "This dealer is already approved.",
+          };
+        }
+
+        if (
+          !dealer.businessName.trim() ||
+          !dealer.address.trim() ||
+          !dealer.phone.trim() ||
+          !dealer.email.trim() ||
+          !dealer.licenseNumber?.trim() ||
+          !dealer.contactPerson?.trim()
+        ) {
+          return {
+            success: false,
+            message: "Dealer registration information is incomplete.",
+          };
+        }
+
+        const updatedDealer: Dealer = {
+          ...dealer,
+          registrationStatus: "approved",
+          rejectionReason: undefined,
+          contactPrivacy: normalizeContactPrivacy(dealer.contactPrivacy),
+        };
+
+        set((state) => ({
+          dealers: state.dealers.map((item) =>
+            item.id === dealerId ? updatedDealer : item,
+          ),
+
+          currentDealer:
+            state.currentDealer?.id === dealerId
+              ? getDealerWithoutPassword(updatedDealer)
+              : state.currentDealer,
+        }));
+
+        return {
+          success: true,
+          message: "Dealer approved successfully.",
+        };
+      },
+
+      // ----------------------------------------------
+      // ADMIN: REJECT DEALER
+      // ----------------------------------------------
+
+      rejectDealer: (dealerId, reason) => {
         const dealer = get().dealers.find((item) => item.id === dealerId);
 
         if (!dealer) {
@@ -292,48 +913,8 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         if (dealer.registrationStatus === "approved") {
           return {
             success: false,
-            message: "This dealer is already approved.",
-          };
-        }
-
-        const updatedDealer: Dealer = {
-          ...dealer,
-          registrationStatus: "approved",
-        };
-
-        const { password: _password, ...dealerWithoutPassword } = updatedDealer;
-
-        set((state) => ({
-          dealers: state.dealers.map((item) =>
-            item.id === dealerId ? updatedDealer : item,
-          ),
-          currentDealer:
-            state.currentDealer?.id === dealerId
-              ? dealerWithoutPassword
-              : state.currentDealer,
-        }));
-
-        return {
-          success: true,
-          message: "Dealer approved successfully.",
-        };
-      },
-
-      // Admin: Reject Dealer
-      rejectDealer: (dealerId, reason) => {
-        const dealer = get().dealers.find((item) => item.id === dealerId);
-
-        if (!dealer) {
-          return {
-            success: false,
-            message: "Dealer application not found.",
-          };
-        }
-
-        if (!dealer.registrationCategory) {
-          return {
-            success: false,
-            message: "Dealer has not completed registration.",
+            message:
+              "Approved dealers cannot be rejected. Deactivate the dealer account if necessary.",
           };
         }
 
@@ -346,20 +927,23 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const updatedDealer: Dealer = {
           ...dealer,
+
           registrationStatus: "rejected",
+
           rejectionReason:
             reason?.trim() || "Please contact AutoNest administration.",
-        };
 
-        const { password: _password, ...dealerWithoutPassword } = updatedDealer;
+          contactPrivacy: normalizeContactPrivacy(dealer.contactPrivacy),
+        };
 
         set((state) => ({
           dealers: state.dealers.map((item) =>
             item.id === dealerId ? updatedDealer : item,
           ),
+
           currentDealer:
             state.currentDealer?.id === dealerId
-              ? dealerWithoutPassword
+              ? getDealerWithoutPassword(updatedDealer)
               : state.currentDealer,
         }));
 
@@ -369,8 +953,18 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // Admin: Activate / Deactivate Dealer Account
+      // ----------------------------------------------
+      // ADMIN: ACTIVATE / DEACTIVATE DEALER
+      // ----------------------------------------------
+
       setDealerAccountStatus: (dealerId, status) => {
+        if (!isValidAccountStatus(status)) {
+          return {
+            success: false,
+            message: "Invalid dealer account status.",
+          };
+        }
+
         const dealer = get().dealers.find((item) => item.id === dealerId);
 
         if (!dealer) {
@@ -400,19 +994,19 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         const updatedDealer: Dealer = {
           ...dealer,
           accountStatus: status,
+          contactPrivacy: normalizeContactPrivacy(dealer.contactPrivacy),
         };
-
-        const { password: _password, ...dealerWithoutPassword } = updatedDealer;
 
         set((state) => ({
           dealers: state.dealers.map((item) =>
             item.id === dealerId ? updatedDealer : item,
           ),
+
           currentDealer:
             state.currentDealer?.id === dealerId
               ? status === "inactive"
                 ? null
-                : dealerWithoutPassword
+                : getDealerWithoutPassword(updatedDealer)
               : state.currentDealer,
         }));
 
@@ -425,7 +1019,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // Admin: Reset Dealer / Showroom Password
+      // ----------------------------------------------
+      // ADMIN: RESET DEALER PASSWORD
+      // ----------------------------------------------
+
       resetDealerPasswordByAdmin: (dealerId, temporaryPassword) => {
         const dealer = get().dealers.find((item) => item.id === dealerId);
 
@@ -436,7 +1033,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           };
         }
 
-        if (!temporaryPassword.trim() || temporaryPassword.length < 8) {
+        if (
+          typeof temporaryPassword !== "string" ||
+          temporaryPassword.trim().length < 8
+        ) {
           return {
             success: false,
             message: "Temporary password must be at least 8 characters.",
@@ -447,21 +1047,22 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const updatedDealer: Dealer = {
           ...dealer,
+
           password: temporaryPassword,
+
           mustChangePassword: true,
           passwordResetAt: now,
         };
-
-        const { password: _password, ...dealerWithoutPassword } = updatedDealer;
 
         set((state) => ({
           dealers: state.dealers.map((item) =>
             item.id === dealerId ? updatedDealer : item,
           ),
+
           currentDealer:
             state.currentDealer?.id === dealerId
               ? {
-                  ...dealerWithoutPassword,
+                  ...getDealerWithoutPassword(updatedDealer),
                   mustChangePassword: true,
                   passwordResetAt: now,
                 }
@@ -475,7 +1076,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // Dealer: Change Password
+      // ----------------------------------------------
+      // DEALER: CHANGE PASSWORD
+      // ----------------------------------------------
+
       changeDealerPassword: (data) => {
         const currentDealer = get().currentDealer;
 
@@ -497,6 +1101,15 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           };
         }
 
+        if ((dealer.accountStatus ?? "active") !== "active") {
+          set({ currentDealer: null });
+
+          return {
+            success: false,
+            message: "Your dealer account is inactive.",
+          };
+        }
+
         if (
           !dealer.mustChangePassword &&
           dealer.password !== data.currentPassword
@@ -507,7 +1120,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           };
         }
 
-        if (data.newPassword.length < 8) {
+        if (
+          typeof data.newPassword !== "string" ||
+          data.newPassword.length < 8
+        ) {
           return {
             success: false,
             message: "New password must be at least 8 characters.",
@@ -532,19 +1148,19 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const updatedDealer: Dealer = {
           ...dealer,
+
           password: data.newPassword,
+
           mustChangePassword: false,
           passwordChangedAt: now,
           passwordResetAt: null,
         };
 
-        const { password: _password, ...dealerWithoutPassword } = updatedDealer;
-
         set((state) => ({
           dealers: state.dealers.map((item) =>
             item.id === dealer.id ? updatedDealer : item,
           ),
-          currentDealer: dealerWithoutPassword,
+          currentDealer: getDealerWithoutPassword(updatedDealer),
         }));
 
         return {
@@ -553,15 +1169,44 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // Dealer Logout
+      // ----------------------------------------------
+      // SAFE DEALER LOOKUP
+      // ----------------------------------------------
+
+      getDealerById: (dealerId) => {
+        if (!dealerId) return undefined;
+
+        const dealer = get().dealers.find((item) => item.id === dealerId);
+
+        return dealer ? getDealerWithoutPassword(dealer) : undefined;
+      },
+
+      getDealerBySlug: (slug) => {
+        if (!slug) return undefined;
+
+        const normalizedSlug = normalizeSlug(slug);
+
+        const dealer = get().dealers.find(
+          (item) => normalizeSlug(item.slug) === normalizedSlug,
+        );
+
+        return dealer ? getDealerWithoutPassword(dealer) : undefined;
+      },
+
+      // ----------------------------------------------
+      // DEALER LOGOUT
+      // ----------------------------------------------
+
       logoutDealer: () => {
         set({
           currentDealer: null,
         });
       },
     }),
+
     {
       name: "autonest-dealer-auth",
+
       storage: createJSONStorage(() => localStorage),
 
       partialize: (state) => ({
@@ -569,45 +1214,48 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         currentDealer: state.currentDealer,
       }),
 
-      // Migrate existing dealer records
+      // ----------------------------------------------
+      // MIGRATE EXISTING DEALER RECORDS
+      // ----------------------------------------------
+
       merge: (persistedState, currentState) => {
         const persisted = persistedState as
-          | Partial<DealerAuthState>
+          | PersistedDealerAuthState
           | undefined;
 
-        const dealers = (persisted?.dealers ?? []).map((dealer) => ({
-          ...dealer,
-          accountStatus: dealer.accountStatus ?? "active",
-          mustChangePassword: dealer.mustChangePassword ?? false,
-          passwordResetAt: dealer.passwordResetAt ?? null,
-          passwordChangedAt: dealer.passwordChangedAt ?? null,
-        }));
+        const persistedDealers = Array.isArray(persisted?.dealers)
+          ? persisted.dealers
+          : [];
 
-        const currentDealer = persisted?.currentDealer
-          ? {
-              ...persisted.currentDealer,
-              accountStatus: persisted.currentDealer.accountStatus ?? "active",
-              mustChangePassword:
-                persisted.currentDealer.mustChangePassword ?? false,
-              passwordResetAt: persisted.currentDealer.passwordResetAt ?? null,
-              passwordChangedAt:
-                persisted.currentDealer.passwordChangedAt ?? null,
-            }
-          : null;
+        const dealersById = new Map<string, Dealer>();
+        const dealersByEmail = new Set<string>();
+
+        for (const item of persistedDealers) {
+          const dealer = normalizeDealer(item);
+
+          if (!dealer) continue;
+
+          if (dealersById.has(dealer.id)) continue;
+
+          const email = normalizeEmail(dealer.email);
+
+          if (dealersByEmail.has(email)) continue;
+
+          dealersById.set(dealer.id, dealer);
+          dealersByEmail.add(email);
+        }
+
+        const dealers = Array.from(dealersById.values());
+
+        const currentDealer = resolveCurrentDealer(
+          dealers,
+          persisted?.currentDealer,
+        );
 
         return {
           ...currentState,
-          ...persisted,
           dealers,
-          currentDealer:
-            currentDealer &&
-            dealers.some(
-              (dealer) =>
-                dealer.id === currentDealer.id &&
-                dealer.accountStatus === "active",
-            )
-              ? currentDealer
-              : null,
+          currentDealer,
         };
       },
     },
