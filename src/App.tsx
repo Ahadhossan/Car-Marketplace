@@ -44,6 +44,8 @@ import CustomerProtectedRoute from "./features/customer/auth/components/Customer
 
 // Customer Account
 import CustomerAccountPage from "./features/customer/account/pages/CustomerAccountPage";
+import MyCarListingsPage from "./features/customer/account/pages/MyCarListingsPage";
+import SavedSearchesPage from "./features/customer/account/pages/SavedSearchesPage";
 
 // Dealer Authentication
 import DealerLoginPage from "./features/dealer/auth/pages/DealerLoginPage";
@@ -61,6 +63,9 @@ import DealerInventoryPage from "./features/dealer/dashboard/pages/DealerInvento
 import DealerBookingsPage from "./features/dealer/dashboard/pages/DealerBookingsPage";
 import DealerTestDrivesPage from "./features/dealer/dashboard/pages/DealerTestDrivesPage";
 import DealerInquiriesPage from "./features/dealer/dashboard/pages/DealerInquiriesPage";
+import DealerProfilePage from "./features/dealer/dashboard/pages/DealerProfilePage";
+import ShowroomProfilePage from "./features/dealer/dashboard/pages/ShowroomProfilePage";
+
 // Dealer Registration
 import DealerRegistrationCategoryPage from "./features/dealer/registration/pages/DealerRegistrationCategoryPage";
 import AuthorizedDealerRegistrationPage from "./features/dealer/registration/pages/AuthorizedDealerRegistrationPage";
@@ -87,23 +92,17 @@ function App() {
   return (
     <ThemeProvider>
       <Routes>
-        {/* =========================================
-            Main Website Layout
-        ========================================= */}
+        {/* Main Website Layout */}
         <Route element={<MainLayout />}>
           {/* Homepage */}
           <Route path="/" element={<HomePage />} />
 
-          {/* =========================================
-              New Cars Marketplace
-          ========================================= */}
+          {/* New Cars Marketplace */}
           <Route path="/new-cars" element={<NewCarsPage />} />
-
           <Route path="/new-cars/:slug" element={<NewCarDetailsPage />} />
-
           <Route path="/new-cars/:slug/book" element={<BookingPage />} />
 
-          {/* Test Drive Request */}
+          {/* Test Drive */}
           <Route
             path="/new-cars/:slug/test-drive"
             element={<TestDrivePage />}
@@ -120,55 +119,36 @@ function App() {
             path="/my-bookings"
             element={<Navigate to="/account" replace />}
           />
-
           <Route
             path="/my-inquiries"
             element={<Navigate to="/account" replace />}
           />
 
-          {/* =========================================
-              Car Comparison and Wishlist
-          ========================================= */}
+          {/* Car Comparison and Wishlist */}
           <Route path="/compare" element={<ComparisonPage />} />
-
           <Route path="/wishlist" element={<WishlistPage />} />
 
-          {/* =========================================
-              Used Cars Marketplace
-          ========================================= */}
+          {/* Used Cars Marketplace */}
           <Route path="/cars" element={<UsedCarsPage />} />
-
           <Route path="/cars/:slug" element={<UsedCarDetailsPage />} />
 
-          {/* =========================================
-              Dealer Directory and Profiles
-          ========================================= */}
+          {/* Dealer Directory and Profiles */}
           <Route path="/dealers" element={<DealersPage />} />
-
           <Route path="/dealers/:slug" element={<DealerDetailsPage />} />
 
-          {/* =========================================
-              Showroom Directory and Profiles
-          ========================================= */}
+          {/* Showroom Directory and Profiles */}
           <Route path="/showrooms" element={<ShowroomsPage />} />
-
           <Route path="/showrooms/:slug" element={<ShowroomDetailsPage />} />
 
-          {/* =========================================
-              Customer Authentication
-          ========================================= */}
+          {/* Customer Authentication */}
           <Route path="/customer/login" element={<CustomerLoginPage />} />
-
           <Route path="/customer/register" element={<CustomerRegisterPage />} />
-
           <Route
             path="/customer/change-password"
             element={<CustomerChangePasswordPage />}
           />
 
-          {/* =========================================
-              Customer Account
-          ========================================= */}
+          {/* Customer Account */}
           <Route
             path="/account"
             element={
@@ -178,23 +158,36 @@ function App() {
             }
           />
 
-          {/* =========================================
-              Dealer Authentication
-          ========================================= */}
+          {/* Customer Saved Searches */}
+          <Route
+            path="/account/saved-searches"
+            element={
+              <CustomerProtectedRoute>
+                <SavedSearchesPage />
+              </CustomerProtectedRoute>
+            }
+          />
+
+          {/* Customer Used Car Listings */}
+          <Route
+            path="/account/my-listings"
+            element={
+              <CustomerProtectedRoute>
+                <MyCarListingsPage />
+              </CustomerProtectedRoute>
+            }
+          />
+
+          {/* Dealer Authentication */}
           <Route path="/dealer/login" element={<DealerLoginPage />} />
-
           <Route path="/dealer/register" element={<DealerRegisterPage />} />
-
           <Route
             path="/dealer/change-password"
             element={<DealerChangePasswordPage />}
           />
 
-          {/* =========================================
-              Used Car Selling
-          ========================================= */}
+          {/* Used Car Selling */}
           <Route path="/sell-car" element={<SellCarPage />} />
-
           <Route
             path="/sell-car/create"
             element={
@@ -204,83 +197,54 @@ function App() {
             }
           />
 
-          {/* =========================================
-              General Pages
-          ========================================= */}
+          {/* General Pages */}
           <Route path="/about" element={<AboutPage />} />
-
           <Route path="/contact" element={<ContactPage />} />
         </Route>
 
-        {/* =========================================
-            Admin Authentication
-        ========================================= */}
+        {/* Admin Authentication */}
         <Route path="/admin/login" element={<AdminLoginPage />} />
 
-        {/* =========================================
-            Protected Admin Panel
-        ========================================= */}
+        {/* Protected Admin Panel */}
         <Route element={<ProtectedAdminRoute />}>
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<Navigate to="/admin/dashboard" replace />} />
 
-            {/* Admin Dashboard */}
             <Route path="dashboard" element={<AdminDashboardPage />} />
-
-            {/* Booking Management */}
             <Route path="bookings" element={<AdminBookingManagementPage />} />
-
-            {/* Promotion Management */}
             <Route
               path="promotions"
               element={<AdminPromotionManagementPage />}
             />
-
-            {/* Customer Accounts */}
             <Route
               path="accounts/customers"
               element={<AdminCustomerAccountsPage />}
             />
-
-            {/* Authorized Dealer Accounts */}
             <Route
               path="accounts/authorized-dealers"
               element={<AdminAuthorizedDealerAccountsPage />}
             />
-
-            {/* Showroom Accounts */}
             <Route
               path="accounts/showrooms"
               element={<AdminShowroomAccountsPage />}
             />
-
-            {/* Password Reset History */}
             <Route
               path="password-reset-history"
               element={<AdminPasswordResetHistoryPage />}
             />
-
-            {/* Dealer Applications */}
             <Route
               path="dealer-applications"
               element={<AdminDealerApplicationsPage />}
             />
-
-            {/* Approved Dealers */}
             <Route path="dealers" element={<AdminDealersPage />} />
-
-            {/* Admin Profile */}
             <Route path="profile" element={<AdminProfilePage />} />
           </Route>
         </Route>
 
-        {/* =========================================
-            Dealer Portal Layout
-        ========================================= */}
+        {/* Dealer Portal Layout */}
         <Route path="/dealer/dashboard" element={<DealerDashboardLayout />}>
           <Route index element={<DealerDashboardPage />} />
 
-          {/* New Car Management */}
           <Route path="add-new-car" element={<AddNewCarPage />} />
 
           {/* Legacy Route */}
@@ -289,53 +253,36 @@ function App() {
             element={<Navigate to="/dealer/dashboard/add-new-car" replace />}
           />
 
-          {/* Brand Authorization */}
           <Route path="authorization" element={<BrandAuthorizationPage />} />
-
-          {/* Promotions */}
           <Route path="promotions" element={<OffersPromotionsPage />} />
-
-          {/* Business Documents */}
           <Route path="documents" element={<BusinessDocumentsPage />} />
-
-          {/* Inventory */}
           <Route path="inventory" element={<DealerInventoryPage />} />
-
-          {/* Bookings */}
           <Route path="bookings" element={<DealerBookingsPage />} />
-
-          {/* Inquiries */}
           <Route path="inquiries" element={<DealerInquiriesPage />} />
-
-          {/* Test Drives */}
           <Route path="test-drives" element={<DealerTestDrivesPage />} />
 
           {/* Dealer Profile Settings */}
-          <Route
-            path="profile"
-            element={<PlaceholderPage title="Dealer Profile Settings" />}
-          />
+          <Route path="profile" element={<DealerProfilePage />} />
+
+          {/* Showroom Profile Settings */}
+          <Route path="showroom-profile" element={<ShowroomProfilePage />} />
 
           {/* Dealer Registration */}
           <Route
             path="complete-registration"
             element={<DealerRegistrationCategoryPage />}
           />
-
           <Route
             path="complete-registration/authorized-dealer"
             element={<AuthorizedDealerRegistrationPage />}
           />
-
           <Route
             path="complete-registration/registered-showroom"
             element={<RegisteredShowroomRegistrationPage />}
           />
         </Route>
 
-        {/* =========================================
-            404 Page
-        ========================================= */}
+        {/* 404 Page */}
         <Route path="*" element={<PlaceholderPage title="Page Not Found" />} />
       </Routes>
     </ThemeProvider>

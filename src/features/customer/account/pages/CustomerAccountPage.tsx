@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import {
   UserRound,
   CarFront,
@@ -7,13 +7,10 @@ import {
   Mail,
   Phone,
   MapPin,
-  Clock,
-  ArrowRight,
   ShieldCheck,
-  Trash2,
-  Eye,
   CalendarDays,
   MessageCircle,
+  Bookmark,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -21,7 +18,6 @@ import {
   normalizeBangladeshPhone,
   useCustomerAuthStore,
 } from "../../../../store/customerAuthStore";
-import { useUsedCarStore } from "../../../../store/usedCarStore";
 
 import CustomerBookingsSection from "../components/CustomerBookingsSection";
 import CustomerInquiriesSection from "../components/CustomerInquiriesSection";
@@ -31,6 +27,7 @@ type AccountTab =
   | "bookings"
   | "listings"
   | "inquiries"
+  | "saved-searches"
   | "password";
 
 const tabs: {
@@ -42,12 +39,9 @@ const tabs: {
   { id: "bookings", label: "My Bookings", icon: CalendarDays },
   { id: "listings", label: "My Car Listings", icon: CarFront },
   { id: "inquiries", label: "My Inquiries", icon: MessageCircle },
+  { id: "saved-searches", label: "Saved Searches", icon: Bookmark },
   { id: "password", label: "Change Password", icon: LockKeyhole },
 ];
-
-function formatPrice(price: number) {
-  return `৳${price.toLocaleString("en-BD")}`;
-}
 
 function formatDate(date: string) {
   const parsedDate = new Date(date);
@@ -63,30 +57,24 @@ function formatDate(date: string) {
   });
 }
 
-function getListingStatus(status: "available" | "sold" | "pending") {
-  switch (status) {
-    case "available":
-      return { label: "Available", className: "bg-green-500/90 text-white" };
-    case "pending":
-      return { label: "Pending", className: "bg-yellow-500/90 text-white" };
-    case "sold":
-      return { label: "Sold", className: "bg-gray-700/90 text-white" };
-  }
-}
-
 function CustomerAccountPage() {
+  const navigate = useNavigate();
+
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
   );
+
   const updateCustomerProfile = useCustomerAuthStore(
     (state) => state.updateCustomerProfile,
   );
+
   const changeCustomerPassword = useCustomerAuthStore(
     (state) => state.changeCustomerPassword,
   );
 
-  const customerCars = useUsedCarStore((state) => state.cars);
-  const deleteCar = useUsedCarStore((state) => state.deleteCar);
+  const isAuthenticated = useCustomerAuthStore(
+    (state) => state.isAuthenticated,
+  );
 
   const [activeTab, setActiveTab] = useState<AccountTab>("profile");
 
@@ -94,6 +82,11 @@ function CustomerAccountPage() {
     fullName: currentCustomer?.fullName ?? "",
     phone: currentCustomer?.phone ?? "",
     address: currentCustomer?.address ?? "",
+  });
+
+  const [privacyData, setPrivacyData] = useState({
+    showPhone: currentCustomer?.contactPrivacy?.showPhone ?? true,
+    showWhatsApp: currentCustomer?.contactPrivacy?.showWhatsApp ?? true,
   });
 
   const [passwordData, setPasswordData] = useState({
@@ -110,27 +103,29 @@ function CustomerAccountPage() {
       phone: currentCustomer.phone,
       address: currentCustomer.address ?? "",
     });
+
+    setPrivacyData({
+      showPhone: currentCustomer.contactPrivacy?.showPhone ?? true,
+      showWhatsApp: currentCustomer.contactPrivacy?.showWhatsApp ?? true,
+    });
   }, [
     currentCustomer?.id,
     currentCustomer?.fullName,
     currentCustomer?.phone,
     currentCustomer?.address,
+    currentCustomer?.contactPrivacy?.showPhone,
+    currentCustomer?.contactPrivacy?.showWhatsApp,
   ]);
 
-  const myListings = useMemo(
-    () =>
-      currentCustomer
-        ? customerCars.filter((car) => car.sellerId === currentCustomer.id)
-        : [],
-    [customerCars, currentCustomer?.id],
-  );
-
-  if (!currentCustomer) {
+  if (!currentCustomer || !isAuthenticated()) {
     return (
       <Navigate
         to="/customer/login"
         replace
-        state={{ from: "/account", accountType: "customer" }}
+        state={{
+          from: "/account",
+          accountType: "customer",
+        }}
       />
     );
   }
@@ -155,6 +150,7 @@ function CustomerAccountPage() {
       fullName,
       phone,
       address: profileData.address.trim(),
+      contactPrivacy: privacyData,
     });
 
     if (!result.success) {
@@ -162,11 +158,11 @@ function CustomerAccountPage() {
       return;
     }
 
-    setProfileData((prev) => ({
-      ...prev,
+    setProfileData((previous) => ({
+      ...previous,
       fullName,
       phone,
-      address: prev.address.trim(),
+      address: previous.address.trim(),
     }));
 
     toast.success(result.message);
@@ -183,29 +179,12 @@ function CustomerAccountPage() {
     }
 
     toast.success(result.message);
+
     setPasswordData({
       currentPassword: "",
       newPassword: "",
       confirmPassword: "",
     });
-  };
-
-  const handleDeleteListing = (id: string) => {
-    const listing = customerCars.find((car) => car.id === id);
-
-    if (!listing || listing.sellerId !== currentCustomer.id) {
-      toast.error("You cannot delete this listing.");
-      return;
-    }
-
-    const confirmed = window.confirm(
-      "Are you sure you want to delete this car listing?",
-    );
-
-    if (!confirmed) return;
-
-    deleteCar(id);
-    toast.success("Car listing deleted successfully.");
   };
 
   const inputClass =
@@ -216,13 +195,16 @@ function CustomerAccountPage() {
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-10 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl">
+        {/* Page Header */}
         <div className="mb-8">
           <p className="mb-2 text-sm font-medium text-[var(--accent)]">
             CUSTOMER ACCOUNT
           </p>
+
           <h1 className="text-3xl font-bold text-[var(--text)] sm:text-4xl">
             My Account
           </h1>
+
           <p className="mt-2 text-sm text-[var(--muted)]">
             Manage your personal information, bookings, inquiries and account
             settings.
@@ -230,15 +212,18 @@ function CustomerAccountPage() {
         </div>
 
         <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
+          {/* Sidebar */}
           <aside className="h-fit rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
             <div className="mb-6 flex items-center gap-3 border-b border-[var(--border)] pb-5">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-lg font-bold text-[var(--accent-foreground)]">
                 {currentCustomer.fullName.charAt(0).toUpperCase()}
               </div>
+
               <div className="min-w-0">
                 <h2 className="truncate font-semibold text-[var(--text)]">
                   {currentCustomer.fullName}
                 </h2>
+
                 <p className="truncate text-xs text-[var(--muted)]">
                   {currentCustomer.email}
                 </p>
@@ -254,7 +239,19 @@ function CustomerAccountPage() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setActiveTab(tab.id)}
+                    onClick={() => {
+                      if (tab.id === "listings") {
+                        navigate("/account/my-listings");
+                        return;
+                      }
+
+                      if (tab.id === "saved-searches") {
+                        navigate("/account/saved-searches");
+                        return;
+                      }
+
+                      setActiveTab(tab.id);
+                    }}
                     aria-current={isActive ? "page" : undefined}
                     className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${
                       isActive
@@ -264,27 +261,25 @@ function CustomerAccountPage() {
                   >
                     <Icon size={18} />
                     {tab.label}
-
-                    {tab.id === "listings" && myListings.length > 0 && (
-                      <span className="ml-auto rounded-full bg-black/10 px-2 py-0.5 text-xs">
-                        {myListings.length}
-                      </span>
-                    )}
                   </button>
                 );
               })}
             </nav>
           </aside>
 
+          {/* Main Content */}
           <main className="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-7">
+            {/* Profile */}
             {activeTab === "profile" && (
               <section>
                 <div className="mb-7">
                   <h2 className="text-xl font-bold text-[var(--text)]">
                     Personal Information
                   </h2>
+
                   <p className="mt-1 text-sm text-[var(--muted)]">
-                    Update your personal account information.
+                    Update your personal account information and contact
+                    preferences.
                   </p>
                 </div>
 
@@ -292,15 +287,18 @@ function CustomerAccountPage() {
                   onSubmit={handleProfileSubmit}
                   className="max-w-2xl space-y-5"
                 >
+                  {/* Full Name */}
                   <div>
                     <label htmlFor="account-full-name" className={labelClass}>
                       Full Name
                     </label>
+
                     <div className="relative">
                       <UserRound
                         size={17}
                         className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]"
                       />
+
                       <input
                         id="account-full-name"
                         type="text"
@@ -309,8 +307,8 @@ function CustomerAccountPage() {
                         required
                         value={profileData.fullName}
                         onChange={(event) =>
-                          setProfileData((prev) => ({
-                            ...prev,
+                          setProfileData((previous) => ({
+                            ...previous,
                             fullName: event.target.value,
                           }))
                         }
@@ -320,15 +318,18 @@ function CustomerAccountPage() {
                     </div>
                   </div>
 
+                  {/* Email */}
                   <div>
                     <label htmlFor="account-email" className={labelClass}>
                       Email Address
                     </label>
+
                     <div className="relative">
                       <Mail
                         size={17}
                         className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]"
                       />
+
                       <input
                         id="account-email"
                         type="email"
@@ -338,20 +339,24 @@ function CustomerAccountPage() {
                         className={`${inputClass} cursor-not-allowed pl-11 opacity-60`}
                       />
                     </div>
+
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       Email address cannot be changed here.
                     </p>
                   </div>
 
+                  {/* Phone */}
                   <div>
                     <label htmlFor="account-phone" className={labelClass}>
                       Mobile Number
                     </label>
+
                     <div className="relative">
                       <Phone
                         size={17}
                         className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]"
                       />
+
                       <input
                         id="account-phone"
                         type="tel"
@@ -361,8 +366,8 @@ function CustomerAccountPage() {
                         required
                         value={profileData.phone}
                         onChange={(event) =>
-                          setProfileData((prev) => ({
-                            ...prev,
+                          setProfileData((previous) => ({
+                            ...previous,
                             phone: event.target.value,
                           }))
                         }
@@ -370,20 +375,24 @@ function CustomerAccountPage() {
                         className={`${inputClass} pl-11`}
                       />
                     </div>
+
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       Use a valid Bangladesh mobile number.
                     </p>
                   </div>
 
+                  {/* Address */}
                   <div>
                     <label htmlFor="account-address" className={labelClass}>
                       Address
                     </label>
+
                     <div className="relative">
                       <MapPin
                         size={17}
                         className="absolute left-4 top-4 text-[var(--muted)]"
                       />
+
                       <textarea
                         id="account-address"
                         rows={3}
@@ -391,8 +400,8 @@ function CustomerAccountPage() {
                         autoComplete="street-address"
                         value={profileData.address}
                         onChange={(event) =>
-                          setProfileData((prev) => ({
-                            ...prev,
+                          setProfileData((previous) => ({
+                            ...previous,
                             address: event.target.value,
                           }))
                         }
@@ -402,23 +411,121 @@ function CustomerAccountPage() {
                     </div>
                   </div>
 
+                  {/* Contact Privacy */}
+                  <div className="border-t border-[var(--border)] pt-6">
+                    <div className="mb-4">
+                      <h3 className="flex items-center gap-2 text-base font-semibold text-[var(--text)]">
+                        <ShieldCheck
+                          size={19}
+                          className="text-[var(--accent)]"
+                        />
+                        Contact Privacy
+                      </h3>
+
+                      <p className="mt-1 text-sm text-[var(--muted)]">
+                        Control how buyers can contact you on your public car
+                        listings.
+                      </p>
+                    </div>
+
+                    <div className="space-y-3">
+                      {/* Phone Visibility */}
+                      <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4">
+                        <div className="flex items-start gap-3">
+                          <Phone
+                            size={19}
+                            className="mt-0.5 shrink-0 text-[var(--muted)]"
+                          />
+
+                          <div>
+                            <p className="text-sm font-semibold text-[var(--text)]">
+                              Show Phone Number
+                            </p>
+
+                            <p className="mt-1 text-xs text-[var(--muted)]">
+                              Allow buyers to see your phone number and call you
+                              directly.
+                            </p>
+                          </div>
+                        </div>
+
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={privacyData.showPhone}
+                          onChange={(event) =>
+                            setPrivacyData((previous) => ({
+                              ...previous,
+                              showPhone: event.target.checked,
+                            }))
+                          }
+                          aria-label="Show Phone Number"
+                          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--accent)]"
+                        />
+                      </label>
+
+                      {/* WhatsApp Visibility */}
+                      <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4">
+                        <div className="flex items-start gap-3">
+                          <MessageCircle
+                            size={19}
+                            className="mt-0.5 shrink-0 text-[var(--muted)]"
+                          />
+
+                          <div>
+                            <p className="text-sm font-semibold text-[var(--text)]">
+                              Show WhatsApp Contact
+                            </p>
+
+                            <p className="mt-1 text-xs text-[var(--muted)]">
+                              Allow buyers to contact you through WhatsApp.
+                            </p>
+                          </div>
+                        </div>
+
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={privacyData.showWhatsApp}
+                          onChange={(event) =>
+                            setPrivacyData((previous) => ({
+                              ...previous,
+                              showWhatsApp: event.target.checked,
+                            }))
+                          }
+                          aria-label="Show WhatsApp Contact"
+                          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--accent)]"
+                        />
+                      </label>
+                    </div>
+
+                    <p className="mt-3 text-xs text-[var(--muted)]">
+                      These preferences control direct contact options on your
+                      public car listings. Changes apply after saving your
+                      profile.
+                    </p>
+                  </div>
+
                   <button
                     type="submit"
-                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
+                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
                   >
                     Save Changes
                   </button>
                 </form>
 
+                {/* Account Information */}
                 <div className="mt-8 flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4">
                   <ShieldCheck
                     size={20}
                     className="mt-0.5 shrink-0 text-[var(--accent)]"
                   />
+
                   <div>
                     <p className="text-sm font-semibold text-[var(--text)]">
                       Account Information
                     </p>
+
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       Member since {formatDate(currentCustomer.createdAt)}
                     </p>
@@ -427,146 +534,20 @@ function CustomerAccountPage() {
               </section>
             )}
 
+            {/* Bookings */}
             {activeTab === "bookings" && <CustomerBookingsSection />}
 
-            {activeTab === "listings" && (
-              <section>
-                <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-xl font-bold text-[var(--text)]">
-                      My Car Listings
-                    </h2>
-                    <p className="mt-1 text-sm text-[var(--muted)]">
-                      Manage the used cars you post on AutoNest.
-                    </p>
-                  </div>
-                  <Link
-                    to="/sell-car/create"
-                    className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
-                  >
-                    <CarFront size={17} /> Post Your Car
-                  </Link>
-                </div>
-
-                {myListings.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[var(--border)] px-5 py-14 text-center">
-                    <CarFront
-                      size={42}
-                      className="mx-auto mb-4 text-[var(--muted)]"
-                    />
-                    <h3 className="font-semibold text-[var(--text)]">
-                      No car listings yet
-                    </h3>
-                    <p className="mx-auto mt-2 max-w-md text-sm text-[var(--muted)]">
-                      Post your first car on AutoNest and manage your listing
-                      from here.
-                    </p>
-                    <Link
-                      to="/sell-car/create"
-                      className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[var(--accent-foreground)]"
-                    >
-                      Post Your Car <ArrowRight size={16} />
-                    </Link>
-                  </div>
-                ) : (
-                  <div className="grid gap-5 md:grid-cols-2">
-                    {myListings.map((car) => {
-                      const status = getListingStatus(car.status);
-
-                      return (
-                        <article
-                          key={car.id}
-                          className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]"
-                        >
-                          <div className="relative h-52 bg-[var(--surface-secondary)]">
-                            {car.images[0] ? (
-                              <img
-                                src={car.images[0]}
-                                alt={car.title}
-                                loading="lazy"
-                                decoding="async"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full items-center justify-center">
-                                <CarFront
-                                  size={48}
-                                  className="text-[var(--muted)]"
-                                />
-                              </div>
-                            )}
-                            <span
-                              className={`absolute right-3 top-3 rounded-full px-3 py-1 text-xs font-semibold ${status.className}`}
-                            >
-                              {status.label}
-                            </span>
-                          </div>
-
-                          <div className="p-5">
-                            <h3 className="line-clamp-1 text-lg font-bold text-[var(--text)]">
-                              {car.title}
-                            </h3>
-                            <p className="mt-2 text-xl font-bold text-[var(--accent)]">
-                              {formatPrice(car.price)}
-                              {car.negotiable && (
-                                <span className="ml-2 text-xs font-normal text-[var(--muted)]">
-                                  Negotiable
-                                </span>
-                              )}
-                            </p>
-
-                            <div className="mt-4 grid grid-cols-2 gap-3 text-xs text-[var(--muted)]">
-                              <div className="flex items-center gap-2">
-                                <CarFront size={15} />{" "}
-                                {car.manufacturingYear.toLocaleString("en-BD")}
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <Clock size={15} />{" "}
-                                {car.mileage.toLocaleString("en-BD")} KM
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <MapPin size={15} />{" "}
-                                <span className="truncate">{car.location}</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <CalendarDays size={15} />{" "}
-                                {formatDate(car.createdAt)}
-                              </div>
-                            </div>
-
-                            <div className="mt-5 flex gap-2 border-t border-[var(--border)] pt-4">
-                              <Link
-                                to={`/cars/${car.slug}`}
-                                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-3 py-2.5 text-sm font-semibold text-[var(--accent-foreground)]"
-                              >
-                                <Eye size={16} /> View Details
-                              </Link>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteListing(car.id)}
-                                className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-500 hover:bg-red-500/10"
-                                aria-label={`Delete ${car.title}`}
-                              >
-                                <Trash2 size={16} /> Delete
-                              </button>
-                            </div>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            )}
-
+            {/* Inquiries */}
             {activeTab === "inquiries" && <CustomerInquiriesSection />}
 
+            {/* Password */}
             {activeTab === "password" && (
               <section>
                 <div className="mb-7">
                   <h2 className="text-xl font-bold text-[var(--text)]">
                     Change Password
                   </h2>
+
                   <p className="mt-1 text-sm text-[var(--muted)]">
                     Choose a strong password to protect your account.
                   </p>
@@ -580,6 +561,7 @@ function CustomerAccountPage() {
                     <label htmlFor="current-password" className={labelClass}>
                       Current Password
                     </label>
+
                     <input
                       id="current-password"
                       type="password"
@@ -587,8 +569,8 @@ function CustomerAccountPage() {
                       required
                       value={passwordData.currentPassword}
                       onChange={(event) =>
-                        setPasswordData((prev) => ({
-                          ...prev,
+                        setPasswordData((previous) => ({
+                          ...previous,
                           currentPassword: event.target.value,
                         }))
                       }
@@ -601,6 +583,7 @@ function CustomerAccountPage() {
                     <label htmlFor="new-password" className={labelClass}>
                       New Password
                     </label>
+
                     <input
                       id="new-password"
                       type="password"
@@ -610,14 +593,15 @@ function CustomerAccountPage() {
                       required
                       value={passwordData.newPassword}
                       onChange={(event) =>
-                        setPasswordData((prev) => ({
-                          ...prev,
+                        setPasswordData((previous) => ({
+                          ...previous,
                           newPassword: event.target.value,
                         }))
                       }
                       placeholder="Enter new password"
                       className={inputClass}
                     />
+
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       Password must be at least 8 characters.
                     </p>
@@ -627,6 +611,7 @@ function CustomerAccountPage() {
                     <label htmlFor="confirm-password" className={labelClass}>
                       Confirm New Password
                     </label>
+
                     <input
                       id="confirm-password"
                       type="password"
@@ -636,8 +621,8 @@ function CustomerAccountPage() {
                       required
                       value={passwordData.confirmPassword}
                       onChange={(event) =>
-                        setPasswordData((prev) => ({
-                          ...prev,
+                        setPasswordData((previous) => ({
+                          ...previous,
                           confirmPassword: event.target.value,
                         }))
                       }
@@ -648,7 +633,7 @@ function CustomerAccountPage() {
 
                   <button
                     type="submit"
-                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] hover:opacity-90"
+                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
                   >
                     Update Password
                   </button>
