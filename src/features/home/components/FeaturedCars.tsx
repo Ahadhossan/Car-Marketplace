@@ -2,12 +2,17 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, CarFront, Sparkles } from "lucide-react";
 
-import { usedCars } from "../../../data/usedCars";
+import { usedCars as demoUsedCars } from "../../../data/usedCars";
 import { useUsedCarStore } from "../../../store/usedCarStore";
+
 import type { UsedCar } from "../../../types/usedCar";
 import CarCard from "./CarCard";
 
-function getCreatedAtTimestamp(date: string): number {
+const MAX_FEATURED_CARS = 3;
+
+function getCreatedAtTimestamp(date?: string): number {
+  if (!date) return 0;
+
   const timestamp = new Date(date).getTime();
 
   return Number.isFinite(timestamp) ? timestamp : 0;
@@ -20,28 +25,39 @@ function FeaturedCars() {
   const featuredCars = useMemo(() => {
     const carMap = new Map<string, UsedCar>();
 
-    // Add static demo cars.
-    usedCars.forEach((car) => {
-      carMap.set(car.slug, car);
+    // Add static demo inventory.
+    demoUsedCars.forEach((car) => {
+      if (car.slug) {
+        carMap.set(car.slug, car);
+      }
     });
 
-    // Store cars override demo cars with the same slug.
+    // Store records override demo records with the same slug.
     storeCars.forEach((car) => {
-      carMap.set(car.slug, car);
+      if (car.slug) {
+        carMap.set(car.slug, car);
+      }
     });
 
-    // Exclude deleted cars.
-    const deletedCarIds = new Set(deletedCars);
+    // Exclude deleted IDs and slugs.
+    const deletedCarIds = new Set(deletedCars.map((item) => item.car.id));
 
-    // Keep only publicly available cars.
+    const deletedCarSlugs = new Set(deletedCars.map((item) => item.car.slug));
+
+    // Keep only publicly available, non-deleted cars.
     return Array.from(carMap.values())
-      .filter((car) => car.status === "available" && !deletedCarIds.has(car.id))
+      .filter(
+        (car) =>
+          car.status === "available" &&
+          !deletedCarIds.has(car.id) &&
+          !deletedCarSlugs.has(car.slug),
+      )
       .sort(
         (a, b) =>
           getCreatedAtTimestamp(b.createdAt) -
           getCreatedAtTimestamp(a.createdAt),
       )
-      .slice(0, 3);
+      .slice(0, MAX_FEATURED_CARS);
   }, [storeCars, deletedCars]);
 
   return (

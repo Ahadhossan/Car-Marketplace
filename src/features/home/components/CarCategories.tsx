@@ -5,6 +5,11 @@ import { Link } from "react-router-dom";
 import { usedCars as demoUsedCars } from "../../../data/usedCars";
 import { newCars as demoNewCars } from "../../../data/newCars";
 
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
+
 import { useUsedCarStore } from "../../../store/usedCarStore";
 import { useNewCarStore } from "../../../store/newCarStore";
 
@@ -12,26 +17,32 @@ import type { UsedCar } from "../../../types/usedCar";
 import type { NewCar } from "../../../types/newCar";
 
 const categoryIcons: Record<string, string> = {
-  Sedan: "🚘",
-  SUV: "🚙",
-  Hatchback: "🚗",
-  Coupe: "🏎️",
-  Convertible: "🚗",
-  Pickup: "🛻",
-  MPV: "🚐",
-  Crossover: "🚙",
+  sedan: "🚘",
+  suv: "🚙",
+  hatchback: "🚗",
+  coupe: "🏎️",
+  convertible: "🚗",
+  pickup: "🛻",
+  mpv: "🚐",
+  crossover: "🚙",
 };
 
 const categoryDescriptions: Record<string, string> = {
-  Sedan: "Comfortable and stylish cars for everyday driving.",
-  SUV: "Spacious vehicles for family trips and adventures.",
-  Hatchback: "Compact and practical cars for city life.",
-  Coupe: "Sporty designs with a dynamic driving experience.",
-  Convertible: "Enjoy open-air driving with stylish designs.",
-  Pickup: "Versatile vehicles for work and everyday needs.",
-  MPV: "Spacious vehicles designed for family comfort.",
-  Crossover: "A perfect balance of comfort and versatility.",
+  sedan: "Comfortable and stylish cars for everyday driving.",
+  suv: "Spacious vehicles for family trips and adventures.",
+  hatchback: "Compact and practical cars for city life.",
+  coupe: "Sporty designs with a dynamic driving experience.",
+  convertible: "Enjoy open-air driving with stylish designs.",
+  pickup: "Versatile vehicles for work and everyday needs.",
+  mpv: "Spacious vehicles designed for family comfort.",
+  crossover: "A perfect balance of comfort and versatility.",
 };
+
+const normalizeCategory = (value?: string): string =>
+  value?.trim().replace(/\s+/g, " ") ?? "";
+
+const getCategoryKey = (value: string): string =>
+  normalizeCategory(value).toLowerCase();
 
 function CarCategories() {
   const storeUsedCars = useUsedCarStore((state) => state.cars);
@@ -40,65 +51,76 @@ function CarCategories() {
   const storeNewCars = useNewCarStore((state) => state.cars);
   const deletedNewCars = useNewCarStore((state) => state.deletedCars);
 
+  const dealers = useDealerAuthStore((state) => state.dealers);
+
   const carCategories = useMemo(() => {
-    // Collect deleted vehicle IDs.
+    // Deleted Used Car IDs and slugs.
     const deletedUsedCarIds = new Set(
       deletedUsedCars.map((item) => item.car.id),
     );
 
+    const deletedUsedCarSlugs = new Set(
+      deletedUsedCars.map((item) => item.car.slug),
+    );
+
+    // Deleted New Car IDs and slugs.
     const deletedNewCarIds = new Set(deletedNewCars.map((item) => item.car.id));
+
+    const deletedNewCarSlugs = new Set(
+      deletedNewCars.map((item) => item.car.slug),
+    );
 
     // Merge demo and store Used Cars.
     const usedCarMap = new Map<string, UsedCar>();
 
     demoUsedCars.forEach((car) => {
-      usedCarMap.set(car.slug, car);
+      if (car.slug) {
+        usedCarMap.set(car.slug, car);
+      }
     });
 
     storeUsedCars.forEach((car) => {
-      usedCarMap.set(car.slug, car);
+      if (car.slug) {
+        usedCarMap.set(car.slug, car);
+      }
     });
-
-    // Filter available, non-deleted Used Cars.
-    const availableUsedCars = Array.from(usedCarMap.values()).filter(
-      (car) => car.status === "available" && !deletedUsedCarIds.has(car.id),
-    );
 
     // Merge demo and store New Cars.
     const newCarMap = new Map<string, NewCar>();
 
     demoNewCars.forEach((car) => {
-      newCarMap.set(car.slug, car);
+      if (car.slug) {
+        newCarMap.set(car.slug, car);
+      }
     });
 
     storeNewCars.forEach((car) => {
-      newCarMap.set(car.slug, car);
+      if (car.slug) {
+        newCarMap.set(car.slug, car);
+      }
     });
 
-    // Filter available, in-stock, non-deleted New Cars.
-    const availableNewCars = Array.from(newCarMap.values()).filter(
-      (car) =>
-        car.status === "available" &&
-        car.stock > 0 &&
-        !deletedNewCarIds.has(car.id),
-    );
+    // Identify registered New Car inventory.
+    const registeredNewCarIds = new Set(storeNewCars.map((car) => car.id));
 
-    // Aggregate categories from both marketplaces.
+    const registeredNewCarSlugs = new Set(storeNewCars.map((car) => car.slug));
+
+    // Aggregate category counts.
     const categoryMap = new Map<
       string,
       {
         name: string;
-        usedCount: number;
         newCount: number;
+        usedCount: number;
       }
     >();
 
     const addCategory = (bodyType: string, marketplace: "new" | "used") => {
-      const name = bodyType?.trim();
+      const name = normalizeCategory(bodyType);
 
       if (!name) return;
 
-      const key = name.toLowerCase();
+      const key = getCategoryKey(name);
       const existing = categoryMap.get(key);
 
       if (existing) {
@@ -118,28 +140,67 @@ function CarCategories() {
       });
     };
 
-    availableNewCars.forEach((car) => {
+    // Count publicly eligible New Cars.
+    newCarMap.forEach((car) => {
+      if (
+        deletedNewCarIds.has(car.id) ||
+        deletedNewCarSlugs.has(car.slug) ||
+        car.status !== "available" ||
+        !Number.isFinite(car.stock) ||
+        car.stock <= 0
+      ) {
+        return;
+      }
+
+      // Registered inventory requires an eligible dealer.
+      const isRegisteredInventory =
+        registeredNewCarIds.has(car.id) || registeredNewCarSlugs.has(car.slug);
+
+      if (isRegisteredInventory) {
+        if (!car.dealerId) return;
+
+        const dealer = dealers.find((item) => item.id === car.dealerId);
+
+        if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
+          return;
+        }
+      }
+
       addCategory(car.bodyType, "new");
     });
 
-    availableUsedCars.forEach((car) => {
+    // Count publicly available Used Cars.
+    usedCarMap.forEach((car) => {
+      if (
+        deletedUsedCarIds.has(car.id) ||
+        deletedUsedCarSlugs.has(car.slug) ||
+        car.status !== "available"
+      ) {
+        return;
+      }
+
       addCategory(car.bodyType, "used");
     });
 
     // Prepare and sort categories.
     return Array.from(categoryMap.values())
-      .map((category) => ({
-        ...category,
-        totalCount: category.newCount + category.usedCount,
-        icon: categoryIcons[category.name] || "🚘",
-        description:
-          categoryDescriptions[category.name] ||
-          `Explore available ${category.name} vehicles.`,
-      }))
+      .map((category) => {
+        const key = getCategoryKey(category.name);
+        const totalCount = category.newCount + category.usedCount;
+
+        return {
+          ...category,
+          totalCount,
+          icon: categoryIcons[key] || "🚘",
+          description:
+            categoryDescriptions[key] ||
+            `Explore available ${category.name} vehicles.`,
+        };
+      })
       .sort(
         (a, b) => b.totalCount - a.totalCount || a.name.localeCompare(b.name),
       );
-  }, [storeUsedCars, deletedUsedCars, storeNewCars, deletedNewCars]);
+  }, [storeUsedCars, deletedUsedCars, storeNewCars, deletedNewCars, dealers]);
 
   return (
     <section className="px-5 py-20 lg:px-8">
@@ -164,12 +225,14 @@ function CarCategories() {
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {carCategories.map((category) => (
               <div
-                key={category.name}
+                key={getCategoryKey(category.name)}
                 className="group relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 transition duration-300 hover:-translate-y-1 hover:border-[var(--accent)]"
               >
                 {/* Category Header */}
                 <div className="flex items-center justify-between">
-                  <span className="text-4xl">{category.icon}</span>
+                  <span aria-hidden="true" className="text-4xl">
+                    {category.icon}
+                  </span>
 
                   <ArrowUpRight
                     size={21}
@@ -238,7 +301,10 @@ function CarCategories() {
                 </div>
 
                 {/* Background Decoration */}
-                <div className="pointer-events-none absolute -bottom-10 -right-8 h-28 w-28 rounded-full bg-[var(--accent)]/5 blur-2xl transition group-hover:bg-[var(--accent)]/15" />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-10 -right-8 h-28 w-28 rounded-full bg-[var(--accent)]/5 blur-2xl transition group-hover:bg-[var(--accent)]/15"
+                />
               </div>
             ))}
           </div>

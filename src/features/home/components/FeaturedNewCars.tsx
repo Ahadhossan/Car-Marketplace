@@ -2,12 +2,22 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, ArrowUpRight, CarFront, Sparkles } from "lucide-react";
 
-import { newCars } from "../../../data/newCars";
+import { newCars as demoNewCars } from "../../../data/newCars";
+
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
 import { useNewCarStore } from "../../../store/newCarStore";
+
 import type { NewCar } from "../../../types/newCar";
 import NewCarCard from "../../new-cars/components/NewCarCard";
 
-function getCreatedAtTimestamp(date: string): number {
+const MAX_FEATURED_CARS = 3;
+
+function getCreatedAtTimestamp(date?: string): number {
+  if (!date) return 0;
+
   const timestamp = new Date(date).getTime();
 
   return Number.isFinite(timestamp) ? timestamp : 0;
@@ -16,38 +26,59 @@ function getCreatedAtTimestamp(date: string): number {
 function FeaturedNewCars() {
   const storeCars = useNewCarStore((state) => state.cars);
   const deletedCars = useNewCarStore((state) => state.deletedCars);
+  const dealers = useDealerAuthStore((state) => state.dealers);
 
   const featuredCars = useMemo(() => {
     const carMap = new Map<string, NewCar>();
 
-    // Add static demo cars.
-    newCars.forEach((car) => {
-      carMap.set(car.slug, car);
+    // Add static demo inventory.
+    demoNewCars.forEach((car) => {
+      if (car.slug) {
+        carMap.set(car.slug, car);
+      }
     });
 
-    // Store cars override demo cars with the same slug.
+    // Registered inventory overrides demo inventory by slug.
     storeCars.forEach((car) => {
-      carMap.set(car.slug, car);
+      if (car.slug) {
+        carMap.set(car.slug, car);
+      }
     });
 
-    // Exclude soft-deleted cars.
+    // Exclude both deleted IDs and deleted slugs.
     const deletedCarIds = new Set(deletedCars.map((item) => item.car.id));
 
-    // Keep only publicly available, non-deleted cars with available stock.
+    const deletedCarSlugs = new Set(deletedCars.map((item) => item.car.slug));
+
     return Array.from(carMap.values())
-      .filter(
-        (car) =>
-          car.status === "available" &&
-          car.stock > 0 &&
-          !deletedCarIds.has(car.id),
-      )
+      .filter((car) => {
+        // Exclude deleted inventory.
+        if (deletedCarIds.has(car.id) || deletedCarSlugs.has(car.slug)) {
+          return false;
+        }
+
+        // Only available cars with positive stock.
+        if (car.status !== "available" || Number(car.stock) <= 0) {
+          return false;
+        }
+
+        // Demo inventory remains publicly visible.
+        // Registered dealer inventory requires dealer eligibility.
+        if (car.dealerId) {
+          const dealer = dealers.find((item) => item.id === car.dealerId);
+
+          return Boolean(dealer && isDealerEligibleForPublicListings(dealer));
+        }
+
+        return true;
+      })
       .sort(
         (a, b) =>
           getCreatedAtTimestamp(b.createdAt) -
           getCreatedAtTimestamp(a.createdAt),
       )
-      .slice(0, 3);
-  }, [storeCars, deletedCars]);
+      .slice(0, MAX_FEATURED_CARS);
+  }, [storeCars, deletedCars, dealers]);
 
   return (
     <section

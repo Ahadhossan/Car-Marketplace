@@ -1,11 +1,18 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BadgeCheck, CarFront, MapPin, Store } from "lucide-react";
 
 import { dealers as demoDealers } from "../../../data/dealers";
 import { newCars as demoNewCars } from "../../../data/newCars";
 
-import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
+
 import { useNewCarStore } from "../../../store/newCarStore";
+
+import type { NewCar } from "../../../types/newCar";
 
 interface FeaturedShowroom {
   id: string;
@@ -31,92 +38,176 @@ function FeaturedShowrooms() {
   const storeNewCars = useNewCarStore((state) => state.cars);
   const deletedNewCars = useNewCarStore((state) => state.deletedCars);
 
-  // Only verified demo registered showrooms.
-  const demoShowrooms: FeaturedShowroom[] = demoDealers
-    .filter(
-      (dealer) => dealer.type === "registered-showroom" && dealer.verified,
-    )
-    .map((dealer) => ({
-      id: dealer.id,
-      slug: dealer.slug,
-      name: dealer.name,
-      logo: dealer.logo || "",
-      coverImage: dealer.coverImage || "",
-      location: dealer.location || "",
-      address: dealer.address || "",
-      verified: dealer.verified,
-    }));
+  const showrooms = useMemo(() => {
+    // --------------------------------------------------
+    // 1. Resolve eligible demo showrooms.
+    // --------------------------------------------------
 
-  // Only approved and active registered showrooms.
-  const registeredShowrooms: FeaturedShowroom[] = registeredDealers
-    .filter(
-      (dealer) =>
-        dealer.registrationCompletedAt &&
-        dealer.registrationCategory === "registered-showroom" &&
-        dealer.registrationStatus === "approved" &&
-        (dealer.accountStatus ?? "active") === "active",
-    )
-    .map((dealer) => {
-      const shortId = dealer.id.replace(/^dealer-/, "");
-
-      return {
+    const demoShowrooms: FeaturedShowroom[] = demoDealers
+      .filter(
+        (dealer) =>
+          dealer.type === "registered-showroom" &&
+          dealer.verified &&
+          Boolean(dealer.id) &&
+          Boolean(dealer.slug),
+      )
+      .map((dealer) => ({
         id: dealer.id,
-        slug: `${slugify(dealer.businessName)}-${shortId}`,
-        name: dealer.businessName,
+        slug: dealer.slug,
+        name: dealer.name,
         logo: dealer.logo || "",
         coverImage: dealer.coverImage || "",
-        location: dealer.address.split(",").slice(-2).join(",").trim(),
-        address: dealer.address,
+        location: dealer.location || "",
+        address: dealer.address || "",
         verified: true,
-      };
+      }));
+
+    // --------------------------------------------------
+    // 2. Resolve eligible registered showrooms.
+    // --------------------------------------------------
+
+    const registeredShowrooms: FeaturedShowroom[] = registeredDealers
+      .filter(
+        (dealer) =>
+          dealer.registrationCategory === "registered-showroom" &&
+          isDealerEligibleForPublicListings(dealer) &&
+          Boolean(dealer.id) &&
+          Boolean(dealer.businessName?.trim()),
+      )
+      .map((dealer) => {
+        const shortId = dealer.id.replace(/^dealer-/, "");
+
+        const generatedSlug = slugify(dealer.businessName);
+
+        return {
+          id: dealer.id,
+          slug: `${generatedSlug}-${shortId}`,
+          name: dealer.businessName,
+          logo: dealer.logo || "",
+          coverImage: dealer.coverImage || "",
+          location: dealer.address?.split(",").slice(-2).join(",").trim() || "",
+          address: dealer.address || "",
+          verified: true,
+        };
+      });
+
+    // --------------------------------------------------
+    // 3. Merge showrooms.
+    // Registered showroom data overrides demo by ID.
+    // --------------------------------------------------
+
+    const showroomMap = new Map<string, FeaturedShowroom>();
+
+    demoShowrooms.forEach((showroom) => {
+      showroomMap.set(showroom.id, showroom);
     });
 
-  // Merge showrooms. Registered data overrides demo data by ID.
-  const showroomMap = new Map<string, FeaturedShowroom>();
+    registeredShowrooms.forEach((showroom) => {
+      showroomMap.set(showroom.id, showroom);
+    });
 
-  [...demoShowrooms, ...registeredShowrooms].forEach((showroom) => {
-    showroomMap.set(showroom.id, showroom);
-  });
+    // --------------------------------------------------
+    // 4. Build deleted inventory lookup.
+    // --------------------------------------------------
 
-  // Exclude permanently deleted New Cars.
-  const deletedNewCarIds = new Set(deletedNewCars.map((item) => item.car.id));
+    const deletedCarIds = new Set(deletedNewCars.map((item) => item.car.id));
 
-  // Merge demo and store New Cars. Store data takes priority by slug.
-  const carMap = new Map<string, (typeof demoNewCars)[number]>();
+    const deletedCarSlugs = new Set(
+      deletedNewCars.map((item) => item.car.slug),
+    );
 
-  [...demoNewCars, ...storeNewCars].forEach((car) => {
-    carMap.set(car.slug, car);
-  });
+    // --------------------------------------------------
+    // 5. Merge demo and store inventory.
+    // Store records override demo records by slug.
+    // --------------------------------------------------
 
-  const availableNewCars = Array.from(carMap.values()).filter(
-    (car) =>
-      car.status === "available" &&
-      car.stock > 0 &&
-      !deletedNewCarIds.has(car.id),
-  );
+    const carMap = new Map<string, NewCar>();
 
-  // Count available New Cars for each showroom.
-  const carCountMap = new Map<string, number>();
+    demoNewCars.forEach((car) => {
+      if (car.slug) {
+        carMap.set(car.slug, car);
+      }
+    });
 
-  availableNewCars.forEach((car) => {
-    const dealerId = car.dealerId;
+    storeNewCars.forEach((car) => {
+      if (car.slug) {
+        carMap.set(car.slug, car);
+      }
+    });
 
-    if (!dealerId) return;
+    // --------------------------------------------------
+    // 6. Identify registered inventory.
+    // --------------------------------------------------
 
-    carCountMap.set(dealerId, (carCountMap.get(dealerId) || 0) + 1);
-  });
+    const registeredCarIds = new Set(storeNewCars.map((car) => car.id));
 
-  // Rank verified showrooms by available inventory.
-  const showrooms = Array.from(showroomMap.values())
-    .map((showroom) => ({
-      ...showroom,
-      availableCars: carCountMap.get(showroom.id) || 0,
-    }))
-    .sort(
-      (a, b) =>
-        b.availableCars - a.availableCars || a.name.localeCompare(b.name),
-    )
-    .slice(0, 3);
+    const registeredCarSlugs = new Set(storeNewCars.map((car) => car.slug));
+
+    // --------------------------------------------------
+    // 7. Resolve publicly available New Cars.
+    // --------------------------------------------------
+
+    const availableNewCars = Array.from(carMap.values()).filter((car) => {
+      if (
+        !car.id ||
+        !car.slug ||
+        deletedCarIds.has(car.id) ||
+        deletedCarSlugs.has(car.slug) ||
+        car.status !== "available" ||
+        !Number.isFinite(car.stock) ||
+        car.stock <= 0
+      ) {
+        return false;
+      }
+
+      // Registered inventory must belong to an eligible dealer.
+      const isRegisteredInventory =
+        registeredCarIds.has(car.id) || registeredCarSlugs.has(car.slug);
+
+      if (isRegisteredInventory) {
+        if (!car.dealerId) return false;
+
+        const dealer = registeredDealers.find(
+          (item) => item.id === car.dealerId,
+        );
+
+        if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+
+    // --------------------------------------------------
+    // 8. Count available inventory per showroom.
+    // --------------------------------------------------
+
+    const carCountMap = new Map<string, number>();
+
+    availableNewCars.forEach((car) => {
+      if (!car.dealerId) return;
+
+      carCountMap.set(car.dealerId, (carCountMap.get(car.dealerId) || 0) + 1);
+    });
+
+    // --------------------------------------------------
+    // 9. Rank showrooms and return top 3.
+    // Hide showrooms without available inventory.
+    // --------------------------------------------------
+
+    return Array.from(showroomMap.values())
+      .map((showroom) => ({
+        ...showroom,
+        availableCars: carCountMap.get(showroom.id) || 0,
+      }))
+      .filter((showroom) => showroom.availableCars > 0)
+      .sort(
+        (a, b) =>
+          b.availableCars - a.availableCars || a.name.localeCompare(b.name),
+      )
+      .slice(0, 3);
+  }, [registeredDealers, storeNewCars, deletedNewCars]);
 
   if (showrooms.length === 0) return null;
 
@@ -160,6 +251,7 @@ function FeaturedShowrooms() {
               {/* Cover Image */}
               <Link
                 to={`/dealers/${showroom.slug}`}
+                aria-label={`View ${showroom.name} showroom`}
                 className="relative block h-44 overflow-hidden bg-[var(--background)]"
               >
                 {showroom.coverImage ? (
@@ -167,6 +259,9 @@ function FeaturedShowrooms() {
                     src={showroom.coverImage}
                     alt={`${showroom.name} showroom`}
                     loading="lazy"
+                    onError={(event) => {
+                      event.currentTarget.style.display = "none";
+                    }}
                     className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                   />
                 ) : (
@@ -193,6 +288,9 @@ function FeaturedShowrooms() {
                         src={showroom.logo}
                         alt={`${showroom.name} logo`}
                         loading="lazy"
+                        onError={(event) => {
+                          event.currentTarget.style.display = "none";
+                        }}
                         className="h-full w-full object-contain p-1"
                       />
                     ) : (
@@ -210,6 +308,7 @@ function FeaturedShowrooms() {
 
                     <div className="mt-1 flex items-center gap-1 text-xs text-[var(--muted)]">
                       <MapPin size={13} />
+
                       <span className="truncate">
                         {showroom.location || "Bangladesh"}
                       </span>
