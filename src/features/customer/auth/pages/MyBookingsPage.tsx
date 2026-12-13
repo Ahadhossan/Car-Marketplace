@@ -23,6 +23,10 @@ import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
 type BookingTab = "active" | "history";
 
 function formatPrice(price: number) {
+  if (!Number.isFinite(price) || price < 0) {
+    return "Not available";
+  }
+
   return `৳${price.toLocaleString("en-BD")}`;
 }
 
@@ -76,9 +80,9 @@ function getExpiryDate(createdAt?: string, expiresAt?: string) {
   if (expiresAt) {
     const parsedExpiry = new Date(expiresAt);
 
-    return Number.isNaN(parsedExpiry.getTime())
-      ? undefined
-      : parsedExpiry.toISOString();
+    if (!Number.isNaN(parsedExpiry.getTime())) {
+      return parsedExpiry.toISOString();
+    }
   }
 
   if (!createdAt) return undefined;
@@ -166,11 +170,15 @@ function MyBookingsPage() {
   );
 
   const isDealerAccount = Boolean(currentDealer);
+
   const isCustomerLoggedIn = Boolean(currentCustomer) && !isDealerAccount;
 
   const [activeTab, setActiveTab] = useState<BookingTab>("active");
+
   const [bookingToCancel, setBookingToCancel] = useState<string | null>(null);
+
   const [cancellationReason, setCancellationReason] = useState("");
+
   const [isSubmittingCancellation, setIsSubmittingCancellation] =
     useState(false);
 
@@ -218,9 +226,11 @@ function MyBookingsPage() {
   }, [bookingToCancel, isSubmittingCancellation]);
 
   // Only show bookings owned by the currently logged-in customer.
-  // Keep compatibility with legacy records that have no bookedByRole.
+  // Legacy records are supported only when they have no creator metadata.
   const customerBookings = useMemo(() => {
-    if (!currentCustomer || isDealerAccount) return [];
+    if (!currentCustomer || isDealerAccount) {
+      return [];
+    }
 
     return bookings.filter((booking) => {
       if (booking.bookedByRole === "customer") {
@@ -526,6 +536,11 @@ function MyBookingsPage() {
                 cancellation?.requestedById === currentCustomer.id &&
                 cancellation?.requestedByRole === "customer";
 
+              const shouldShowExpiry =
+                (booking.status === "pending" ||
+                  booking.status === "confirmed") &&
+                Boolean(expiryDate);
+
               return (
                 <article
                   key={booking.id}
@@ -583,7 +598,7 @@ function MyBookingsPage() {
 
                       <p className="mt-1 flex items-center gap-1 text-sm text-[var(--muted)]">
                         <Clock size={14} />
-                        {booking.preferredTime}
+                        {booking.preferredTime || "Not available"}
                       </p>
                     </div>
 
@@ -598,7 +613,7 @@ function MyBookingsPage() {
 
                       <p className="mt-1 flex items-center gap-1 text-sm text-[var(--muted)]">
                         <MapPin size={14} />
-                        {booking.dealerName}
+                        {booking.dealerName || "Not available"}
                       </p>
                     </div>
                   </div>
@@ -611,25 +626,23 @@ function MyBookingsPage() {
                   </div>
 
                   {/* Booking Expiry */}
-                  {booking.status !== "cancelled" &&
-                    booking.status !== "expired" &&
-                    expiryDate && (
-                      <div className="mt-5 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
-                        <div className="flex items-center gap-2 text-sm font-semibold text-amber-500">
-                          <Hourglass size={17} />
-                          Booking Expiry
-                        </div>
-
-                        <p className="mt-1 text-sm text-[var(--muted)]">
-                          {formatDate(expiryDate)}
-                        </p>
-
-                        <p className="mt-1 text-xs text-[var(--muted)]">
-                          This booking normally expires 24 hours after creation,
-                          unless a different expiry is recorded.
-                        </p>
+                  {shouldShowExpiry && expiryDate && (
+                    <div className="mt-5 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-amber-500">
+                        <Hourglass size={17} />
+                        Booking Expiry
                       </div>
-                    )}
+
+                      <p className="mt-1 text-sm text-[var(--muted)]">
+                        {formatDate(expiryDate)}
+                      </p>
+
+                      <p className="mt-1 text-xs text-[var(--muted)]">
+                        This booking normally expires 24 hours after creation,
+                        unless a different expiry is recorded.
+                      </p>
+                    </div>
+                  )}
 
                   {/* Cancellation Request Information */}
                   {cancellation && (
@@ -762,6 +775,7 @@ function MyBookingsPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="cancel-booking-title"
+            aria-describedby="cancel-booking-description"
             className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
@@ -776,7 +790,10 @@ function MyBookingsPage() {
               Request Booking Cancellation
             </h2>
 
-            <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+            <p
+              id="cancel-booking-description"
+              className="mt-2 text-sm leading-6 text-[var(--muted)]"
+            >
               Your request will be sent to Admin. Your booking will only be
               cancelled after Admin approval and your final confirmation.
             </p>

@@ -1,4 +1,12 @@
 /**
+ * Customer contact privacy preferences.
+ */
+export interface ContactPrivacySettings {
+  showPhone: boolean;
+  showWhatsApp: boolean;
+}
+
+/**
  * Customer account model.
  *
  * Password is included only for the current frontend demo store.
@@ -19,6 +27,11 @@ export interface Customer {
   profileImage?: string;
   address?: string;
   createdAt: string;
+
+  /**
+   * Controls public phone and WhatsApp visibility on car listings.
+   */
+  contactPrivacy?: ContactPrivacySettings;
 }
 
 /**
@@ -55,4 +68,5 @@ export interface CustomerProfileUpdateData {
   phone?: string;
   address?: string;
   profileImage?: string;
+  contactPrivacy?: ContactPrivacySettings;
 }

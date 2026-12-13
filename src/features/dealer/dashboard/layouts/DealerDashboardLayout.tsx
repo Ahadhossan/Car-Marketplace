@@ -132,11 +132,15 @@ function DealerDashboardLayout() {
       icon: Tag,
     },
 
+    // Separate Dealer and Showroom Profile routes
     {
       label: isRegisteredShowroom ? "Showroom Profile" : "Dealer Profile",
-      path: "/dealer/dashboard/profile",
+      path: isRegisteredShowroom
+        ? "/dealer/dashboard/showroom-profile"
+        : "/dealer/dashboard/profile",
       icon: isRegisteredShowroom ? Store : UserRound,
     },
+
     {
       label: "Compare Cars",
       path: "/compare",
