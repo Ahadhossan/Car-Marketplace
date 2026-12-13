@@ -7,25 +7,193 @@ import {
   AlertCircle,
   CalendarDays,
   Clock,
-  CarFront,
   BadgeCheck,
   LockKeyhole,
   Sparkles,
+  ImageOff,
 } from "lucide-react";
 
 import { newCars } from "../../../data/newCars";
 import { useNewCarStore } from "../../../store/newCarStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
-import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
+import { dealers as demoDealers } from "../../../data/dealers";
 
 import BookingForm from "../components/BookingForm";
 
-function formatPrice(price: number) {
+type BusinessType = "authorized-dealer" | "registered-showroom";
+
+interface DealerLookupRecord {
+  id: string;
+  name?: string;
+  businessName?: string;
+  type?: BusinessType;
+  registrationCategory?: BusinessType;
+  registrationStatus?: string;
+  registrationCompletedAt?: string;
+  accountStatus?: string;
+  address?: string;
+  verified?: boolean;
+}
+
+type DealerCar = ReturnType<typeof useNewCarStore.getState>["cars"][number];
+
+type DeletedDealerCar = ReturnType<
+  typeof useNewCarStore.getState
+>["deletedCars"][number];
+
+type DemoCar = (typeof newCars)[number];
+
+interface BookingCarResolution {
+  car: DemoCar | DealerCar;
+  isDealerInventory: boolean;
+}
+
+interface DealerResolution {
+  dealer: DealerLookupRecord | undefined;
+  isRegistered: boolean;
+}
+
+function formatPrice(price: number): string {
+  if (!Number.isFinite(price) || price < 0) {
+    return "Price unavailable";
+  }
+
   return `৳${price.toLocaleString("en-BD")}`;
+}
+
+/**
+ * Centralized registered dealer eligibility.
+ *
+ * A registered dealer must have:
+ * - Completed registration
+ * - Approved registration
+ * - Active dealer account
+ */
+function isRegisteredDealerApproved(dealer?: DealerLookupRecord): boolean {
+  if (!dealer) return false;
+
+  return isDealerEligibleForPublicListings(
+    dealer as Parameters<typeof isDealerEligibleForPublicListings>[0],
+  );
+}
+
+/**
+ * Resolve dealer identity according to inventory source.
+ *
+ * Registered inventory:
+ * - Only registered dealer records are accepted.
+ * - Missing or ineligible dealers are rejected.
+ * - No demo dealer fallback.
+ *
+ * Demo inventory:
+ * - Uses only demo dealer records.
+ * - Registered dealer records cannot override demo identity.
+ */
+function resolveDealer(
+  dealerId: string | undefined,
+  registeredDealers: DealerLookupRecord[],
+  demoRecords: DealerLookupRecord[],
+  isDealerInventory: boolean,
+): DealerResolution {
+  if (!dealerId) {
+    return {
+      dealer: undefined,
+      isRegistered: isDealerInventory,
+    };
+  }
+
+  if (isDealerInventory) {
+    const registeredDealer = registeredDealers.find(
+      (item) => item.id === dealerId,
+    );
+
+    if (!registeredDealer || !isRegisteredDealerApproved(registeredDealer)) {
+      return {
+        dealer: undefined,
+        isRegistered: true,
+      };
+    }
+
+    return {
+      dealer: registeredDealer,
+      isRegistered: true,
+    };
+  }
+
+  const demoDealer = demoRecords.find((item) => item.id === dealerId);
+
+  return {
+    dealer: demoDealer,
+    isRegistered: false,
+  };
+}
+
+/**
+ * Resolve the vehicle that can be booked.
+ *
+ * Resolution priority:
+ * 1. Reject deleted listings.
+ * 2. Registered dealer inventory takes priority.
+ * 3. Registered inventory must be active.
+ * 4. Demo inventory is used only when no registered listing
+ *    matches the requested slug.
+ *
+ * This prevents deleted or inactive registered listings
+ * from falling back to demo inventory with the same slug.
+ */
+function resolveBookingCar(
+  slug: string | undefined,
+  dealerCars: DealerCar[],
+  deletedCars: DeletedDealerCar[],
+): BookingCarResolution | undefined {
+  if (!slug) return undefined;
+
+  // Never allow deleted listings to reappear.
+  const isDeleted = deletedCars.some((item) => item.car.slug === slug);
+
+  if (isDeleted) return undefined;
+
+  // Registered inventory takes priority.
+  const dealerCar = dealerCars.find((item) => item.slug === slug);
+
+  if (dealerCar) {
+    if (
+      dealerCar.slug !== slug ||
+      (dealerCar.listingStatus ?? "active") !== "active"
+    ) {
+      return undefined;
+    }
+
+    return {
+      car: dealerCar,
+      isDealerInventory: true,
+    };
+  }
+
+  // Demo inventory is considered only when no registered
+  // inventory record matches the requested slug.
+  const demoCar = newCars.find((item) => item.slug === slug);
+
+  if (!demoCar || (demoCar.listingStatus ?? "active") !== "active") {
+    return undefined;
+  }
+
+  return {
+    car: demoCar,
+    isDealerInventory: false,
+  };
 }
 
 function BookingPage() {
   const { slug } = useParams<{ slug: string }>();
+
+  // --------------------------------------------------
+  // Authentication
+  // --------------------------------------------------
 
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
@@ -33,26 +201,110 @@ function BookingPage() {
 
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
 
+  const registeredDealers = useDealerAuthStore((state) => state.dealers);
+
+  // --------------------------------------------------
+  // Inventory
+  // --------------------------------------------------
+
   const dealerCars = useNewCarStore((state) => state.cars);
 
+  const deletedCars = useNewCarStore((state) => state.deletedCars);
+
   const isDealerAccount = Boolean(currentDealer);
+
   const isCustomerLoggedIn = Boolean(currentCustomer) && !isDealerAccount;
 
-  // Dealer-added cars first, then demo cars.
-  const car =
-    dealerCars.find((item) => item.slug === slug) ??
-    newCars.find((item) => item.slug === slug);
+  // --------------------------------------------------
+  // Resolve vehicle
+  // --------------------------------------------------
+
+  const carResolution = resolveBookingCar(slug, dealerCars, deletedCars);
+
+  const car = carResolution?.car;
+
+  const isDealerInventory = carResolution?.isDealerInventory ?? false;
 
   if (!car) {
     return <Navigate to="/new-cars" replace />;
   }
 
-  // Unavailable cars cannot be booked.
-  if (car.status !== "available" || car.stock <= 0) {
+  // --------------------------------------------------
+  // Resolve dealer identity
+  // --------------------------------------------------
+
+  const dealerResolution = resolveDealer(
+    car.dealerId,
+    registeredDealers as unknown as DealerLookupRecord[],
+    demoDealers as unknown as DealerLookupRecord[],
+    isDealerInventory,
+  );
+
+  const dealer = dealerResolution.dealer;
+
+  /**
+   * Registered inventory must belong to an eligible
+   * registered dealer.
+   *
+   * Demo inventory remains independent of registered
+   * dealer accounts.
+   */
+  const isDealerPublic = isDealerInventory
+    ? Boolean(
+        dealer &&
+        dealerResolution.isRegistered &&
+        isRegisteredDealerApproved(dealer),
+      )
+    : true;
+
+  if (!isDealerPublic) {
+    return <Navigate to="/new-cars" replace />;
+  }
+
+  // --------------------------------------------------
+  // Dealer information
+  // --------------------------------------------------
+
+  const dealerName =
+    dealer?.businessName || dealer?.name || car.dealerName || "Car Dealer";
+
+  /**
+   * Registered inventory:
+   * Verification comes from centralized dealer eligibility.
+   *
+   * Demo inventory:
+   * Uses the demo car's own verification flag.
+   */
+  const dealerVerified = isDealerInventory
+    ? Boolean(dealer && isRegisteredDealerApproved(dealer))
+    : car.dealerVerified === true;
+
+  const dealerAddress =
+    dealer?.address || car.location || "Location not specified";
+
+  // --------------------------------------------------
+  // Stock availability
+  // --------------------------------------------------
+
+  const availableStock =
+    Number.isFinite(car.stock) && Number.isInteger(car.stock) && car.stock > 0
+      ? car.stock
+      : 0;
+
+  const hasStock = availableStock > 0;
+
+  const isAvailable = hasStock && dealerVerified;
+
+  if (!isAvailable) {
     return <Navigate to={`/new-cars/${car.slug}`} replace />;
   }
 
-  // Dealer and showroom accounts cannot make customer bookings.
+  const carImage = car.images?.[0];
+
+  // --------------------------------------------------
+  // Dealer accounts cannot book vehicles
+  // --------------------------------------------------
+
   if (isDealerAccount) {
     return (
       <main className="min-h-screen bg-[var(--background)] px-4 py-16 sm:px-6">
@@ -106,7 +358,10 @@ function BookingPage() {
     );
   }
 
-  // Customer login is required.
+  // --------------------------------------------------
+  // Customer authentication
+  // --------------------------------------------------
+
   if (!isCustomerLoggedIn) {
     return (
       <Navigate
@@ -119,6 +374,10 @@ function BookingPage() {
       />
     );
   }
+
+  // --------------------------------------------------
+  // UI
+  // --------------------------------------------------
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
@@ -178,6 +437,7 @@ function BookingPage() {
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--accent)]/10 text-[var(--accent)]">
               <CheckCircle2 size={18} />
             </div>
+
             <div>
               <p className="text-xs font-bold text-[var(--text)]">
                 Your Details
@@ -192,6 +452,7 @@ function BookingPage() {
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--accent)]/10 text-[var(--accent)]">
               <CalendarDays size={18} />
             </div>
+
             <div>
               <p className="text-xs font-bold text-[var(--text)]">
                 Visit Schedule
@@ -206,6 +467,7 @@ function BookingPage() {
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--accent)]/10 text-[var(--accent)]">
               <CheckCircle2 size={18} />
             </div>
+
             <div>
               <p className="text-xs font-bold text-[var(--text)]">
                 Confirmation
@@ -226,17 +488,24 @@ function BookingPage() {
           {/* Booking Summary */}
           <aside className="space-y-5 lg:sticky lg:top-24">
             <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm">
-              <div className="relative">
-                <img
-                  src={car.images[0]}
-                  alt={car.title}
-                  className="h-56 w-full object-cover"
-                />
+              <div className="relative flex h-56 items-center justify-center bg-[var(--surface-secondary)]">
+                {carImage ? (
+                  <img
+                    src={carImage}
+                    alt={car.title}
+                    className="h-56 w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-2 text-[var(--muted)]">
+                    <ImageOff size={28} />
+                    <span className="text-xs">Image unavailable</span>
+                  </div>
+                )}
 
                 <div className="absolute left-4 top-4">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md">
                     <CheckCircle2 size={13} />
-                    Available
+                    Available · {availableStock} Units
                   </span>
                 </div>
               </div>
@@ -285,7 +554,7 @@ function BookingPage() {
                   <div className="rounded-xl bg-[var(--surface-secondary)] p-3">
                     <p className="text-[11px] text-[var(--muted)]">Engine</p>
                     <p className="mt-1 text-sm font-semibold text-[var(--text)]">
-                      {car.engineCC.toLocaleString("en-BD")} CC
+                      {Number(car.engineCC || 0).toLocaleString("en-BD")} CC
                     </p>
                   </div>
                 </div>
@@ -295,6 +564,7 @@ function BookingPage() {
                     <span className="text-sm text-[var(--muted)]">
                       Vehicle Price
                     </span>
+
                     <span className="text-xl font-extrabold text-[var(--accent)] sm:text-2xl">
                       {formatPrice(car.price)}
                     </span>
@@ -308,22 +578,22 @@ function BookingPage() {
               <div className="mb-4 flex items-center justify-between">
                 <h3 className="font-bold text-[var(--text)]">Selling Dealer</h3>
 
-                {car.dealerVerified && (
+                {dealerVerified && (
                   <BadgeCheck size={19} className="text-emerald-500" />
                 )}
               </div>
 
               <div className="flex items-center gap-3">
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)]/10 text-sm font-extrabold text-[var(--accent)]">
-                  {car.dealerName.slice(0, 2).toUpperCase()}
+                  {dealerName.slice(0, 2).toUpperCase()}
                 </div>
 
                 <div className="min-w-0">
                   <p className="truncate font-semibold text-[var(--text)]">
-                    {car.dealerName}
+                    {dealerName}
                   </p>
 
-                  {car.dealerVerified ? (
+                  {dealerVerified ? (
                     <span className="mt-1 inline-flex items-center gap-1 text-xs text-emerald-500">
                       <ShieldCheck size={13} />
                       Verified Dealer
@@ -338,7 +608,7 @@ function BookingPage() {
 
               <div className="mt-4 flex items-start gap-2 border-t border-[var(--border)] pt-4 text-sm text-[var(--muted)]">
                 <MapPin size={16} className="mt-0.5 shrink-0" />
-                <span>{car.location}</span>
+                <span>{dealerAddress}</span>
               </div>
             </div>
 

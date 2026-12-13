@@ -21,14 +21,63 @@ interface NewCarCardProps {
   viewMode?: "grid" | "list";
 }
 
-function formatPrice(price: number) {
+type AvailabilityStatus = "available" | "unverified" | "out-of-stock";
+
+function formatPrice(price: number): string {
+  if (!Number.isFinite(price) || price < 0) {
+    return "Price unavailable";
+  }
+
   return `৳ ${price.toLocaleString("en-BD")}`;
+}
+
+function formatEngineCC(engineCC: number): string {
+  if (!Number.isFinite(engineCC) || engineCC <= 0) {
+    return "N/A";
+  }
+
+  return `${engineCC.toLocaleString("en-BD")} CC`;
+}
+
+function getAvailabilityStatus(car: NewCar): AvailabilityStatus {
+  const hasStock =
+    Number.isFinite(car.stock) && Number.isInteger(car.stock) && car.stock > 0;
+
+  if (!hasStock) {
+    return "out-of-stock";
+  }
+
+  if (!car.dealerVerified) {
+    return "unverified";
+  }
+
+  return "available";
 }
 
 function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
   const isList = viewMode === "list";
   const carImage = car.images?.[0] ?? "";
-  const isAvailable = car.status === "available" && car.stock > 0;
+
+  const availability = getAvailabilityStatus(car);
+  const isAvailable = availability === "available";
+
+  const availabilityLabel: Record<AvailabilityStatus, string> = {
+    available: "Available Now",
+    unverified: "Seller Not Verified",
+    "out-of-stock": "Out of Stock",
+  };
+
+  const availabilityClass: Record<AvailabilityStatus, string> = {
+    available: "bg-emerald-950/70",
+    unverified: "bg-amber-950/80",
+    "out-of-stock": "bg-red-950/70",
+  };
+
+  const dealerStatusClass: Record<AvailabilityStatus, string> = {
+    available: "text-emerald-600",
+    unverified: "text-amber-600",
+    "out-of-stock": "text-red-500",
+  };
 
   const compareItem = {
     carId: car.id,
@@ -132,11 +181,9 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
         {/* AVAILABILITY */}
         <div className="absolute bottom-4 right-4 z-10">
           <span
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md ${
-              isAvailable ? "bg-emerald-950/70" : "bg-red-950/70"
-            }`}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md ${availabilityClass[availability]}`}
           >
-            {isAvailable ? "Available Now" : "Out of Stock"}
+            {availabilityLabel[availability]}
           </span>
         </div>
       </div>
@@ -177,7 +224,7 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
           <div className="flex flex-col items-center gap-2 px-1 text-center">
             <Gauge size={19} className="text-[var(--accent)]" />
             <span className="text-xs font-semibold text-[var(--text)]">
-              {car.engineCC.toLocaleString("en-BD")} CC
+              {formatEngineCC(car.engineCC)}
             </span>
             <span className="text-[10px] text-[var(--muted)]">Engine</span>
           </div>
@@ -279,11 +326,11 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
 
           <div className="shrink-0 text-right">
             <p
-              className={`text-xs font-bold ${
-                isAvailable ? "text-emerald-600" : "text-red-500"
-              }`}
+              className={`text-xs font-bold ${dealerStatusClass[availability]}`}
             >
-              {isAvailable ? `${car.stock} In Stock` : "Out of Stock"}
+              {isAvailable
+                ? `${car.stock} In Stock`
+                : availabilityLabel[availability]}
             </p>
           </div>
         </div>

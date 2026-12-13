@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import {
   CheckCircle2,
@@ -15,6 +16,8 @@ import {
   Hourglass,
   LockKeyhole,
   ArrowLeft,
+  XCircle,
+  Ban,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -23,6 +26,7 @@ import { useCustomerAuthStore } from "../../../store/customerAuthStore";
 import { useDealerAuthStore } from "../../../store/dealerAuthStore";
 
 function formatPrice(price: number) {
+  if (!Number.isFinite(price)) return "Not available";
   return `৳${price.toLocaleString("en-BD")}`;
 }
 
@@ -106,10 +110,10 @@ function getStatusDescription(status: string) {
       return "Your booking has been confirmed.";
 
     case "cancellation-requested":
-      return "Cancellation request submitted. Waiting for Admin review.";
+      return "Your cancellation request has been submitted and is waiting for Admin review.";
 
     case "cancellation-approved":
-      return "Admin approved the cancellation. Final cancellation is pending.";
+      return "Admin approved the cancellation request. The final cancellation step is still pending.";
 
     case "cancelled":
       return "This booking has been cancelled.";
@@ -166,6 +170,72 @@ function getPageDescription(status: string) {
   }
 }
 
+function getStatusIcon(status: string) {
+  switch (status) {
+    case "confirmed":
+      return <CheckCircle2 size={42} className="text-emerald-500" />;
+
+    case "cancelled":
+      return <XCircle size={42} className="text-red-500" />;
+
+    case "expired":
+      return <AlertCircle size={42} className="text-gray-500" />;
+
+    case "cancellation-requested":
+      return <Clock size={42} className="text-orange-500" />;
+
+    case "cancellation-approved":
+      return <ShieldCheck size={42} className="text-blue-500" />;
+
+    default:
+      return <CalendarDays size={42} className="text-[var(--accent)]" />;
+  }
+}
+
+function getStatusIconBackground(status: string) {
+  switch (status) {
+    case "confirmed":
+      return "bg-emerald-500/10";
+
+    case "cancelled":
+      return "bg-red-500/10";
+
+    case "expired":
+      return "bg-gray-500/10";
+
+    case "cancellation-requested":
+      return "bg-orange-500/10";
+
+    case "cancellation-approved":
+      return "bg-blue-500/10";
+
+    default:
+      return "bg-[var(--accent)]/10";
+  }
+}
+
+function getStatusCardIcon(status: string) {
+  switch (status) {
+    case "confirmed":
+      return <CheckCircle2 size={21} className="text-emerald-500" />;
+
+    case "cancelled":
+      return <XCircle size={21} className="text-red-500" />;
+
+    case "expired":
+      return <AlertCircle size={21} className="text-gray-500" />;
+
+    case "cancellation-requested":
+      return <Clock size={21} className="text-orange-500" />;
+
+    case "cancellation-approved":
+      return <ShieldCheck size={21} className="text-blue-500" />;
+
+    default:
+      return <Clock size={21} className="text-amber-500" />;
+  }
+}
+
 function BookingConfirmationPage() {
   const { reference } = useParams<{ reference: string }>();
 
@@ -178,6 +248,13 @@ function BookingConfirmationPage() {
   const booking = useBookingStore((state) =>
     state.getBookingByReference(reference || ""),
   );
+
+  const expireBookings = useBookingStore((state) => state.expireBookings);
+
+  // Refresh expired booking statuses when the confirmation page opens.
+  useEffect(() => {
+    expireBookings();
+  }, [expireBookings]);
 
   const isDealerAccount = Boolean(currentDealer);
   const isCustomerLoggedIn = Boolean(currentCustomer) && !isDealerAccount;
@@ -316,8 +393,7 @@ function BookingConfirmationPage() {
       : undefined;
 
   const showExpiry =
-    booking.status !== "cancelled" &&
-    booking.status !== "expired" &&
+    (booking.status === "pending" || booking.status === "confirmed") &&
     Boolean(expiryDate);
 
   return (
@@ -326,22 +402,11 @@ function BookingConfirmationPage() {
         {/* Status Header */}
         <div className="mb-8 text-center">
           <div
-            className={`mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full ${
-              booking.status === "confirmed"
-                ? "bg-emerald-500/10"
-                : booking.status === "cancelled" || booking.status === "expired"
-                  ? "bg-red-500/10"
-                  : "bg-[var(--accent)]/10"
-            }`}
+            className={`mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full ${getStatusIconBackground(
+              booking.status,
+            )}`}
           >
-            {booking.status === "confirmed" ? (
-              <CheckCircle2 size={42} className="text-emerald-500" />
-            ) : booking.status === "cancelled" ||
-              booking.status === "expired" ? (
-              <AlertCircle size={42} className="text-red-500" />
-            ) : (
-              <CalendarDays size={42} className="text-[var(--accent)]" />
-            )}
+            {getStatusIcon(booking.status)}
           </div>
 
           <span className="text-sm font-semibold tracking-wider text-[var(--accent)]">
@@ -366,6 +431,10 @@ function BookingConfirmationPage() {
               <h2 className="mt-1 text-2xl font-bold tracking-wider text-[var(--text)]">
                 {booking.reference}
               </h2>
+
+              <p className="mt-2 text-xs text-[var(--muted)]">
+                Created: {formatDate(booking.createdAt)}
+              </p>
             </div>
 
             <button
@@ -384,14 +453,7 @@ function BookingConfirmationPage() {
           <div className="rounded-xl bg-[var(--surface-secondary)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                {booking.status === "confirmed" ? (
-                  <CheckCircle2 size={21} className="text-emerald-500" />
-                ) : booking.status === "expired" ||
-                  booking.status === "cancelled" ? (
-                  <AlertCircle size={21} className="text-red-500" />
-                ) : (
-                  <Clock size={21} className="text-amber-500" />
-                )}
+                {getStatusCardIcon(booking.status)}
 
                 <p className="font-semibold text-[var(--text)]">
                   Booking Status
@@ -583,7 +645,8 @@ function BookingConfirmationPage() {
 
               {booking.cancellationRequest.status === "approved" && (
                 <p className="mt-3 text-sm font-medium text-blue-500">
-                  Admin approved the cancellation request.
+                  Admin approved the cancellation request. Final cancellation is
+                  still pending.
                 </p>
               )}
 
