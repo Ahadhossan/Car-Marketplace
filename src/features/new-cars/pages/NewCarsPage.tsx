@@ -10,25 +10,39 @@ import {
   MapPin,
   Building2,
   LocateFixed,
-  Fuel,
-  Settings2,
   LayoutGrid,
   List,
   ChevronDown,
   ChevronUp,
   PackageCheck,
   Sparkles,
+  BookmarkPlus,
+  Save,
 } from "lucide-react";
+import toast from "react-hot-toast";
 
 import { newCars } from "../../../data/newCars";
 import { useNewCarStore } from "../../../store/newCarStore";
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
+import { useCustomerAuthStore } from "../../../store/customerAuthStore";
+import { useSavedSearchStore } from "../../../store/savedSearchStore";
+
 import NewCarCard from "../components/NewCarCard";
 
 import type { NewCar, FuelType, CarTransmission } from "../../../types/newCar";
+import type { NewCarSearchFilters } from "../../../types/savedSearch";
 
 type SortOption = "latest" | "price-low" | "price-high" | "year";
 type ViewMode = "grid" | "list";
-type AvailabilityOption = "available" | "out-of-stock" | "all";
+
+type AvailabilityOption =
+  | "available"
+  | "seller-not-verified"
+  | "out-of-stock"
+  | "all";
 
 type FilterKey =
   | "search"
@@ -44,15 +58,36 @@ type FilterKey =
   | "minPrice"
   | "maxPrice"
   | "sort"
-  | "availability";
+  | "availability"
+  | "priceMode";
+
+type AvailabilityStatus = "available" | "unverified" | "out-of-stock";
 
 const PAGE_SIZE = 9;
 
+const marketplaceFilterKeys: FilterKey[] = [
+  "search",
+  "brand",
+  "model",
+  "bodyType",
+  "fuel",
+  "transmission",
+  "location",
+  "district",
+  "city",
+  "area",
+  "minPrice",
+  "maxPrice",
+  "sort",
+  "availability",
+  "priceMode",
+];
+
 const budgetOptions = [
-  { label: "Under ৳30 Lac", value: "0-3000000" },
-  { label: "৳30–50 Lac", value: "3000000-5000000" },
-  { label: "৳50–80 Lac", value: "5000000-8000000" },
-  { label: "৳80 Lac–1.5 Crore", value: "8000000-15000000" },
+  { label: "Under ৳30 Lac", value: "0-2999999" },
+  { label: "৳30–50 Lac", value: "3000000-4999999" },
+  { label: "৳50–80 Lac", value: "5000000-7999999" },
+  { label: "৳80 Lac–1.5 Crore", value: "8000000-14999999" },
   { label: "Above ৳1.5 Crore", value: "15000000-999999999" },
 ];
 
@@ -65,6 +100,7 @@ const validSortOptions: SortOption[] = [
 
 const validAvailabilityOptions: AvailabilityOption[] = [
   "available",
+  "seller-not-verified",
   "out-of-stock",
   "all",
 ];
@@ -96,8 +132,35 @@ function getCarArea(car: NewCar): string {
   return car.locationDetails?.area || "";
 }
 
-function isCarAvailable(car: NewCar): boolean {
-  return car.status === "available" && car.stock > 0;
+/**
+ * Public listing lifecycle check.
+ */
+function isPublicListing(car: NewCar): boolean {
+  return (car.listingStatus ?? "active") === "active";
+}
+
+/**
+ * Validates stock.
+ */
+function hasValidStock(car: NewCar): boolean {
+  return (
+    Number.isFinite(car.stock) && Number.isInteger(car.stock) && car.stock > 0
+  );
+}
+
+/**
+ * Availability classification.
+ */
+function getAvailabilityStatus(car: NewCar): AvailabilityStatus {
+  if (!hasValidStock(car)) {
+    return "out-of-stock";
+  }
+
+  if (!car.dealerVerified) {
+    return "unverified";
+  }
+
+  return "available";
 }
 
 function parsePrice(value: string): number | null {
@@ -124,15 +187,56 @@ function getValidPrice(value: number): number {
     : Number.POSITIVE_INFINITY;
 }
 
+/**
+ * Invalid prices always remain at the bottom.
+ */
+function comparePrices(
+  priceA: number,
+  priceB: number,
+  direction: "asc" | "desc",
+): number {
+  const a = getValidPrice(priceA);
+  const b = getValidPrice(priceB);
+
+  const aInvalid = !Number.isFinite(a);
+  const bInvalid = !Number.isFinite(b);
+
+  if (aInvalid && bInvalid) return 0;
+  if (aInvalid) return 1;
+  if (bInvalid) return -1;
+
+  return direction === "asc" ? a - b : b - a;
+}
+
 function NewCarsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-  const [customPriceMode, setCustomPriceMode] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
+  // SAVE SEARCH STATE
+  const [showSaveSearch, setShowSaveSearch] = useState(false);
+  const [savedSearchName, setSavedSearchName] = useState("");
+
+  // CUSTOMER AUTHENTICATION
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
+
+  // SAVED SEARCH STORE
+  const addSavedSearch = useSavedSearchStore((state) => state.addSavedSearch);
+
+  const getCustomerSavedSearches = useSavedSearchStore(
+    (state) => state.getCustomerSavedSearches,
+  );
+
+  // NEW CAR INVENTORY
   const storeCars = useNewCarStore((state) => state.cars);
   const deletedCars = useNewCarStore((state) => state.deletedCars);
+
+  // REGISTERED DEALERS
+  const dealers = useDealerAuthStore((state) => state.dealers);
 
   // URL FILTERS
   const search = searchParams.get("search") ?? "";
@@ -164,6 +268,8 @@ function NewCarsPage() {
   )
     ? (availabilityParam as AvailabilityOption)
     : "available";
+
+  const priceMode = searchParams.get("priceMode");
 
   // UPDATE URL FILTERS
   const updateFilter = (key: FilterKey, value: string) => {
@@ -199,6 +305,13 @@ function NewCarsPage() {
           }
 
           updatedParams.delete("model");
+        } else if (key === "minPrice" || key === "maxPrice") {
+          if (cleanValue) {
+            updatedParams.set(key, cleanValue);
+            updatedParams.set("priceMode", "custom");
+          } else {
+            updatedParams.delete(key);
+          }
         } else if (
           !cleanValue ||
           (key === "sort" && cleanValue === "latest") ||
@@ -215,7 +328,7 @@ function NewCarsPage() {
     );
   };
 
-  // MERGE DEMO CARS AND DEALER INVENTORY
+  // MERGE DEMO CARS AND APPROVED DEALER INVENTORY
   const allCars = useMemo(() => {
     const carMap = new Map<string, NewCar>();
 
@@ -223,19 +336,39 @@ function NewCarsPage() {
       carMap.set(car.slug, car);
     });
 
-    // Dealer inventory overrides demo data with the same slug.
-    storeCars.forEach((car) => {
-      carMap.set(car.slug, car);
-    });
+    const dealerMap = new Map(dealers.map((dealer) => [dealer.id, dealer]));
 
     const deletedIds = new Set(deletedCars.map((item) => item.car.id));
-
     const deletedSlugs = new Set(deletedCars.map((item) => item.car.slug));
 
-    return Array.from(carMap.values()).filter(
-      (car) => !deletedIds.has(car.id) && !deletedSlugs.has(car.slug),
-    );
-  }, [storeCars, deletedCars]);
+    storeCars.forEach((car) => {
+      const dealer = dealerMap.get(car.dealerId);
+
+      const isDeleted = deletedIds.has(car.id) || deletedSlugs.has(car.slug);
+
+      const isDealerEligible = dealer
+        ? isDealerEligibleForPublicListings(dealer)
+        : false;
+
+      const isActiveListing = isPublicListing(car);
+
+      if (isDeleted || !isDealerEligible || !isActiveListing) {
+        carMap.delete(car.slug);
+        return;
+      }
+
+      carMap.set(car.slug, {
+        ...car,
+        dealerVerified: true,
+      });
+    });
+
+    return Array.from(carMap.values()).filter((car) => {
+      const isDeleted = deletedIds.has(car.id) || deletedSlugs.has(car.slug);
+
+      return !isDeleted && isPublicListing(car);
+    });
+  }, [storeCars, deletedCars, dealers]);
 
   // DYNAMIC BRAND OPTIONS
   const brands = useMemo(
@@ -312,6 +445,93 @@ function NewCarsPage() {
       .sort((a, b) => a.localeCompare(b));
   }, [allCars, district, city]);
 
+  // NORMALIZE INVALID URL FILTERS
+  useEffect(() => {
+    const invalidKeys: FilterKey[] = [];
+
+    if (brand && !brands.includes(brand)) {
+      invalidKeys.push("brand", "model");
+    } else if (model && !models.includes(model)) {
+      invalidKeys.push("model");
+    }
+
+    if (bodyType && !bodyTypes.includes(bodyType)) {
+      invalidKeys.push("bodyType");
+    }
+
+    if (fuel && !fuelOptions.includes(fuel as FuelType)) {
+      invalidKeys.push("fuel");
+    }
+
+    if (
+      transmission &&
+      !transmissionOptions.includes(transmission as CarTransmission)
+    ) {
+      invalidKeys.push("transmission");
+    }
+
+    if (district && !districts.includes(district)) {
+      invalidKeys.push("district", "location", "city", "area");
+    } else {
+      if (city && !cities.includes(city)) {
+        invalidKeys.push("city", "area");
+      } else if (area && !areas.includes(area)) {
+        invalidKeys.push("area");
+      }
+    }
+
+    if (sortParam && !validSortOptions.includes(sortParam as SortOption)) {
+      invalidKeys.push("sort");
+    }
+
+    if (
+      availabilityParam &&
+      !validAvailabilityOptions.includes(
+        availabilityParam as AvailabilityOption,
+      )
+    ) {
+      invalidKeys.push("availability");
+    }
+
+    if (priceMode && priceMode !== "custom") {
+      invalidKeys.push("priceMode");
+    }
+
+    if (invalidKeys.length === 0) return;
+
+    setSearchParams(
+      (currentParams) => {
+        const updatedParams = new URLSearchParams(currentParams);
+
+        invalidKeys.forEach((key) => {
+          updatedParams.delete(key);
+        });
+
+        return updatedParams;
+      },
+      { replace: true },
+    );
+  }, [
+    brand,
+    model,
+    bodyType,
+    fuel,
+    transmission,
+    district,
+    city,
+    area,
+    sortParam,
+    availabilityParam,
+    priceMode,
+    brands,
+    models,
+    bodyTypes,
+    districts,
+    cities,
+    areas,
+    setSearchParams,
+  ]);
+
   // SELECTED BUDGET
   const selectedBudget = useMemo(() => {
     if (!minPrice && !maxPrice) return "";
@@ -322,6 +542,10 @@ function NewCarsPage() {
 
     return matchingOption?.value ?? "custom";
   }, [minPrice, maxPrice]);
+
+  // CUSTOM PRICE MODE
+  const showCustomPriceInputs =
+    priceMode === "custom" || selectedBudget === "custom";
 
   // CUSTOM PRICE VALIDATION
   const parsedMinPrice = parsePrice(minPrice);
@@ -350,7 +574,6 @@ function NewCarsPage() {
   const filteredCars = useMemo(() => {
     let result = [...allCars];
 
-    // SEARCH
     if (search.trim()) {
       const query = search.trim().toLowerCase();
 
@@ -376,7 +599,6 @@ function NewCarsPage() {
       );
     }
 
-    // VEHICLE FILTERS
     if (brand) {
       result = result.filter((car) => car.brand === brand);
     }
@@ -397,7 +619,6 @@ function NewCarsPage() {
       result = result.filter((car) => car.transmission === transmission);
     }
 
-    // LOCATION FILTERS
     if (district) {
       result = result.filter((car) => getCarDistrict(car) === district);
     }
@@ -410,7 +631,6 @@ function NewCarsPage() {
       result = result.filter((car) => getCarArea(car) === area);
     }
 
-    // PRICE FILTERS
     if (!hasInvalidPriceRange) {
       if (parsedMinPrice !== null && !hasInvalidMinPrice) {
         result = result.filter(
@@ -425,18 +645,24 @@ function NewCarsPage() {
       }
     }
 
-    // AVAILABILITY
     if (availability === "available") {
-      result = result.filter(isCarAvailable);
+      result = result.filter(
+        (car) => getAvailabilityStatus(car) === "available",
+      );
+    } else if (availability === "seller-not-verified") {
+      result = result.filter(
+        (car) => getAvailabilityStatus(car) === "unverified",
+      );
     } else if (availability === "out-of-stock") {
-      result = result.filter((car) => !isCarAvailable(car));
+      result = result.filter(
+        (car) => getAvailabilityStatus(car) === "out-of-stock",
+      );
     }
 
-    // SORTING
     if (sort === "price-low") {
-      result.sort((a, b) => getValidPrice(a.price) - getValidPrice(b.price));
+      result.sort((a, b) => comparePrices(a.price, b.price, "asc"));
     } else if (sort === "price-high") {
-      result.sort((a, b) => getValidPrice(b.price) - getValidPrice(a.price));
+      result.sort((a, b) => comparePrices(a.price, b.price, "desc"));
     } else if (sort === "year") {
       result.sort(
         (a, b) =>
@@ -491,7 +717,6 @@ function NewCarsPage() {
   ]);
 
   const visibleCars = filteredCars.slice(0, visibleCount);
-
   const hasMoreCars = visibleCount < filteredCars.length;
 
   const hasActiveFilters = Boolean(
@@ -506,28 +731,147 @@ function NewCarsPage() {
     area ||
     minPrice ||
     maxPrice ||
+    priceMode === "custom" ||
     sort !== "latest" ||
     availability !== "available",
   );
 
-  // CLEAR FILTERS
+  const activeFilterCount = [
+    search,
+    brand,
+    model,
+    bodyType,
+    fuel,
+    transmission,
+    district,
+    city,
+    area,
+    minPrice || maxPrice ? "price" : "",
+    availability !== "available" ? availability : "",
+    sort !== "latest" ? sort : "",
+  ].filter(Boolean).length;
+
+  // CLEAR MARKETPLACE FILTERS ONLY
   const clearFilters = () => {
-    setCustomPriceMode(false);
-    setSearchParams({}, { replace: true });
+    setSearchParams(
+      (currentParams) => {
+        const updatedParams = new URLSearchParams(currentParams);
+
+        marketplaceFilterKeys.forEach((key) => {
+          updatedParams.delete(key);
+        });
+
+        return updatedParams;
+      },
+      { replace: true },
+    );
+  };
+
+  // SAVE SEARCH
+  const handleSaveSearch = () => {
+    if (!currentCustomer?.id) {
+      toast.error("Please log in as a customer to save your search.");
+      return;
+    }
+
+    if (!hasActiveFilters) {
+      toast.error("Apply at least one filter before saving your search.");
+      return;
+    }
+
+    if (priceError) {
+      toast.error("Please fix the price filters before saving.");
+      return;
+    }
+
+    setSavedSearchName("");
+    setShowSaveSearch(true);
+  };
+
+  // CONFIRM SAVE SEARCH
+  const handleConfirmSaveSearch = () => {
+    if (!currentCustomer?.id) {
+      toast.error("Please log in to save your search.");
+      setShowSaveSearch(false);
+      return;
+    }
+
+    const name = savedSearchName.trim();
+
+    if (!name) {
+      toast.error("Please enter a name for this search.");
+      return;
+    }
+
+    if (name.length > 80) {
+      toast.error("Search name cannot exceed 80 characters.");
+      return;
+    }
+
+    if (priceError) {
+      toast.error("Please fix the price filters before saving.");
+      return;
+    }
+
+    const filters: NewCarSearchFilters = {
+      search,
+      brand,
+      model,
+      bodyType,
+      fuel,
+      transmission,
+      district,
+      city,
+      area,
+      minPrice,
+      maxPrice,
+      sort,
+      availability,
+      priceMode: priceMode ?? "",
+    };
+
+    const existingSearches = getCustomerSavedSearches(currentCustomer.id);
+
+    const duplicate = existingSearches.some(
+      (item) =>
+        item.marketplace === "new" &&
+        JSON.stringify(item.filters) === JSON.stringify(filters),
+    );
+
+    if (duplicate) {
+      toast.error("This search has already been saved.");
+      setShowSaveSearch(false);
+      return;
+    }
+
+    const result = addSavedSearch(currentCustomer.id, {
+      name,
+      marketplace: "new",
+      filters,
+    });
+
+    if (!result) {
+      toast.error("Unable to save this search.");
+      return;
+    }
+
+    toast.success("Search saved successfully!");
+    setShowSaveSearch(false);
+    setSavedSearchName("");
   };
 
   // BUDGET FILTER
   const handleBudgetChange = (value: string) => {
-    if (value === "custom") {
-      setCustomPriceMode(true);
-      return;
-    }
-
-    setCustomPriceMode(false);
-
     setSearchParams(
       (currentParams) => {
         const updatedParams = new URLSearchParams(currentParams);
+
+        if (value === "custom") {
+          updatedParams.set("priceMode", "custom");
+          return updatedParams;
+        }
+
+        updatedParams.delete("priceMode");
 
         if (!value) {
           updatedParams.delete("minPrice");
@@ -562,8 +906,118 @@ function NewCarsPage() {
 
   const labelClass = "mb-2 block text-xs font-semibold text-[var(--muted)]";
 
+  const listingHeading =
+    availability === "out-of-stock"
+      ? "Out of Stock Cars"
+      : availability === "seller-not-verified"
+        ? "Unverified Seller Cars"
+        : availability === "all"
+          ? "All New Cars"
+          : "Available New Cars";
+
   return (
     <div className="min-h-screen overflow-hidden bg-[var(--background)]">
+      {/* SAVE SEARCH MODAL */}
+      <AnimatePresence>
+        {showSaveSearch && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+            onClick={() => setShowSaveSearch(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.96 }}
+              transition={{ duration: 0.2 }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="save-search-title"
+              onClick={(event) => event.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)]/10 text-[var(--accent)]">
+                    <BookmarkPlus size={21} />
+                  </div>
+
+                  <div>
+                    <h3
+                      id="save-search-title"
+                      className="font-heading text-lg font-bold text-[var(--text)]"
+                    >
+                      Save Your Search
+                    </h3>
+
+                    <p className="text-xs text-[var(--muted)]">
+                      Save your current car preferences.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSaveSearch(false)}
+                  aria-label="Close dialog"
+                  className="rounded-lg p-2 text-[var(--muted)] transition hover:bg-[var(--background)] hover:text-[var(--text)]"
+                >
+                  <X size={19} />
+                </button>
+              </div>
+
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  handleConfirmSaveSearch();
+                }}
+                className="mt-6"
+              >
+                <label htmlFor="saved-search-name" className={labelClass}>
+                  Search Name
+                </label>
+
+                <input
+                  id="saved-search-name"
+                  type="text"
+                  autoFocus
+                  maxLength={80}
+                  required
+                  value={savedSearchName}
+                  onChange={(event) => setSavedSearchName(event.target.value)}
+                  placeholder="e.g. Toyota Hybrid in Dhaka"
+                  className={inputClass}
+                />
+
+                <p className="mt-2 text-xs text-[var(--muted)]">
+                  Your current filters will be saved to your customer account.
+                </p>
+
+                <div className="mt-6 flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveSearch(false)}
+                    className="rounded-xl border border-[var(--border)] px-4 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--background)]"
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[#101214] transition hover:opacity-90"
+                  >
+                    <Save size={16} />
+                    Save Search
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* HERO */}
       <section className="relative overflow-hidden bg-[#101214] px-5 py-20 md:py-20">
         <div className="pointer-events-none absolute -right-20 -top-28 h-80 w-80 rounded-full bg-[#B7F36B]/10 blur-[100px]" />
@@ -610,49 +1064,48 @@ function NewCarsPage() {
             delay: 0.15,
             duration: 0.6,
           }}
-          className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-sm md:p-7"
+          className="mb-8 overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-sm"
         >
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent)]/10 text-[var(--accent)]">
-                  <SlidersHorizontal size={18} />
+          {/* FILTER HEADER */}
+          <div className="border-b border-[var(--border)] p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent)]/10 text-[var(--accent)]">
+                    <SlidersHorizontal size={18} />
+                  </div>
+
+                  <h2 className="font-heading text-xl font-bold text-[var(--text)]">
+                    Find Your New Car
+                  </h2>
                 </div>
 
-                <h2 className="font-heading text-xl font-bold text-[var(--text)]">
-                  Find Your New Car
-                </h2>
+                <p className="mt-2 text-sm text-[var(--muted)]">
+                  Find your preferred car using specifications, budget and
+                  location.
+                </p>
               </div>
 
-              <p className="mt-2 text-sm text-[var(--muted)]">
-                Refine your search with vehicle specifications and location.
-              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] px-4 py-2.5 text-xs font-bold text-[var(--muted)] transition hover:border-red-500/40 hover:text-red-500"
+                >
+                  <X size={15} />
+                  Reset Filters
+                </button>
+              )}
             </div>
 
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] px-4 py-2.5 text-xs font-bold text-[var(--muted)] transition hover:border-red-500/40 hover:text-red-500"
-              >
-                <X size={15} />
-                Reset Filters
-              </button>
-            )}
-          </div>
-
-          <form
-            onSubmit={(event) => event.preventDefault()}
-            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-          >
             {/* SEARCH */}
-            <div className="sm:col-span-2">
+            <form onSubmit={(event) => event.preventDefault()} className="mt-5">
               <label htmlFor="new-car-search" className={labelClass}>
                 Search by model or brand
               </label>
 
-              <div className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 transition focus-within:border-[var(--accent)]">
-                <Search size={18} className="text-[var(--muted)]" />
+              <div className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 transition focus-within:border-[var(--accent)]">
+                <Search size={19} className="shrink-0 text-[var(--muted)]" />
 
                 <input
                   id="new-car-search"
@@ -664,335 +1117,372 @@ function NewCarsPage() {
                   className="w-full bg-transparent py-3.5 text-sm text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
                 />
               </div>
-            </div>
+            </form>
 
-            {/* BRAND */}
-            <div>
-              <label htmlFor="new-car-brand" className={labelClass}>
-                Brand
-              </label>
+            {/* MOBILE ADVANCED FILTER TOGGLE */}
+            <button
+              type="button"
+              onClick={() => setShowAdvancedFilters((current) => !current)}
+              aria-expanded={showAdvancedFilters}
+              aria-controls="new-car-advanced-filters"
+              className="mt-4 flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)] lg:hidden"
+            >
+              <span className="flex items-center gap-2">
+                <SlidersHorizontal size={16} />
+                Advanced Filters
+                {activeFilterCount > 0 && (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-bold text-[#101214]">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </span>
 
-              <select
-                id="new-car-brand"
-                value={brand}
-                onChange={(event) => updateFilter("brand", event.target.value)}
-                className={inputClass}
-              >
-                <option value="">All Brands</option>
+              {showAdvancedFilters ? (
+                <ChevronUp size={17} />
+              ) : (
+                <ChevronDown size={17} />
+              )}
+            </button>
+          </div>
 
-                {brands.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {/* ADVANCED FILTERS */}
+          <AnimatePresence initial={false}>
+            <motion.div
+              id="new-car-advanced-filters"
+              initial={false}
+              animate={{
+                opacity: showAdvancedFilters ? 1 : 0,
+                height: showAdvancedFilters ? "auto" : 0,
+              }}
+              transition={{
+                duration: 0.25,
+                ease: "easeInOut",
+              }}
+              className={`overflow-hidden ${
+                showAdvancedFilters ? "block" : "hidden"
+              } lg:!block lg:!h-auto lg:!opacity-100`}
+            >
+              <div className="grid gap-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-4">
+                {/* BRAND */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    Brand
+                  </legend>
 
-            {/* MODEL */}
-            <div>
-              <label htmlFor="new-car-model" className={labelClass}>
-                Model
-              </label>
-
-              <select
-                id="new-car-model"
-                value={model}
-                onChange={(event) => updateFilter("model", event.target.value)}
-                className={inputClass}
-              >
-                <option value="">All Models</option>
-
-                {models.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* BODY TYPE */}
-            <div>
-              <label htmlFor="new-car-body-type" className={labelClass}>
-                Body Type
-              </label>
-
-              <select
-                id="new-car-body-type"
-                value={bodyType}
-                onChange={(event) =>
-                  updateFilter("bodyType", event.target.value)
-                }
-                className={inputClass}
-              >
-                <option value="">All Body Types</option>
-
-                {bodyTypes.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* FUEL */}
-            <div>
-              <label
-                htmlFor="new-car-fuel"
-                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--muted)]"
-              >
-                <Fuel size={14} className="text-[var(--accent)]" />
-                Fuel Type
-              </label>
-
-              <select
-                id="new-car-fuel"
-                value={fuel}
-                onChange={(event) => updateFilter("fuel", event.target.value)}
-                className={inputClass}
-              >
-                <option value="">All Fuel Types</option>
-
-                {fuelOptions.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* TRANSMISSION */}
-            <div>
-              <label
-                htmlFor="new-car-transmission"
-                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--muted)]"
-              >
-                <Settings2 size={14} className="text-[var(--accent)]" />
-                Transmission
-              </label>
-
-              <select
-                id="new-car-transmission"
-                value={transmission}
-                onChange={(event) =>
-                  updateFilter("transmission", event.target.value)
-                }
-                className={inputClass}
-              >
-                <option value="">All Transmissions</option>
-
-                {transmissionOptions.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* DISTRICT */}
-            <div>
-              <label
-                htmlFor="new-car-district"
-                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--muted)]"
-              >
-                <MapPin size={14} className="text-[var(--accent)]" />
-                District
-              </label>
-
-              <select
-                id="new-car-district"
-                value={district}
-                onChange={(event) =>
-                  updateFilter("district", event.target.value)
-                }
-                className={inputClass}
-              >
-                <option value="">All Districts</option>
-
-                {districts.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* CITY */}
-            <div>
-              <label
-                htmlFor="new-car-city"
-                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--muted)]"
-              >
-                <Building2 size={14} className="text-[var(--accent)]" />
-                City
-              </label>
-
-              <select
-                id="new-car-city"
-                value={city}
-                onChange={(event) => updateFilter("city", event.target.value)}
-                disabled={!district || cities.length === 0}
-                className={`${inputClass} disabled:cursor-not-allowed disabled:opacity-50`}
-              >
-                <option value="">All Cities</option>
-
-                {cities.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* AREA */}
-            <div>
-              <label
-                htmlFor="new-car-area"
-                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--muted)]"
-              >
-                <LocateFixed size={14} className="text-[var(--accent)]" />
-                Area
-              </label>
-
-              <select
-                id="new-car-area"
-                value={area}
-                onChange={(event) => updateFilter("area", event.target.value)}
-                disabled={!city || areas.length === 0}
-                className={`${inputClass} disabled:cursor-not-allowed disabled:opacity-50`}
-              >
-                <option value="">All Areas</option>
-
-                {areas.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* BUDGET */}
-            <div>
-              <label htmlFor="new-car-budget" className={labelClass}>
-                Price Range
-              </label>
-
-              <select
-                id="new-car-budget"
-                value={customPriceMode ? "custom" : selectedBudget}
-                onChange={(event) => handleBudgetChange(event.target.value)}
-                className={inputClass}
-              >
-                <option value="">Any Budget</option>
-
-                <option value="custom">Custom Price Range</option>
-
-                {budgetOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* AVAILABILITY */}
-            <div>
-              <label
-                htmlFor="new-car-availability"
-                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--muted)]"
-              >
-                <PackageCheck size={14} className="text-[var(--accent)]" />
-                Availability
-              </label>
-
-              <select
-                id="new-car-availability"
-                value={availability}
-                onChange={(event) =>
-                  updateFilter("availability", event.target.value)
-                }
-                className={inputClass}
-              >
-                <option value="available">Available Now</option>
-                <option value="out-of-stock">Out of Stock</option>
-                <option value="all">All Inventory</option>
-              </select>
-            </div>
-
-            {/* SORT */}
-            <div>
-              <label
-                htmlFor="new-car-sort"
-                className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--muted)]"
-              >
-                <ArrowDownUp size={14} className="text-[var(--accent)]" />
-                Sort By
-              </label>
-
-              <select
-                id="new-car-sort"
-                value={sort}
-                onChange={(event) => updateFilter("sort", event.target.value)}
-                className={inputClass}
-              >
-                <option value="latest">Latest Listings</option>
-                <option value="price-low">Price: Low to High</option>
-                <option value="price-high">Price: High to Low</option>
-                <option value="year">Newest Model Year</option>
-              </select>
-            </div>
-
-            {/* CUSTOM PRICE INPUTS */}
-            {customPriceMode && (
-              <>
-                <div>
-                  <label htmlFor="new-car-min-price" className={labelClass}>
-                    Minimum Price (৳)
-                  </label>
-
-                  <input
-                    id="new-car-min-price"
-                    type="number"
-                    min="0"
-                    step="1"
-                    inputMode="numeric"
-                    value={minPrice}
+                  <select
+                    value={brand}
                     onChange={(event) =>
-                      updateFilter("minPrice", event.target.value)
+                      updateFilter("brand", event.target.value)
                     }
-                    placeholder="e.g. 2000000"
                     className={inputClass}
-                  />
-                </div>
+                  >
+                    <option value="">All Brands</option>
 
-                <div>
-                  <label htmlFor="new-car-max-price" className={labelClass}>
-                    Maximum Price (৳)
-                  </label>
+                    {brands.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </fieldset>
 
-                  <input
-                    id="new-car-max-price"
-                    type="number"
-                    min="0"
-                    step="1"
-                    inputMode="numeric"
-                    value={maxPrice}
+                {/* MODEL */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    Model
+                  </legend>
+
+                  <select
+                    value={model}
                     onChange={(event) =>
-                      updateFilter("maxPrice", event.target.value)
+                      updateFilter("model", event.target.value)
                     }
-                    placeholder="e.g. 5000000"
                     className={inputClass}
-                  />
-                </div>
-              </>
-            )}
-          </form>
+                  >
+                    <option value="">All Models</option>
 
-          {/* PRICE ERROR */}
-          {priceError && (
-            <p className="mt-3 text-xs font-medium text-red-500">
-              {priceError}
-            </p>
-          )}
+                    {models.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </fieldset>
+
+                {/* BODY TYPE */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    Body Type
+                  </legend>
+
+                  <select
+                    value={bodyType}
+                    onChange={(event) =>
+                      updateFilter("bodyType", event.target.value)
+                    }
+                    className={inputClass}
+                  >
+                    <option value="">All Body Types</option>
+
+                    {bodyTypes.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </fieldset>
+
+                {/* FUEL */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    Fuel Type
+                  </legend>
+
+                  <select
+                    value={fuel}
+                    onChange={(event) =>
+                      updateFilter("fuel", event.target.value)
+                    }
+                    className={inputClass}
+                  >
+                    <option value="">All Fuel Types</option>
+
+                    {fuelOptions.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </fieldset>
+
+                {/* TRANSMISSION */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    Transmission
+                  </legend>
+
+                  <select
+                    value={transmission}
+                    onChange={(event) =>
+                      updateFilter("transmission", event.target.value)
+                    }
+                    className={inputClass}
+                  >
+                    <option value="">All Transmissions</option>
+
+                    {transmissionOptions.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </fieldset>
+
+                {/* DISTRICT */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    <span className="flex items-center gap-2">
+                      <MapPin size={14} className="text-[var(--accent)]" />
+                      District
+                    </span>
+                  </legend>
+
+                  <select
+                    value={district}
+                    onChange={(event) =>
+                      updateFilter("district", event.target.value)
+                    }
+                    className={inputClass}
+                  >
+                    <option value="">All Districts</option>
+
+                    {districts.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </fieldset>
+
+                {/* CITY */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    <span className="flex items-center gap-2">
+                      <Building2 size={14} className="text-[var(--accent)]" />
+                      City
+                    </span>
+                  </legend>
+
+                  <select
+                    value={city}
+                    onChange={(event) =>
+                      updateFilter("city", event.target.value)
+                    }
+                    disabled={!district || cities.length === 0}
+                    className={`${inputClass} disabled:cursor-not-allowed disabled:opacity-50`}
+                  >
+                    <option value="">All Cities</option>
+
+                    {cities.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </fieldset>
+
+                {/* AREA */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    <span className="flex items-center gap-2">
+                      <LocateFixed size={14} className="text-[var(--accent)]" />
+                      Area
+                    </span>
+                  </legend>
+
+                  <select
+                    value={area}
+                    onChange={(event) =>
+                      updateFilter("area", event.target.value)
+                    }
+                    disabled={!city || areas.length === 0}
+                    className={`${inputClass} disabled:cursor-not-allowed disabled:opacity-50`}
+                  >
+                    <option value="">All Areas</option>
+
+                    {areas.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </fieldset>
+
+                {/* BUDGET */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    Price Range
+                  </legend>
+
+                  <select
+                    value={showCustomPriceInputs ? "custom" : selectedBudget}
+                    onChange={(event) => handleBudgetChange(event.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="">Any Budget</option>
+                    <option value="custom">Custom Price Range</option>
+
+                    {budgetOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </fieldset>
+
+                {/* AVAILABILITY */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    <span className="flex items-center gap-2">
+                      <PackageCheck
+                        size={14}
+                        className="text-[var(--accent)]"
+                      />
+                      Availability
+                    </span>
+                  </legend>
+
+                  <select
+                    value={availability}
+                    onChange={(event) =>
+                      updateFilter("availability", event.target.value)
+                    }
+                    className={inputClass}
+                  >
+                    <option value="available">Available Now</option>
+                    <option value="seller-not-verified">
+                      Seller Not Verified
+                    </option>
+                    <option value="out-of-stock">Out of Stock</option>
+                    <option value="all">All Inventory</option>
+                  </select>
+                </fieldset>
+
+                {/* SORT */}
+                <fieldset className="min-w-0">
+                  <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                    <span className="flex items-center gap-2">
+                      <ArrowDownUp size={14} className="text-[var(--accent)]" />
+                      Sort By
+                    </span>
+                  </legend>
+
+                  <select
+                    value={sort}
+                    onChange={(event) =>
+                      updateFilter("sort", event.target.value)
+                    }
+                    className={inputClass}
+                  >
+                    <option value="latest">Latest Listings</option>
+                    <option value="price-low">Price: Low to High</option>
+                    <option value="price-high">Price: High to Low</option>
+                    <option value="year">Newest Model Year</option>
+                  </select>
+                </fieldset>
+
+                {/* CUSTOM PRICE INPUTS */}
+                {showCustomPriceInputs && (
+                  <>
+                    <fieldset className="min-w-0">
+                      <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                        Minimum Price (৳)
+                      </legend>
+
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        inputMode="numeric"
+                        value={minPrice}
+                        onChange={(event) =>
+                          updateFilter("minPrice", event.target.value)
+                        }
+                        placeholder="e.g. 2000000"
+                        className={inputClass}
+                      />
+                    </fieldset>
+
+                    <fieldset className="min-w-0">
+                      <legend className="mb-2 text-xs font-bold text-[var(--muted)]">
+                        Maximum Price (৳)
+                      </legend>
+
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        inputMode="numeric"
+                        value={maxPrice}
+                        onChange={(event) =>
+                          updateFilter("maxPrice", event.target.value)
+                        }
+                        placeholder="e.g. 5000000"
+                        className={inputClass}
+                      />
+                    </fieldset>
+                  </>
+                )}
+              </div>
+
+              {/* PRICE ERROR */}
+              {priceError && (
+                <p className="px-5 pb-5 text-xs font-medium text-red-500 sm:px-6">
+                  {priceError}
+                </p>
+              )}
+            </motion.div>
+          </AnimatePresence>
         </motion.div>
 
         {/* LISTING HEADER */}
@@ -1004,11 +1494,7 @@ function NewCarsPage() {
             </p>
 
             <h2 className="mt-2 font-heading text-2xl font-extrabold text-[var(--text)] md:text-3xl">
-              {availability === "out-of-stock"
-                ? "Out of Stock Cars"
-                : availability === "all"
-                  ? "All New Cars"
-                  : "Available New Cars"}
+              {listingHeading}
             </h2>
 
             <p className="mt-2 text-sm text-[var(--muted)]">
@@ -1017,8 +1503,19 @@ function NewCarsPage() {
             </p>
           </div>
 
-          {/* VIEW TOGGLE */}
-          <div className="flex items-center justify-between gap-3 sm:justify-end">
+          {/* SAVE SEARCH + VIEW TOGGLE */}
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+            <button
+              type="button"
+              onClick={handleSaveSearch}
+              disabled={!hasActiveFilters}
+              className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-bold text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <BookmarkPlus size={16} />
+              <span className="hidden sm:inline">Save Search</span>
+              <span className="sm:hidden">Save</span>
+            </button>
+
             {hasActiveFilters && (
               <button
                 type="button"

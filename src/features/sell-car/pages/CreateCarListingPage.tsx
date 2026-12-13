@@ -1,11 +1,16 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, CarFront, ImagePlus, Plus, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
 import { useUsedCarStore } from "../../../store/usedCarStore";
-import type { CarCondition, UsedCar } from "../../../types/usedCar";
+import type {
+  UsedCar,
+  UsedCarCondition,
+  UsedCarFuel,
+  UsedCarTransmission,
+} from "../../../types/usedCar";
 
 const currentYear = new Date().getFullYear();
 
@@ -13,6 +18,9 @@ const inputClass =
   "w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)]";
 
 const labelClass = "mb-2 block text-sm font-medium text-[var(--text)]";
+
+const MAX_IMAGES = 5;
+const MAX_DESCRIPTION_LENGTH = 3000;
 
 export default function CreateCarListingPage() {
   const navigate = useNavigate();
@@ -23,6 +31,7 @@ export default function CreateCarListingPage() {
 
   const addCar = useUsedCarStore((state) => state.addCar);
 
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [images, setImages] = useState<string[]>([""]);
   const [features, setFeatures] = useState<string[]>([]);
   const [featureInput, setFeatureInput] = useState("");
@@ -36,9 +45,9 @@ export default function CreateCarListingPage() {
     price: "",
     negotiable: true,
     mileage: "",
-    condition: "good" as CarCondition,
-    fuel: "Petrol",
-    transmission: "Automatic",
+    condition: "Good" as UsedCarCondition,
+    fuel: "Petrol" as UsedCarFuel,
+    transmission: "Automatic" as UsedCarTransmission,
     engineCC: "",
     bodyType: "Sedan",
     exteriorColor: "",
@@ -65,7 +74,7 @@ export default function CreateCarListingPage() {
   };
 
   const addImageField = () => {
-    if (images.length >= 5) {
+    if (images.length >= MAX_IMAGES) {
       toast.error("You can add up to 5 image URLs.");
       return;
     }
@@ -82,7 +91,9 @@ export default function CreateCarListingPage() {
 
     if (!value) return;
 
-    if (features.includes(value)) {
+    if (
+      features.some((feature) => feature.toLowerCase() === value.toLowerCase())
+    ) {
       toast.error("This feature is already added.");
       return;
     }
@@ -95,14 +106,22 @@ export default function CreateCarListingPage() {
     setFeatures((previous) => previous.filter((item) => item !== feature));
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (!currentCustomer) {
+    if (isSubmitting) return;
+
+    // Always validate the latest authenticated customer.
+    const authState = useCustomerAuthStore.getState();
+    const authenticatedCustomer = authState.currentCustomer;
+
+    if (!authState.isAuthenticated() || !authenticatedCustomer) {
       toast.error("Please login to post your car.");
+
       navigate("/customer/login", {
         state: { from: "/sell-car/create" },
       });
+
       return;
     }
 
@@ -124,13 +143,6 @@ export default function CreateCarListingPage() {
       return;
     }
 
-    const validImages = images.map((image) => image.trim()).filter(Boolean);
-
-    if (validImages.length === 0) {
-      toast.error("Please add at least one car image URL.");
-      return;
-    }
-
     const manufacturingYear = Number(form.manufacturingYear);
     const registrationYear = Number(form.registrationYear);
     const price = Number(form.price);
@@ -139,6 +151,8 @@ export default function CreateCarListingPage() {
     const ownership = Number(form.ownership);
 
     if (
+      !Number.isInteger(manufacturingYear) ||
+      !Number.isInteger(registrationYear) ||
       manufacturingYear < 1980 ||
       manufacturingYear > currentYear ||
       registrationYear < manufacturingYear ||
@@ -148,39 +162,69 @@ export default function CreateCarListingPage() {
       return;
     }
 
-    if (price <= 0 || mileage < 0 || engineCC <= 0 || ownership < 1) {
+    if (
+      !Number.isFinite(price) ||
+      price <= 0 ||
+      !Number.isFinite(mileage) ||
+      mileage < 0 ||
+      !Number.isFinite(engineCC) ||
+      engineCC <= 0 ||
+      !Number.isInteger(ownership) ||
+      ownership < 1
+    ) {
       toast.error("Please enter valid car specifications.");
       return;
     }
 
-    if (
-      validImages.some((image) => {
-        try {
-          const url = new URL(image);
-          return !["http:", "https:"].includes(url.protocol);
-        } catch {
-          return true;
-        }
-      })
-    ) {
+    const validImages = images.map((image) => image.trim()).filter(Boolean);
+
+    if (validImages.length === 0) {
+      toast.error("Please add at least one car image URL.");
+      return;
+    }
+
+    if (validImages.length > MAX_IMAGES) {
+      toast.error("You can add up to 5 images.");
+      return;
+    }
+
+    const hasInvalidImage = validImages.some((image) => {
+      try {
+        const url = new URL(image);
+        return !["http:", "https:"].includes(url.protocol);
+      } catch {
+        return true;
+      }
+    });
+
+    if (hasInvalidImage) {
       toast.error("Please enter valid image URLs.");
       return;
     }
 
-    const slug =
-      `${form.brand}-${form.model}-${manufacturingYear}-${Date.now()}`
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)/g, "");
+    if (form.description.trim().length > MAX_DESCRIPTION_LENGTH) {
+      toast.error("Description cannot exceed 3000 characters.");
+      return;
+    }
+
+    const brand = form.brand.trim();
+    const model = form.model.trim();
+    const variant = form.variant.trim();
+    const location = form.location.trim();
+    const address = form.address.trim();
+
+    const slug = `${brand}-${model}-${manufacturingYear}-${Date.now()}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "");
 
     const newCar: UsedCar = {
-      id: `used-${Date.now()}`,
+      id: `used-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       slug,
-      brand: form.brand.trim(),
-      model: form.model.trim(),
-      variant: form.variant.trim(),
-      title:
-        `${manufacturingYear} ${form.brand.trim()} ${form.model.trim()} ${form.variant.trim()}`.trim(),
+      brand,
+      model,
+      variant,
+      title: `${manufacturingYear} ${brand} ${model} ${variant}`.trim(),
       manufacturingYear,
       registrationYear,
       price,
@@ -196,24 +240,50 @@ export default function CreateCarListingPage() {
       description: form.description.trim(),
       features,
       images: validImages,
-      location: form.location,
-      address: form.address.trim(),
+      location,
+      address,
       sellerType: "individual",
-      sellerId: currentCustomer.id,
-      sellerName: currentCustomer.fullName,
+      sellerId: authenticatedCustomer.id,
+      sellerName: authenticatedCustomer.fullName,
       sellerVerified: false,
-      phone: currentCustomer.phone,
+      phone: authenticatedCustomer.phone,
       ownership,
       accidentHistory: form.accidentHistory,
       registrationStatus: form.registrationStatus,
-      status: "approved",
+      status: "available",
       createdAt: new Date().toISOString(),
     };
 
-    addCar(newCar);
+    setIsSubmitting(true);
 
-    toast.success("Your car listing has been created!");
-    navigate("/account");
+    try {
+      addCar(newCar);
+
+      // The store method returns void, so verify the persisted state.
+      const createdCar = useUsedCarStore.getState().getCarById(newCar.id);
+
+      if (
+        !createdCar ||
+        createdCar.id !== newCar.id ||
+        createdCar.sellerId !== authenticatedCustomer.id ||
+        createdCar.slug !== newCar.slug
+      ) {
+        toast.error(
+          "Unable to publish your listing. Please check your account and try again.",
+        );
+        return;
+      }
+
+      toast.success("Your car listing has been created!");
+
+      navigate("/account/my-listings", {
+        replace: true,
+      });
+    } catch {
+      toast.error("Something went wrong while creating your listing.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -256,7 +326,7 @@ export default function CreateCarListingPage() {
                   className={inputClass}
                   placeholder="e.g. Toyota"
                   value={form.brand}
-                  onChange={(e) => updateField("brand", e.target.value)}
+                  onChange={(event) => updateField("brand", event.target.value)}
                   required
                 />
               </div>
@@ -267,7 +337,7 @@ export default function CreateCarListingPage() {
                   className={inputClass}
                   placeholder="e.g. Corolla Axio"
                   value={form.model}
-                  onChange={(e) => updateField("model", e.target.value)}
+                  onChange={(event) => updateField("model", event.target.value)}
                   required
                 />
               </div>
@@ -278,7 +348,9 @@ export default function CreateCarListingPage() {
                   className={inputClass}
                   placeholder="e.g. G Package"
                   value={form.variant}
-                  onChange={(e) => updateField("variant", e.target.value)}
+                  onChange={(event) =>
+                    updateField("variant", event.target.value)
+                  }
                 />
               </div>
 
@@ -288,11 +360,12 @@ export default function CreateCarListingPage() {
                   type="number"
                   min="1980"
                   max={currentYear}
+                  step="1"
                   className={inputClass}
                   placeholder="e.g. 2018"
                   value={form.manufacturingYear}
-                  onChange={(e) =>
-                    updateField("manufacturingYear", e.target.value)
+                  onChange={(event) =>
+                    updateField("manufacturingYear", event.target.value)
                   }
                   required
                 />
@@ -304,11 +377,12 @@ export default function CreateCarListingPage() {
                   type="number"
                   min="1980"
                   max={currentYear}
+                  step="1"
                   className={inputClass}
                   placeholder="e.g. 2019"
                   value={form.registrationYear}
-                  onChange={(e) =>
-                    updateField("registrationYear", e.target.value)
+                  onChange={(event) =>
+                    updateField("registrationYear", event.target.value)
                   }
                   required
                 />
@@ -319,7 +393,9 @@ export default function CreateCarListingPage() {
                 <select
                   className={inputClass}
                   value={form.bodyType}
-                  onChange={(e) => updateField("bodyType", e.target.value)}
+                  onChange={(event) =>
+                    updateField("bodyType", event.target.value)
+                  }
                 >
                   {[
                     "Sedan",
@@ -331,7 +407,9 @@ export default function CreateCarListingPage() {
                     "Pickup",
                     "Other",
                   ].map((item) => (
-                    <option key={item}>{item}</option>
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -350,10 +428,11 @@ export default function CreateCarListingPage() {
                 <input
                   type="number"
                   min="1"
+                  step="1"
                   className={inputClass}
                   placeholder="e.g. 1850000"
                   value={form.price}
-                  onChange={(e) => updateField("price", e.target.value)}
+                  onChange={(event) => updateField("price", event.target.value)}
                   required
                 />
               </div>
@@ -363,10 +442,13 @@ export default function CreateCarListingPage() {
                 <input
                   type="number"
                   min="0"
+                  step="1"
                   className={inputClass}
                   placeholder="e.g. 65000"
                   value={form.mileage}
-                  onChange={(e) => updateField("mileage", e.target.value)}
+                  onChange={(event) =>
+                    updateField("mileage", event.target.value)
+                  }
                   required
                 />
               </div>
@@ -376,11 +458,16 @@ export default function CreateCarListingPage() {
                 <select
                   className={inputClass}
                   value={form.condition}
-                  onChange={(e) => updateField("condition", e.target.value)}
+                  onChange={(event) =>
+                    updateField(
+                      "condition",
+                      event.target.value as UsedCarCondition,
+                    )
+                  }
                 >
-                  <option value="excellent">Excellent</option>
-                  <option value="good">Good</option>
-                  <option value="fair">Fair</option>
+                  <option value="Excellent">Excellent</option>
+                  <option value="Good">Good</option>
+                  <option value="Fair">Fair</option>
                 </select>
               </div>
 
@@ -389,9 +476,12 @@ export default function CreateCarListingPage() {
                 <input
                   type="number"
                   min="1"
+                  step="1"
                   className={inputClass}
                   value={form.ownership}
-                  onChange={(e) => updateField("ownership", e.target.value)}
+                  onChange={(event) =>
+                    updateField("ownership", event.target.value)
+                  }
                 />
               </div>
 
@@ -400,8 +490,8 @@ export default function CreateCarListingPage() {
                   <input
                     type="checkbox"
                     checked={form.negotiable}
-                    onChange={(e) =>
-                      updateField("negotiable", e.target.checked)
+                    onChange={(event) =>
+                      updateField("negotiable", event.target.checked)
                     }
                     className="h-4 w-4 accent-[var(--accent)]"
                   />
@@ -423,11 +513,15 @@ export default function CreateCarListingPage() {
                 <select
                   className={inputClass}
                   value={form.fuel}
-                  onChange={(e) => updateField("fuel", e.target.value)}
+                  onChange={(event) =>
+                    updateField("fuel", event.target.value as UsedCarFuel)
+                  }
                 >
-                  {["Petrol", "Diesel", "Hybrid", "CNG", "Electric", "LPG"].map(
+                  {["Petrol", "Diesel", "Hybrid", "Electric", "CNG"].map(
                     (item) => (
-                      <option key={item}>{item}</option>
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
                     ),
                   )}
                 </select>
@@ -438,11 +532,15 @@ export default function CreateCarListingPage() {
                 <select
                   className={inputClass}
                   value={form.transmission}
-                  onChange={(e) => updateField("transmission", e.target.value)}
+                  onChange={(event) =>
+                    updateField(
+                      "transmission",
+                      event.target.value as UsedCarTransmission,
+                    )
+                  }
                 >
-                  <option>Automatic</option>
-                  <option>Manual</option>
-                  <option>CVT</option>
+                  <option value="Automatic">Automatic</option>
+                  <option value="Manual">Manual</option>
                 </select>
               </div>
 
@@ -451,10 +549,13 @@ export default function CreateCarListingPage() {
                 <input
                   type="number"
                   min="1"
+                  step="1"
                   className={inputClass}
                   placeholder="e.g. 1500"
                   value={form.engineCC}
-                  onChange={(e) => updateField("engineCC", e.target.value)}
+                  onChange={(event) =>
+                    updateField("engineCC", event.target.value)
+                  }
                   required
                 />
               </div>
@@ -465,7 +566,9 @@ export default function CreateCarListingPage() {
                   className={inputClass}
                   placeholder="e.g. Pearl White"
                   value={form.exteriorColor}
-                  onChange={(e) => updateField("exteriorColor", e.target.value)}
+                  onChange={(event) =>
+                    updateField("exteriorColor", event.target.value)
+                  }
                   required
                 />
               </div>
@@ -476,7 +579,9 @@ export default function CreateCarListingPage() {
                   className={inputClass}
                   placeholder="e.g. Black"
                   value={form.interiorColor}
-                  onChange={(e) => updateField("interiorColor", e.target.value)}
+                  onChange={(event) =>
+                    updateField("interiorColor", event.target.value)
+                  }
                 />
               </div>
 
@@ -485,13 +590,13 @@ export default function CreateCarListingPage() {
                 <select
                   className={inputClass}
                   value={form.registrationStatus}
-                  onChange={(e) =>
-                    updateField("registrationStatus", e.target.value)
+                  onChange={(event) =>
+                    updateField("registrationStatus", event.target.value)
                   }
                 >
-                  <option>Registered</option>
-                  <option>Not Registered</option>
-                  <option>Reconditioned</option>
+                  <option value="Registered">Registered</option>
+                  <option value="Not Registered">Not Registered</option>
+                  <option value="Reconditioned">Reconditioned</option>
                 </select>
               </div>
 
@@ -500,8 +605,8 @@ export default function CreateCarListingPage() {
                   <input
                     type="checkbox"
                     checked={form.accidentHistory}
-                    onChange={(e) =>
-                      updateField("accidentHistory", e.target.checked)
+                    onChange={(event) =>
+                      updateField("accidentHistory", event.target.checked)
                     }
                     className="h-4 w-4 accent-[var(--accent)]"
                   />
@@ -534,7 +639,7 @@ export default function CreateCarListingPage() {
                     className={inputClass}
                     placeholder="https://example.com/car-image.jpg"
                     value={image}
-                    onChange={(e) => updateImage(index, e.target.value)}
+                    onChange={(event) => updateImage(index, event.target.value)}
                   />
 
                   {images.length > 1 && (
@@ -551,7 +656,7 @@ export default function CreateCarListingPage() {
               ))}
             </div>
 
-            {images.length < 5 && (
+            {images.length < MAX_IMAGES && (
               <button
                 type="button"
                 onClick={addImageField}
@@ -576,10 +681,10 @@ export default function CreateCarListingPage() {
                 className={inputClass}
                 placeholder="e.g. Sunroof, ABS, Reverse Camera"
                 value={featureInput}
-                onChange={(e) => setFeatureInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
+                onChange={(event) => setFeatureInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
                     addFeature();
                   }
                 }}
@@ -589,6 +694,7 @@ export default function CreateCarListingPage() {
                 type="button"
                 onClick={addFeature}
                 className="rounded-xl bg-[var(--accent)] px-4 text-[var(--accent-foreground)]"
+                aria-label="Add feature"
               >
                 <Plus size={20} />
               </button>
@@ -616,11 +722,18 @@ export default function CreateCarListingPage() {
             <label className={labelClass}>Description</label>
             <textarea
               rows={5}
+              maxLength={MAX_DESCRIPTION_LENGTH}
               className={inputClass}
               placeholder="Tell buyers about your car, its condition, maintenance history and other details..."
               value={form.description}
-              onChange={(e) => updateField("description", e.target.value)}
+              onChange={(event) =>
+                updateField("description", event.target.value)
+              }
             />
+
+            <p className="mt-2 text-right text-xs text-[var(--muted)]">
+              {form.description.length}/{MAX_DESCRIPTION_LENGTH}
+            </p>
           </section>
 
           {/* Location */}
@@ -635,7 +748,9 @@ export default function CreateCarListingPage() {
                 <select
                   className={inputClass}
                   value={form.location}
-                  onChange={(e) => updateField("location", e.target.value)}
+                  onChange={(event) =>
+                    updateField("location", event.target.value)
+                  }
                   required
                 >
                   <option value="">Select location</option>
@@ -653,7 +768,9 @@ export default function CreateCarListingPage() {
                     "Mymensingh",
                     "Other",
                   ].map((item) => (
-                    <option key={item}>{item}</option>
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -664,7 +781,9 @@ export default function CreateCarListingPage() {
                   className={inputClass}
                   placeholder="Area, road, or nearby landmark"
                   value={form.address}
-                  onChange={(e) => updateField("address", e.target.value)}
+                  onChange={(event) =>
+                    updateField("address", event.target.value)
+                  }
                   required
                 />
               </div>
@@ -699,20 +818,23 @@ export default function CreateCarListingPage() {
             </div>
           </section>
 
+          {/* Actions */}
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={() => navigate("/sell-car")}
-              className="rounded-xl border border-[var(--border)] px-7 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+              className="rounded-xl border border-[var(--border)] px-7 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               Cancel
             </button>
 
             <button
               type="submit"
-              className="rounded-xl bg-[var(--accent)] px-8 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
+              disabled={isSubmitting}
+              className="rounded-xl bg-[var(--accent)] px-8 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Publish Car Listing
+              {isSubmitting ? "Publishing..." : "Publish Car Listing"}
             </button>
           </div>
 
