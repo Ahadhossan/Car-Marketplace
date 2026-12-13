@@ -2,8 +2,13 @@ import { useMemo } from "react";
 import { ArrowRight, CarFront, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { newCars } from "../../../data/newCars";
-import { usedCars } from "../../../data/usedCars";
+import { newCars as demoNewCars } from "../../../data/newCars";
+import { usedCars as demoUsedCars } from "../../../data/usedCars";
+
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
 
 import { useNewCarStore } from "../../../store/newCarStore";
 import { useUsedCarStore } from "../../../store/usedCarStore";
@@ -26,37 +31,61 @@ function PopularBrands() {
   const storeUsedCars = useUsedCarStore((state) => state.cars);
   const deletedUsedCars = useUsedCarStore((state) => state.deletedCars);
 
-  const popularBrands = useMemo(() => {
-    // Deleted car IDs.
+  const dealers = useDealerAuthStore((state) => state.dealers);
+
+  const popularBrands = useMemo<BrandSummary[]>(() => {
+    // Deleted New Car IDs and slugs.
     const deletedNewCarIds = new Set(deletedNewCars.map((item) => item.car.id));
 
+    const deletedNewCarSlugs = new Set(
+      deletedNewCars.map((item) => item.car.slug),
+    );
+
+    // Deleted Used Car IDs and slugs.
     const deletedUsedCarIds = new Set(
       deletedUsedCars.map((item) => item.car.id),
+    );
+
+    const deletedUsedCarSlugs = new Set(
+      deletedUsedCars.map((item) => item.car.slug),
     );
 
     // Merge New Cars: Store overrides demo data by slug.
     const newCarMap = new Map<string, NewCar>();
 
-    newCars.forEach((car) => {
-      newCarMap.set(car.slug, car);
+    demoNewCars.forEach((car) => {
+      if (car.slug) {
+        newCarMap.set(car.slug, car);
+      }
     });
 
     storeNewCars.forEach((car) => {
-      newCarMap.set(car.slug, car);
+      if (car.slug) {
+        newCarMap.set(car.slug, car);
+      }
     });
 
     // Merge Used Cars: Store overrides demo data by slug.
     const usedCarMap = new Map<string, UsedCar>();
 
-    usedCars.forEach((car) => {
-      usedCarMap.set(car.slug, car);
+    demoUsedCars.forEach((car) => {
+      if (car.slug) {
+        usedCarMap.set(car.slug, car);
+      }
     });
 
     storeUsedCars.forEach((car) => {
-      usedCarMap.set(car.slug, car);
+      if (car.slug) {
+        usedCarMap.set(car.slug, car);
+      }
     });
 
-    // Aggregate brands from both marketplaces.
+    // Identify registered New Car inventory.
+    const registeredNewCarIds = new Set(storeNewCars.map((car) => car.id));
+
+    const registeredNewCarSlugs = new Set(storeNewCars.map((car) => car.slug));
+
+    // Aggregate available brands.
     const brandMap = new Map<
       string,
       {
@@ -66,14 +95,12 @@ function PopularBrands() {
       }
     >();
 
-    const getBrandKey = (brand: string) => brand.trim().toLowerCase();
-
     const addBrand = (brand: string, type: "new" | "used") => {
       const name = brand.trim();
 
       if (!name) return;
 
-      const key = getBrandKey(name);
+      const key = name.toLowerCase();
       const existing = brandMap.get(key);
 
       if (existing) {
@@ -82,6 +109,7 @@ function PopularBrands() {
         } else {
           existing.usedCount += 1;
         }
+
         return;
       }
 
@@ -92,24 +120,49 @@ function PopularBrands() {
       });
     };
 
-    // Count available New Cars.
-    Array.from(newCarMap.values())
-      .filter(
-        (car) =>
-          car.status === "available" &&
-          car.stock > 0 &&
-          !deletedNewCarIds.has(car.id),
-      )
-      .forEach((car) => addBrand(car.brand, "new"));
+    // Count publicly eligible New Cars.
+    newCarMap.forEach((car) => {
+      if (
+        deletedNewCarIds.has(car.id) ||
+        deletedNewCarSlugs.has(car.slug) ||
+        car.status !== "available" ||
+        !Number.isFinite(car.stock) ||
+        car.stock <= 0
+      ) {
+        return;
+      }
 
-    // Count available Used Cars.
-    Array.from(usedCarMap.values())
-      .filter(
-        (car) => car.status === "available" && !deletedUsedCarIds.has(car.id),
-      )
-      .forEach((car) => addBrand(car.brand, "used"));
+      // Registered inventory must belong to an eligible dealer.
+      const isRegisteredInventory =
+        registeredNewCarIds.has(car.id) || registeredNewCarSlugs.has(car.slug);
 
-    // Sort by total available vehicles and show top 6.
+      if (isRegisteredInventory) {
+        if (!car.dealerId) return;
+
+        const dealer = dealers.find((item) => item.id === car.dealerId);
+
+        if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
+          return;
+        }
+      }
+
+      addBrand(car.brand, "new");
+    });
+
+    // Count publicly available Used Cars.
+    usedCarMap.forEach((car) => {
+      if (
+        deletedUsedCarIds.has(car.id) ||
+        deletedUsedCarSlugs.has(car.slug) ||
+        car.status !== "available"
+      ) {
+        return;
+      }
+
+      addBrand(car.brand, "used");
+    });
+
+    // Sort by total inventory and return top 6.
     return Array.from(brandMap.values())
       .map((brand): BrandSummary => {
         const totalCount = brand.newCount + brand.usedCount;
@@ -124,7 +177,7 @@ function PopularBrands() {
         (a, b) => b.totalCount - a.totalCount || a.name.localeCompare(b.name),
       )
       .slice(0, 6);
-  }, [storeNewCars, deletedNewCars, storeUsedCars, deletedUsedCars]);
+  }, [storeNewCars, deletedNewCars, storeUsedCars, deletedUsedCars, dealers]);
 
   return (
     <section className="relative isolate overflow-hidden border-y border-[var(--border)] bg-[var(--surface)] px-5 py-20 lg:px-8">
@@ -165,7 +218,7 @@ function PopularBrands() {
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
             {popularBrands.map((brand) => (
               <div
-                key={brand.name}
+                key={brand.name.toLowerCase()}
                 className="group relative flex flex-col items-center overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--background)] px-4 py-7 text-center transition-all duration-300 hover:-translate-y-1 hover:border-[var(--accent)]/50 hover:shadow-xl hover:shadow-black/5"
               >
                 {/* Hover Glow */}
@@ -175,7 +228,7 @@ function PopularBrands() {
                 />
 
                 {/* Brand Icon */}
-                <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition-all duration-300 group-hover:border-[var(--accent)]/30 group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-foreground)]">
+                <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition-all duration-300 group-hover:border-[var(--accent)]/30 group-hover:bg-[var(--accent)]">
                   <span className="font-heading text-3xl font-extrabold text-[var(--text)] transition-colors group-hover:text-[var(--accent-foreground)]">
                     {brand.logo}
                   </span>

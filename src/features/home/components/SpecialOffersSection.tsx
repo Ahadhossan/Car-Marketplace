@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
@@ -15,6 +16,10 @@ import {
 import { newCars as demoNewCars } from "../../../data/newCars";
 import { usedCars as demoUsedCars } from "../../../data/usedCars";
 
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
 import { useNewCarStore } from "../../../store/newCarStore";
 import { useUsedCarStore } from "../../../store/usedCarStore";
 import { usePromotionStore } from "../../../store/promotionStore";
@@ -23,17 +28,16 @@ import type { NewCar } from "../../../types/newCar";
 import type { UsedCar } from "../../../types/usedCar";
 import type { Promotion } from "../../../store/promotionStore";
 
-const getTodayDate = () => {
+const getTodayDate = (): string => {
   const today = new Date();
 
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 };
 
 /**
- * Validate YYYY-MM-DD dates strictly.
- * Prevents invalid or impossible dates from appearing in promotions.
+ * Strict YYYY-MM-DD validation.
  */
-const isValidDate = (value?: string) => {
+const isValidDate = (value?: string): boolean => {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
   }
@@ -48,7 +52,7 @@ const isValidDate = (value?: string) => {
   );
 };
 
-const isPromotionDateValid = (promotion: Promotion, today: string) => {
+const isPromotionDateValid = (promotion: Promotion, today: string): boolean => {
   if (!isValidDate(promotion.startDate) || !isValidDate(promotion.endDate)) {
     return false;
   }
@@ -60,49 +64,89 @@ const isPromotionDateValid = (promotion: Promotion, today: string) => {
   return promotion.startDate <= today && promotion.endDate >= today;
 };
 
-const formatPrice = (price?: number) => {
-  if (price === undefined || !Number.isFinite(price)) return null;
+const isPositiveFiniteNumber = (value: number | undefined): value is number => {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+};
+
+const formatPrice = (price?: number): string | null => {
+  if (!isPositiveFiniteNumber(price)) return null;
 
   return `৳ ${price.toLocaleString("en-BD")}`;
 };
 
-const formatDate = (date: string) =>
+const formatDate = (date: string): string =>
   new Date(`${date}T00:00:00`).toLocaleDateString("en-BD", {
     day: "2-digit",
     month: "short",
     year: "numeric",
   });
 
-const getDiscountInfo = (promotion: {
-  type: string;
-  discountType?: "percentage" | "amount";
-  discountValue?: number;
-  discountPercentage?: number;
-}) => {
+interface DiscountInfo {
+  label: string;
+  type: "percentage" | "amount";
+}
+
+/**
+ * Validate discount information before displaying it.
+ */
+const getDiscountInfo = (promotion: Promotion): DiscountInfo | null => {
   if (promotion.type !== "discount") return null;
 
   const value = promotion.discountValue ?? promotion.discountPercentage;
 
-  if (value === undefined || !Number.isFinite(value)) return null;
+  if (!isPositiveFiniteNumber(value)) return null;
 
   const discountType =
     promotion.discountType ??
     (promotion.discountPercentage !== undefined ? "percentage" : "amount");
 
   if (discountType === "percentage") {
+    if (value > 100) return null;
+
     return {
       label: `${value}% OFF`,
       type: "percentage",
     };
   }
 
-  return {
-    label: `${formatPrice(value)} OFF`,
-    type: "amount",
-  };
+  if (discountType === "amount") {
+    const formattedPrice = formatPrice(value);
+
+    if (!formattedPrice) return null;
+
+    return {
+      label: `${formattedPrice} OFF`,
+      type: "amount",
+    };
+  }
+
+  return null;
 };
 
-const getOfferTypeLabel = (type: string) => {
+const isPromotionContentValid = (promotion: Promotion): boolean => {
+  if (promotion.type === "discount") {
+    return getDiscountInfo(promotion) !== null;
+  }
+
+  if (promotion.type === "special-price") {
+    if (!isPositiveFiniteNumber(promotion.offerPrice)) {
+      return false;
+    }
+
+    if (promotion.originalPrice !== undefined) {
+      if (
+        !isPositiveFiniteNumber(promotion.originalPrice) ||
+        promotion.offerPrice >= promotion.originalPrice
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
+
+const getOfferTypeLabel = (type: string): string => {
   const labels: Record<string, string> = {
     discount: "DISCOUNT OFFER",
     "special-price": "SPECIAL PRICE",
@@ -125,48 +169,40 @@ type RelatedVehicle =
       slug: string;
     };
 
+interface VehicleMaps {
+  newCarsBySlug: Map<string, NewCar>;
+  newCarsById: Map<string, NewCar>;
+  usedCarsBySlug: Map<string, UsedCar>;
+  usedCarsById: Map<string, UsedCar>;
+}
+
 /**
- * Resolve and validate the vehicle attached to a promotion.
+ * Resolve a promotion's related vehicle.
  *
- * Store records override demo records.
- * Deleted vehicles are never eligible.
+ * null      = general promotion without a vehicle.
+ * undefined = invalid or unavailable vehicle reference.
+ * object    = valid public vehicle.
  */
 const getRelatedVehicle = (
   promotion: Promotion,
-  newCarMap: Map<string, NewCar>,
-  usedCarMap: Map<string, UsedCar>,
-  deletedNewCarIds: Set<string>,
-  deletedUsedCarIds: Set<string>,
+  vehicleMaps: VehicleMaps,
 ): RelatedVehicle | null | undefined => {
   const hasVehicleReference = Boolean(
     promotion.carType || promotion.carId || promotion.carSlug,
   );
 
-  // General promotion without a related vehicle.
   if (!hasVehicleReference) return null;
 
-  // Vehicle promotions must have a valid type and slug.
   if (!promotion.carType || !promotion.carSlug) {
     return undefined;
   }
 
   if (promotion.carType === "new") {
     const car = promotion.carId
-      ? Array.from(newCarMap.values()).find(
-          (item) => item.id === promotion.carId,
-        )
-      : Array.from(newCarMap.values()).find(
-          (item) => item.slug === promotion.carSlug,
-        );
+      ? vehicleMaps.newCarsById.get(promotion.carId)
+      : vehicleMaps.newCarsBySlug.get(promotion.carSlug);
 
-    if (!car) return undefined;
-
-    if (
-      car.slug !== promotion.carSlug ||
-      car.status !== "available" ||
-      car.stock <= 0 ||
-      deletedNewCarIds.has(car.id)
-    ) {
+    if (!car || car.slug !== promotion.carSlug) {
       return undefined;
     }
 
@@ -178,20 +214,10 @@ const getRelatedVehicle = (
 
   if (promotion.carType === "used") {
     const car = promotion.carId
-      ? Array.from(usedCarMap.values()).find(
-          (item) => item.id === promotion.carId,
-        )
-      : Array.from(usedCarMap.values()).find(
-          (item) => item.slug === promotion.carSlug,
-        );
+      ? vehicleMaps.usedCarsById.get(promotion.carId)
+      : vehicleMaps.usedCarsBySlug.get(promotion.carSlug);
 
-    if (!car) return undefined;
-
-    if (
-      car.slug !== promotion.carSlug ||
-      car.status !== "available" ||
-      deletedUsedCarIds.has(car.id)
-    ) {
+    if (!car || car.slug !== promotion.carSlug) {
       return undefined;
     }
 
@@ -204,6 +230,11 @@ const getRelatedVehicle = (
   return undefined;
 };
 
+interface ValidPromotion {
+  promotion: Promotion;
+  vehicle: RelatedVehicle | null;
+}
+
 export default function SpecialOffersSection() {
   const allPromotions = usePromotionStore((state) => state.promotions);
 
@@ -213,49 +244,151 @@ export default function SpecialOffersSection() {
   const storeUsedCars = useUsedCarStore((state) => state.cars);
   const deletedUsedCars = useUsedCarStore((state) => state.deletedCars);
 
+  const dealers = useDealerAuthStore((state) => state.dealers);
+
   const today = getTodayDate();
 
-  // Merge demo and store New Cars.
-  // Store records override demo records with the same slug.
-  const newCarMap = new Map<string, NewCar>();
+  const promotions = useMemo<ValidPromotion[]>(() => {
+    // Merge demo and store New Cars.
+    // Store records override demo records by slug.
+    const newCarMap = new Map<string, NewCar>();
 
-  demoNewCars.forEach((car) => newCarMap.set(car.slug, car));
-  storeNewCars.forEach((car) => newCarMap.set(car.slug, car));
+    demoNewCars.forEach((car) => {
+      if (car.slug) {
+        newCarMap.set(car.slug, car);
+      }
+    });
 
-  // Merge demo and store Used Cars.
-  // Store records override demo records with the same slug.
-  const usedCarMap = new Map<string, UsedCar>();
+    storeNewCars.forEach((car) => {
+      if (car.slug) {
+        newCarMap.set(car.slug, car);
+      }
+    });
 
-  demoUsedCars.forEach((car) => usedCarMap.set(car.slug, car));
-  storeUsedCars.forEach((car) => usedCarMap.set(car.slug, car));
+    // Merge demo and store Used Cars.
+    const usedCarMap = new Map<string, UsedCar>();
 
-  // Collect soft-deleted vehicle IDs.
-  const deletedNewCarIds = new Set(deletedNewCars.map((item) => item.car.id));
+    demoUsedCars.forEach((car) => {
+      if (car.slug) {
+        usedCarMap.set(car.slug, car);
+      }
+    });
 
-  const deletedUsedCarIds = new Set(deletedUsedCars.map((item) => item.car.id));
+    storeUsedCars.forEach((car) => {
+      if (car.slug) {
+        usedCarMap.set(car.slug, car);
+      }
+    });
 
-  // Only show approved, active, date-valid promotions
-  // with valid related vehicles when applicable.
-  const promotions = allPromotions.filter((promotion) => {
-    if (
-      promotion.status !== "active" ||
-      !isPromotionDateValid(promotion, today)
-    ) {
-      return false;
-    }
+    // Deleted inventory IDs and slugs.
+    const deletedNewCarIds = new Set(deletedNewCars.map((item) => item.car.id));
 
-    const vehicle = getRelatedVehicle(
-      promotion,
-      newCarMap,
-      usedCarMap,
-      deletedNewCarIds,
-      deletedUsedCarIds,
+    const deletedNewCarSlugs = new Set(
+      deletedNewCars.map((item) => item.car.slug),
     );
 
-    // undefined means invalid vehicle reference.
-    // null means a general promotion.
-    return vehicle !== undefined;
-  });
+    const deletedUsedCarIds = new Set(
+      deletedUsedCars.map((item) => item.car.id),
+    );
+
+    const deletedUsedCarSlugs = new Set(
+      deletedUsedCars.map((item) => item.car.slug),
+    );
+
+    // Identify registered New Car store inventory.
+    const registeredNewCarIds = new Set(storeNewCars.map((car) => car.id));
+
+    const registeredNewCarSlugs = new Set(storeNewCars.map((car) => car.slug));
+
+    // Prepare public New Car lookup maps.
+    const publicNewCarsBySlug = new Map<string, NewCar>();
+    const publicNewCarsById = new Map<string, NewCar>();
+
+    newCarMap.forEach((car) => {
+      if (
+        deletedNewCarIds.has(car.id) ||
+        deletedNewCarSlugs.has(car.slug) ||
+        car.status !== "available" ||
+        !Number.isFinite(car.stock) ||
+        car.stock <= 0
+      ) {
+        return;
+      }
+
+      // Registered dealer inventory must belong to an eligible dealer.
+      const isRegisteredInventory =
+        registeredNewCarIds.has(car.id) || registeredNewCarSlugs.has(car.slug);
+
+      if (isRegisteredInventory) {
+        if (!car.dealerId) return;
+
+        const dealer = dealers.find((item) => item.id === car.dealerId);
+
+        if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
+          return;
+        }
+      }
+
+      publicNewCarsBySlug.set(car.slug, car);
+      publicNewCarsById.set(car.id, car);
+    });
+
+    // Prepare public Used Car lookup maps.
+    const publicUsedCarsBySlug = new Map<string, UsedCar>();
+    const publicUsedCarsById = new Map<string, UsedCar>();
+
+    usedCarMap.forEach((car) => {
+      if (
+        deletedUsedCarIds.has(car.id) ||
+        deletedUsedCarSlugs.has(car.slug) ||
+        car.status !== "available"
+      ) {
+        return;
+      }
+
+      publicUsedCarsBySlug.set(car.slug, car);
+      publicUsedCarsById.set(car.id, car);
+    });
+
+    const vehicleMaps: VehicleMaps = {
+      newCarsBySlug: publicNewCarsBySlug,
+      newCarsById: publicNewCarsById,
+      usedCarsBySlug: publicUsedCarsBySlug,
+      usedCarsById: publicUsedCarsById,
+    };
+
+    return allPromotions.reduce<ValidPromotion[]>((result, promotion) => {
+      if (
+        promotion.status !== "active" ||
+        !isPromotionDateValid(promotion, today) ||
+        !isPromotionContentValid(promotion)
+      ) {
+        return result;
+      }
+
+      const vehicle = getRelatedVehicle(promotion, vehicleMaps);
+
+      // Invalid vehicle references are not publicly displayed.
+      if (vehicle === undefined) {
+        return result;
+      }
+
+      result.push({
+        promotion,
+        vehicle,
+      });
+
+      return result;
+    }, []);
+  }, [
+    allPromotions,
+    today,
+    storeNewCars,
+    deletedNewCars,
+    storeUsedCars,
+    deletedUsedCars,
+    dealers,
+  ]);
 
   if (promotions.length === 0) return null;
 
@@ -324,25 +457,15 @@ export default function SpecialOffersSection() {
 
         {/* Promotions Grid */}
         <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-          {promotions.map((promotion) => {
+          {promotions.map(({ promotion, vehicle }) => {
             const discountInfo = getDiscountInfo(promotion);
-
             const offerTypeLabel = getOfferTypeLabel(promotion.type);
 
             const offerPrice = formatPrice(promotion.offerPrice);
             const originalPrice = formatPrice(promotion.originalPrice);
 
             const hasSpecialPrice =
-              promotion.type === "special-price" &&
-              promotion.offerPrice !== undefined;
-
-            const vehicle = getRelatedVehicle(
-              promotion,
-              newCarMap,
-              usedCarMap,
-              deletedNewCarIds,
-              deletedUsedCarIds,
-            );
+              promotion.type === "special-price" && offerPrice !== null;
 
             const detailsPath =
               vehicle?.type === "new"
@@ -352,7 +475,9 @@ export default function SpecialOffersSection() {
                   : null;
 
             const bookingPath =
-              vehicle?.type === "new" ? `${detailsPath}/book` : null;
+              vehicle?.type === "new" && detailsPath
+                ? `${detailsPath}/book`
+                : null;
 
             return (
               <article

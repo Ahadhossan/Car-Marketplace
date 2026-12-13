@@ -1,14 +1,18 @@
-import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useCallback, useEffect, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+
 import {
   ArrowLeft,
   ArrowRight,
+  BadgeCheck,
+  CarFront,
+  Pause,
+  Play,
   ShieldCheck,
   Sparkles,
-  CarFront,
   Store,
-  BadgeCheck,
 } from "lucide-react";
+
 import { Link } from "react-router-dom";
 
 import CarSearch from "../components/CarSearch";
@@ -61,56 +65,113 @@ const heroSlides = [
 const AUTO_SLIDE_INTERVAL = 5000;
 
 const HomePage = () => {
+  const prefersReducedMotion = useReducedMotion();
+
   const [activeSlide, setActiveSlide] = useState(0);
   const [imageFailed, setImageFailed] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [isPageVisible, setIsPageVisible] = useState(
+    () => typeof document === "undefined" || !document.hidden,
+  );
 
   const currentSlide = heroSlides[activeSlide];
 
-  const goToNext = () => {
-    setActiveSlide((previous) => (previous + 1) % heroSlides.length);
-  };
+  const shouldAutoplay = !prefersReducedMotion && !isPaused && isPageVisible;
 
-  const goToPrevious = () => {
+  // --------------------------------------------------
+  // Slider Navigation
+  // --------------------------------------------------
+
+  const goToNext = useCallback(() => {
+    setActiveSlide((previous) => (previous + 1) % heroSlides.length);
+  }, []);
+
+  const goToPrevious = useCallback(() => {
     setActiveSlide(
       (previous) => (previous - 1 + heroSlides.length) % heroSlides.length,
     );
-  };
+  }, []);
 
-  const goToSlide = (index: number) => {
+  const goToSlide = useCallback((index: number) => {
+    if (index < 0 || index >= heroSlides.length) return;
+
     setActiveSlide(index);
-  };
+  }, []);
 
-  // Automatic slide transition
+  // --------------------------------------------------
+  // Autoplay
+  // Manual navigation automatically resets this timer.
+  // --------------------------------------------------
+
   useEffect(() => {
+    if (!shouldAutoplay) return;
+
     const interval = window.setInterval(() => {
       setActiveSlide((previous) => (previous + 1) % heroSlides.length);
     }, AUTO_SLIDE_INTERVAL);
 
     return () => window.clearInterval(interval);
+  }, [shouldAutoplay, activeSlide]);
+
+  // --------------------------------------------------
+  // Browser Visibility
+  // Pause autoplay when the tab is inactive.
+  // --------------------------------------------------
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      setIsPageVisible(!document.hidden);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, []);
 
-  // Reset image fallback when slide changes
+  // --------------------------------------------------
+  // Image Fallback
+  // --------------------------------------------------
+
   useEffect(() => {
     setImageFailed(false);
   }, [activeSlide]);
 
+  // --------------------------------------------------
+  // Reduced Motion Preference
+  // --------------------------------------------------
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      setIsPaused(true);
+    }
+  }, [prefersReducedMotion]);
+
   return (
     <main className="min-h-screen overflow-hidden bg-background">
       {/* Hero Slider */}
-      <section className="relative isolate flex min-h-[620px] items-center overflow-hidden bg-[#080b12] sm:min-h-[680px] lg:min-h-[760px]">
+      <section
+        className="relative isolate flex min-h-[620px] items-center overflow-hidden bg-[#080b12] sm:min-h-[680px] lg:min-h-[760px]"
+        aria-roledescription="carousel"
+        aria-label="AutoNest featured cars"
+      >
         {/* Background Images */}
-        <div className="absolute inset-0 -z-20 overflow-hidden">
+        <div
+          className="absolute inset-0 -z-20 overflow-hidden"
+          aria-hidden="true"
+        >
           {!imageFailed && (
             <AnimatePresence mode="sync">
               <motion.img
                 key={currentSlide.id}
                 src={currentSlide.image}
-                alt={currentSlide.alt}
-                initial={{ opacity: 0 }}
+                alt=""
+                initial={prefersReducedMotion ? false : { opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{
-                  duration: 1.1,
+                  duration: prefersReducedMotion ? 0 : 1.1,
                   ease: "easeInOut",
                 }}
                 onError={() => setImageFailed(true)}
@@ -120,6 +181,13 @@ const HomePage = () => {
                 className="absolute inset-0 h-full w-full object-cover object-center"
               />
             </AnimatePresence>
+          )}
+
+          {/* Fallback Background */}
+          {imageFailed && (
+            <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#101820] via-[#080b12] to-[#1b2920]">
+              <CarFront size={180} strokeWidth={0.7} className="text-white/5" />
+            </div>
           )}
         </div>
 
@@ -138,13 +206,16 @@ const HomePage = () => {
             <AnimatePresence mode="wait">
               <motion.div
                 key={currentSlide.id}
-                initial={{ opacity: 0, y: 24 }}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 24 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -16 }}
+                exit={
+                  prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: -16 }
+                }
                 transition={{
-                  duration: 0.65,
+                  duration: prefersReducedMotion ? 0 : 0.65,
                   ease: "easeInOut",
                 }}
+                aria-live="off"
               >
                 {/* Eyebrow */}
                 <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-2 backdrop-blur-md">
@@ -171,7 +242,7 @@ const HomePage = () => {
               </motion.div>
             </AnimatePresence>
 
-            {/* Fixed Hero Actions - Always Visible */}
+            {/* Hero Actions */}
             <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
               {/* Buy New Car */}
               <Link
@@ -227,7 +298,7 @@ const HomePage = () => {
         {/* Slider Controls */}
         <div className="absolute bottom-16 left-0 right-0 z-20 mx-auto flex w-full max-w-7xl items-center justify-between px-4 sm:bottom-20 sm:px-6 lg:px-8">
           {/* Slide Indicators */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5" aria-label="Choose slide">
             {heroSlides.map((slide, index) => (
               <button
                 key={slide.id}
@@ -244,8 +315,23 @@ const HomePage = () => {
             ))}
           </div>
 
-          {/* Previous / Next Controls */}
+          {/* Previous / Next / Autoplay Controls */}
           <div className="flex items-center gap-2">
+            {/* Autoplay Toggle */}
+            {!prefersReducedMotion && (
+              <button
+                type="button"
+                onClick={() => setIsPaused((previous) => !previous)}
+                aria-label={isPaused ? "Resume slideshow" : "Pause slideshow"}
+                aria-pressed={isPaused}
+                title={isPaused ? "Resume slideshow" : "Pause slideshow"}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/5 text-white backdrop-blur-md transition hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[#101510]"
+              >
+                {isPaused ? <Play size={16} /> : <Pause size={16} />}
+              </button>
+            )}
+
+            {/* Previous */}
             <button
               type="button"
               onClick={goToPrevious}
@@ -255,6 +341,7 @@ const HomePage = () => {
               <ArrowLeft size={18} />
             </button>
 
+            {/* Next */}
             <button
               type="button"
               onClick={goToNext}

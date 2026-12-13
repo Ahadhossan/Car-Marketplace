@@ -5,6 +5,10 @@ import { ArrowUpRight, CarFront, MapPin, Tag } from "lucide-react";
 import { newCars as demoNewCars } from "../../../data/newCars";
 import { usedCars as demoUsedCars } from "../../../data/usedCars";
 
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
 import { useNewCarStore } from "../../../store/newCarStore";
 import { useUsedCarStore } from "../../../store/usedCarStore";
 
@@ -24,16 +28,25 @@ interface MarketplaceSearches {
   locations: SearchItem[];
 }
 
+interface SearchFilters {
+  brand?: string;
+  district?: string;
+}
+
 const MAX_BRANDS = 4;
 const MAX_LOCATIONS = 3;
 
+function normalize(value: string | undefined): string {
+  return value?.trim().toLowerCase() ?? "";
+}
+
 function getDistrict(car: MarketplaceCar): string {
-  return car.locationDetails?.district || car.location || "";
+  return car.locationDetails?.district?.trim() || car.location?.trim() || "";
 }
 
 function buildSearchUrl(
   marketplace: "new" | "used",
-  filters: { brand?: string; district?: string },
+  filters: SearchFilters,
 ): string {
   const params = new URLSearchParams();
 
@@ -55,70 +68,60 @@ function buildSearchUrl(
   return query ? `${basePath}?${query}` : basePath;
 }
 
+function buildSearchItems(
+  cars: MarketplaceCar[],
+  marketplace: "new" | "used",
+  type: "brand" | "district",
+  limit: number,
+): SearchItem[] {
+  const counts = new Map<string, { label: string; count: number }>();
+
+  cars.forEach((car) => {
+    const label =
+      type === "brand" ? (car.brand?.trim() ?? "") : getDistrict(car);
+
+    const key = normalize(label);
+
+    if (!key || !label) return;
+
+    const existing = counts.get(key);
+
+    if (existing) {
+      existing.count += 1;
+    } else {
+      counts.set(key, { label, count: 1 });
+    }
+  });
+
+  return Array.from(counts.values())
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+    .slice(0, limit)
+    .map(({ label, count }) => ({
+      label,
+      count,
+      href: buildSearchUrl(
+        marketplace,
+        type === "brand" ? { brand: label } : { district: label },
+      ),
+    }));
+}
+
 function buildMarketplaceSearches(
   cars: MarketplaceCar[],
   marketplace: "new" | "used",
 ): MarketplaceSearches {
-  const brandCounts = new Map<string, number>();
-  const districtCounts = new Map<string, number>();
-
-  cars.forEach((car) => {
-    const brand = car.brand?.trim();
-    const district = getDistrict(car).trim();
-
-    if (brand) {
-      const key = brand.toLowerCase();
-      const existing = brandCounts.get(key);
-
-      brandCounts.set(key, (existing ?? 0) + 1);
-    }
-
-    if (district) {
-      const key = district.toLowerCase();
-      const existing = districtCounts.get(key);
-
-      districtCounts.set(key, (existing ?? 0) + 1);
-    }
-  });
-
-  const getSearchItems = (
-    counts: Map<string, number>,
-    type: "brand" | "district",
-    limit: number,
-  ): SearchItem[] => {
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, limit)
-      .map(([key, count]) => {
-        const originalValue =
-          type === "brand"
-            ? cars.find((car) => car.brand?.trim().toLowerCase() === key)?.brand
-            : cars.find((car) => getDistrict(car).trim().toLowerCase() === key)
-              ? getDistrict(
-                  cars.find(
-                    (car) => getDistrict(car).trim().toLowerCase() === key,
-                  )!,
-                )
-              : "";
-
-        const label = originalValue?.trim() ?? "";
-
-        return {
-          label,
-          count,
-          href: buildSearchUrl(
-            marketplace,
-            type === "brand" ? { brand: label } : { district: label },
-          ),
-        };
-      })
-      .filter((item) => Boolean(item.label));
-  };
-
   return {
-    brands: getSearchItems(brandCounts, "brand", MAX_BRANDS),
-    locations: getSearchItems(districtCounts, "district", MAX_LOCATIONS),
+    brands: buildSearchItems(cars, marketplace, "brand", MAX_BRANDS),
+    locations: buildSearchItems(cars, marketplace, "district", MAX_LOCATIONS),
   };
+}
+
+function isAvailableNewCar(car: NewCar): boolean {
+  return car.status === "available" && Number(car.stock) > 0;
+}
+
+function isAvailableUsedCar(car: UsedCar): boolean {
+  return car.status === "available";
 }
 
 function PopularSearches() {
@@ -128,42 +131,72 @@ function PopularSearches() {
   const storeUsedCars = useUsedCarStore((state) => state.cars);
   const deletedUsedCars = useUsedCarStore((state) => state.deletedCars);
 
+  const dealers = useDealerAuthStore((state) => state.dealers);
+
   const searches = useMemo(() => {
     const deletedNewCarIds = new Set(deletedNewCars.map((item) => item.car.id));
+
+    const deletedNewCarSlugs = new Set(
+      deletedNewCars.map((item) => item.car.slug),
+    );
 
     const deletedUsedCarIds = new Set(
       deletedUsedCars.map((item) => item.car.id),
     );
 
-    // Merge demo and store inventory. Store records take priority.
+    const deletedUsedCarSlugs = new Set(
+      deletedUsedCars.map((item) => item.car.slug),
+    );
+
+    // Store records take priority over demo records.
     const newCarMap = new Map<string, NewCar>();
 
     [...demoNewCars, ...storeNewCars].forEach((car) => {
-      newCarMap.set(car.slug, car);
+      if (car.slug) {
+        newCarMap.set(car.slug, car);
+      }
     });
 
     const usedCarMap = new Map<string, UsedCar>();
 
     [...demoUsedCars, ...storeUsedCars].forEach((car) => {
-      usedCarMap.set(car.slug, car);
+      if (car.slug) {
+        usedCarMap.set(car.slug, car);
+      }
     });
 
-    const availableNewCars = Array.from(newCarMap.values()).filter(
-      (car) =>
-        !deletedNewCarIds.has(car.id) &&
-        car.status === "available" &&
-        car.stock > 0,
-    );
+    const availableNewCars = Array.from(newCarMap.values()).filter((car) => {
+      if (
+        deletedNewCarIds.has(car.id) ||
+        deletedNewCarSlugs.has(car.slug) ||
+        !isAvailableNewCar(car)
+      ) {
+        return false;
+      }
+
+      // Demo inventory is public. Registered dealer inventory
+      // must belong to an eligible dealer.
+      const dealerId = car.dealerId;
+
+      if (!dealerId) return true;
+
+      const dealer = dealers.find((item) => item.id === dealerId);
+
+      return Boolean(dealer && isDealerEligibleForPublicListings(dealer));
+    });
 
     const availableUsedCars = Array.from(usedCarMap.values()).filter(
-      (car) => !deletedUsedCarIds.has(car.id) && car.status === "available",
+      (car) =>
+        !deletedUsedCarIds.has(car.id) &&
+        !deletedUsedCarSlugs.has(car.slug) &&
+        isAvailableUsedCar(car),
     );
 
     return {
       newCars: buildMarketplaceSearches(availableNewCars, "new"),
       usedCars: buildMarketplaceSearches(availableUsedCars, "used"),
     };
-  }, [storeNewCars, deletedNewCars, storeUsedCars, deletedUsedCars]);
+  }, [storeNewCars, deletedNewCars, storeUsedCars, deletedUsedCars, dealers]);
 
   const hasNewSearches =
     searches.newCars.brands.length > 0 || searches.newCars.locations.length > 0;
@@ -189,6 +222,7 @@ function PopularSearches() {
       <div>
         <div className="mb-3 flex items-center gap-2">
           <Icon size={16} className="text-[var(--accent)]" />
+
           <h4 className="text-sm font-bold text-[var(--text)]">{title}</h4>
         </div>
 
@@ -298,7 +332,7 @@ function PopularSearches() {
 
           {renderMarketplace(
             "New Cars",
-            "Discover available new cars from dealers and showrooms.",
+            "Discover available new cars from eligible dealers and showrooms.",
             searches.newCars,
             "/new-cars",
           )}
