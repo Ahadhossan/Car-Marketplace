@@ -3,9 +3,14 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowUpRight,
+  AlertCircle,
   BadgeCheck,
   CalendarDays,
   CarFront,
+  CheckCircle2,
+  ClipboardCheck,
+  FileCheck2,
+  Flag,
   Fuel,
   Gauge,
   MapPin,
@@ -13,11 +18,10 @@ import {
   Palette,
   Phone,
   Send,
-  ShieldCheck,
   Settings2,
+  ShieldCheck,
   Warehouse,
   X,
-  CheckCircle2,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -26,6 +30,7 @@ import { dealers as demoDealers } from "../../../data/dealers";
 
 import CarImageGallery from "../../../components/common/CarImageGallery";
 import EMICalculator from "../../../components/common/EMICalculator";
+import TotalCostEstimator from "../../../components/common/TotalCostEstimator";
 
 import { useRecentlyViewedStore } from "../../../store/recentlyViewedStore";
 import { useNewCarStore } from "../../../store/newCarStore";
@@ -35,6 +40,9 @@ import {
 } from "../../../store/dealerAuthStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
 import { useInquiryStore } from "../../../store/inquiryStore";
+import { useReportStore } from "../../../store/reportStore";
+
+import type { ReportReason, ReportTargetType } from "../../../types/report";
 
 type BusinessType = "authorized-dealer" | "registered-showroom";
 
@@ -123,6 +131,72 @@ function formatEngineCC(engineCC: number) {
   return `${engineCC.toLocaleString("en-BD")} cc`;
 }
 
+function formatInspectionStatus(status?: string) {
+  const labels: Record<string, string> = {
+    "not-inspected": "Not Inspected",
+    scheduled: "Scheduled",
+    inspected: "Inspected",
+    failed: "Inspection Failed",
+  };
+
+  return status ? labels[status] || "Unknown Status" : "Not Provided";
+}
+
+function getInspectionStatusClass(status?: string) {
+  switch (status) {
+    case "inspected":
+      return "bg-emerald-500/10 text-emerald-500";
+    case "scheduled":
+      return "bg-blue-500/10 text-blue-500";
+    case "failed":
+      return "bg-red-500/10 text-red-500";
+    case "not-inspected":
+      return "bg-amber-500/10 text-amber-500";
+    default:
+      return "bg-[var(--surface-secondary)] text-[var(--muted)]";
+  }
+}
+
+function formatDocumentStatus(status?: string) {
+  const labels: Record<string, string> = {
+    available: "Available",
+    "not-available": "Not Available",
+    pending: "Pending",
+    "not-applicable": "Not Applicable",
+  };
+
+  return status ? labels[status] || "Unknown Status" : "Not Provided";
+}
+
+function getDocumentStatusClass(status?: string) {
+  switch (status) {
+    case "available":
+      return "bg-emerald-500/10 text-emerald-500";
+    case "pending":
+      return "bg-amber-500/10 text-amber-500";
+    case "not-available":
+      return "bg-red-500/10 text-red-500";
+    case "not-applicable":
+      return "bg-blue-500/10 text-blue-500";
+    default:
+      return "bg-[var(--surface-secondary)] text-[var(--muted)]";
+  }
+}
+
+function formatInspectionDate(value?: string) {
+  if (!value) return "Not Provided";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "Invalid date";
+
+  return date.toLocaleDateString("en-BD", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
 function createInquiryId() {
   return typeof crypto !== "undefined" && crypto.randomUUID
     ? crypto.randomUUID()
@@ -195,7 +269,6 @@ function resolveCar(
   if (!slug) return undefined;
 
   const isDeleted = deletedDealerCars.some((item) => item.car.slug === slug);
-
   if (isDeleted) return undefined;
 
   const dealerCar = activeDealerCars.find((item) => item.slug === slug);
@@ -240,7 +313,6 @@ export default function NewCarDetailsPage() {
   const deletedCars = useNewCarStore((state) => state.deletedCars);
 
   const registeredDealers = useDealerAuthStore((state) => state.dealers);
-
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
 
   const addRecentlyViewed = useRecentlyViewedStore(
@@ -256,6 +328,7 @@ export default function NewCarDetailsPage() {
   );
 
   const addInquiry = useInquiryStore((state) => state.addInquiry);
+  const createReport = useReportStore((state) => state.createReport);
 
   const [showFullDescription, setShowFullDescription] = useState(false);
   const [showInquiryForm, setShowInquiryForm] = useState(false);
@@ -264,6 +337,15 @@ export default function NewCarDetailsPage() {
   const [inquiryError, setInquiryError] = useState("");
   const [inquirySuccess, setInquirySuccess] = useState("");
   const [isSubmittingInquiry, setIsSubmittingInquiry] = useState(false);
+
+  // Report state
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  const [reportTargetType, setReportTargetType] =
+    useState<ReportTargetType>("listing");
+  const [reportReason, setReportReason] = useState<ReportReason | "">("");
+  const [reportDescription, setReportDescription] = useState("");
+  const [reportError, setReportError] = useState("");
+  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
 
   const inquirySubmittingRef = useRef(false);
 
@@ -390,7 +472,6 @@ export default function NewCarDetailsPage() {
       : 0;
 
   const hasStock = availableStock > 0;
-
   const isAvailable = hasStock && dealerVerified;
 
   const availabilityLabel = !hasStock
@@ -456,13 +537,11 @@ export default function NewCarDetailsPage() {
   // Dealer Contact Privacy
   // --------------------------------------------------
 
-  // Legacy and demo records default to public contact.
   const dealerContactPrivacy = {
     showPhone: dealer?.contactPrivacy?.showPhone ?? true,
     showWhatsApp: dealer?.contactPrivacy?.showWhatsApp ?? true,
   };
 
-  // Normalize and validate the Bangladesh phone number.
   const normalizedDealerPhone = isValidBangladeshPhone(dealerPhone)
     ? normalizePhone(dealerPhone)
     : "";
@@ -477,6 +556,242 @@ export default function NewCarDetailsPage() {
           `Hi, I'm interested in ${car.title} listed on AutoNest.`,
         )}`
       : "";
+
+  // --------------------------------------------------
+  // Inspection and document information
+  // --------------------------------------------------
+
+  const inspection = car.inspection;
+
+  const documentItems = [
+    {
+      label: "Purchase Invoice",
+      status: car.documents?.invoice,
+    },
+    {
+      label: "Warranty Certificate",
+      status: car.documents?.warrantyCertificate,
+    },
+    {
+      label: "Registration Assistance",
+      status: car.documents?.registrationAssistance,
+    },
+    {
+      label: "Insurance",
+      status: car.documents?.insurance,
+    },
+  ];
+
+  const otherDocuments = car.documents?.otherDocuments || [];
+
+  // --------------------------------------------------
+  // Report Listing / Report Seller
+  // --------------------------------------------------
+
+  const reportReasons: {
+    value: ReportReason;
+    label: string;
+    targets: ReportTargetType[];
+  }[] = [
+    {
+      value: "misleading_information",
+      label: "Misleading Information",
+      targets: ["listing", "seller"],
+    },
+    {
+      value: "fake_listing",
+      label: "Fake Listing",
+      targets: ["listing"],
+    },
+    {
+      value: "fraud_or_scam",
+      label: "Fraud or Scam",
+      targets: ["listing", "seller"],
+    },
+    {
+      value: "wrong_price",
+      label: "Incorrect Price",
+      targets: ["listing"],
+    },
+    {
+      value: "duplicate_listing",
+      label: "Duplicate Listing",
+      targets: ["listing"],
+    },
+    {
+      value: "stolen_vehicle",
+      label: "Suspected Stolen Vehicle",
+      targets: ["listing"],
+    },
+    {
+      value: "suspicious_seller",
+      label: "Suspicious Seller",
+      targets: ["seller"],
+    },
+    {
+      value: "inappropriate_content",
+      label: "Inappropriate Content",
+      targets: ["listing", "seller"],
+    },
+    {
+      value: "other",
+      label: "Other",
+      targets: ["listing", "seller"],
+    },
+  ];
+
+  const handleOpenReport = (targetType: ReportTargetType) => {
+    if (useDealerAuthStore.getState().currentDealer) {
+      toast.error("Dealer accounts cannot submit customer reports.");
+      return;
+    }
+
+    if (!isCustomerAuthenticated() || !currentCustomer) {
+      navigate("/customer/login", {
+        state: {
+          from: {
+            pathname: location.pathname,
+            search: location.search,
+            hash: location.hash,
+          },
+        },
+      });
+      return;
+    }
+
+    if (targetType === "seller" && !car.dealerId) {
+      toast.error("Seller information is unavailable.");
+      return;
+    }
+
+    if (currentDealer?.id && currentDealer.id === car.dealerId) {
+      toast.error("You cannot report your own listing.");
+      return;
+    }
+
+    setReportTargetType(targetType);
+    setReportReason("");
+    setReportDescription("");
+    setReportError("");
+    setIsReportModalOpen(true);
+  };
+
+  const handleCloseReport = () => {
+    if (isSubmittingReport) return;
+
+    setIsReportModalOpen(false);
+    setReportReason("");
+    setReportDescription("");
+    setReportError("");
+  };
+
+  const handleSubmitReport = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    if (isSubmittingReport) return;
+
+    if (useDealerAuthStore.getState().currentDealer) {
+      setReportError("Dealer accounts cannot submit customer reports.");
+      return;
+    }
+
+    const latestCustomerState = useCustomerAuthStore.getState();
+    const latestCustomer = latestCustomerState.currentCustomer;
+
+    if (
+      !latestCustomer ||
+      !latestCustomerState.isAuthenticated() ||
+      latestCustomer.id !== currentCustomer?.id
+    ) {
+      navigate("/customer/login", {
+        state: {
+          from: {
+            pathname: location.pathname,
+            search: location.search,
+            hash: location.hash,
+          },
+        },
+      });
+      return;
+    }
+
+    if (targetIsOwnDealerListing()) {
+      setReportError("You cannot report your own listing.");
+      return;
+    }
+
+    if (reportTargetType === "seller" && !car.dealerId) {
+      setReportError("Seller information is unavailable.");
+      return;
+    }
+
+    if (!reportReason) {
+      setReportError("Please select a report reason.");
+      return;
+    }
+
+    const description = reportDescription.trim();
+
+    if (!description) {
+      setReportError("Please describe the reason for this report.");
+      return;
+    }
+
+    if (description.length > 2000) {
+      setReportError("Description cannot exceed 2000 characters.");
+      return;
+    }
+
+    const targetId = reportTargetType === "listing" ? car.id : car.dealerId;
+
+    if (!targetId) {
+      setReportError("The selected report target is unavailable.");
+      return;
+    }
+
+    setIsSubmittingReport(true);
+    setReportError("");
+
+    try {
+      const result = createReport({
+        targetType: reportTargetType,
+        targetId,
+        targetName: reportTargetType === "listing" ? car.title : dealerName,
+        targetSlug: reportTargetType === "listing" ? car.slug : undefined,
+        reporterId: latestCustomer.id,
+        reporterName: latestCustomer.fullName || "AutoNest Customer",
+        reason: reportReason,
+        description,
+      });
+
+      if (!result.success) {
+        setReportError(result.message);
+        toast.error(result.message);
+        return;
+      }
+
+      toast.success(
+        `Report submitted successfully. Reference: ${result.report?.reference}`,
+      );
+
+      setIsReportModalOpen(false);
+      setReportReason("");
+      setReportDescription("");
+      setReportError("");
+    } catch (error) {
+      console.error("Report submission failed:", error);
+      setReportError("Unable to submit your report. Please try again.");
+      toast.error("Unable to submit your report.");
+    } finally {
+      setIsSubmittingReport(false);
+    }
+  };
+
+  function targetIsOwnDealerListing() {
+    const latestDealer = useDealerAuthStore.getState().currentDealer;
+
+    return Boolean(latestDealer?.id && latestDealer.id === car.dealerId);
+  }
 
   // --------------------------------------------------
   // Inquiry handlers
@@ -927,9 +1242,189 @@ export default function NewCarDetailsPage() {
               </div>
             </section>
 
+            {/* Vehicle Inspection Information */}
+            <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)]/15 text-[var(--accent)]">
+                  <ClipboardCheck size={22} />
+                </div>
+
+                <div>
+                  <h2 className="text-xl font-bold text-[var(--text)]">
+                    Vehicle Inspection
+                  </h2>
+
+                  <p className="mt-1 text-sm text-[var(--muted)]">
+                    Inspection information provided by the seller.
+                  </p>
+                </div>
+              </div>
+
+              {inspection ? (
+                <div className="mt-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-sm font-medium text-[var(--muted)]">
+                      Inspection Status
+                    </span>
+
+                    <span
+                      className={`rounded-full px-3 py-1.5 text-xs font-semibold ${getInspectionStatusClass(inspection.status)}`}
+                    >
+                      {formatInspectionStatus(inspection.status)}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="rounded-xl bg-[var(--surface-secondary)] p-4">
+                      <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
+                        <CalendarDays size={16} />
+                        Inspection Date
+                      </div>
+
+                      <p className="mt-2 font-semibold text-[var(--text)]">
+                        {formatInspectionDate(inspection.inspectedAt)}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-[var(--surface-secondary)] p-4">
+                      <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
+                        <ShieldCheck size={16} />
+                        Inspector
+                      </div>
+
+                      <p className="mt-2 font-semibold text-[var(--text)]">
+                        {inspection.inspectorName || "Not Provided"}
+                      </p>
+                    </div>
+                  </div>
+
+                  {inspection.note && (
+                    <div className="rounded-xl border border-[var(--border)] p-4">
+                      <p className="text-sm font-semibold text-[var(--text)]">
+                        Inspection Note
+                      </p>
+
+                      <p className="mt-2 whitespace-pre-line text-sm leading-6 text-[var(--muted)]">
+                        {inspection.note}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-6 flex items-start gap-3 rounded-xl bg-[var(--surface-secondary)] p-4">
+                  <AlertCircle
+                    size={19}
+                    className="mt-0.5 shrink-0 text-[var(--muted)]"
+                  />
+
+                  <div>
+                    <p className="text-sm font-semibold text-[var(--text)]">
+                      Inspection Information Not Provided
+                    </p>
+
+                    <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
+                      The seller has not provided vehicle inspection information
+                      for this listing.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Vehicle Document Status */}
+            <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)]/15 text-[var(--accent)]">
+                  <FileCheck2 size={22} />
+                </div>
+
+                <div>
+                  <h2 className="text-xl font-bold text-[var(--text)]">
+                    Document Status
+                  </h2>
+
+                  <p className="mt-1 text-sm text-[var(--muted)]">
+                    Document availability information provided by the seller.
+                  </p>
+                </div>
+              </div>
+
+              {car.documents ? (
+                <div className="mt-6 space-y-3">
+                  {documentItems.map((document) => (
+                    <div
+                      key={document.label}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] p-4"
+                    >
+                      <div className="flex items-center gap-3">
+                        <FileCheck2
+                          size={18}
+                          className="shrink-0 text-[var(--accent)]"
+                        />
+
+                        <span className="text-sm font-medium text-[var(--text)]">
+                          {document.label}
+                        </span>
+                      </div>
+
+                      <span
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold ${getDocumentStatusClass(document.status)}`}
+                      >
+                        {formatDocumentStatus(document.status)}
+                      </span>
+                    </div>
+                  ))}
+
+                  {otherDocuments.map((document, index) => (
+                    <div
+                      key={`${document}-${index}`}
+                      className="flex items-center gap-3 rounded-xl border border-[var(--border)] p-4"
+                    >
+                      <FileCheck2
+                        size={18}
+                        className="shrink-0 text-[var(--accent)]"
+                      />
+
+                      <span className="text-sm font-medium text-[var(--text)]">
+                        {document}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-6 flex items-start gap-3 rounded-xl bg-[var(--surface-secondary)] p-4">
+                  <AlertCircle
+                    size={19}
+                    className="mt-0.5 shrink-0 text-[var(--muted)]"
+                  />
+
+                  <div>
+                    <p className="text-sm font-semibold text-[var(--text)]">
+                      Document Information Not Provided
+                    </p>
+
+                    <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
+                      The seller has not provided document availability
+                      information for this vehicle.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <p className="mt-4 text-xs leading-5 text-[var(--muted)]">
+                Document statuses are seller-provided information. Always verify
+                original documents before completing a purchase.
+              </p>
+            </section>
+
             {/* EMI Calculator */}
             <section>
               <EMICalculator carPrice={car.price} />
+            </section>
+
+            {/* Total Cost Estimator */}
+            <section>
+              <TotalCostEstimator carPrice={car.price} />
             </section>
 
             {/* Specifications */}
@@ -1114,7 +1609,6 @@ export default function NewCarDetailsPage() {
                 className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent)] transition hover:bg-[var(--accent)]/10 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <MessageCircle size={18} />
-
                 {!dealerVerified
                   ? "Seller Verification Required"
                   : Boolean(currentDealer)
@@ -1235,6 +1729,29 @@ export default function NewCarDetailsPage() {
                 </div>
               )}
 
+              {/* Report Actions */}
+              <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => handleOpenReport("listing")}
+                  disabled={Boolean(currentDealer)}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-3 py-3 text-sm font-semibold text-[var(--muted)] transition hover:border-red-500/50 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Flag size={16} />
+                  Report Listing
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenReport("seller")}
+                  disabled={!car.dealerId || Boolean(currentDealer)}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-3 py-3 text-sm font-semibold text-[var(--muted)] transition hover:border-red-500/50 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Flag size={16} />
+                  Report Seller
+                </button>
+              </div>
+
               <p className="mt-3 text-center text-xs leading-5 text-[var(--muted)]">
                 Contact options are displayed according to the business privacy
                 preferences.
@@ -1243,6 +1760,157 @@ export default function NewCarDetailsPage() {
           </aside>
         </div>
       </div>
+
+      {/* Report Listing / Seller Modal */}
+      {isReportModalOpen && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center overflow-y-auto bg-black/65 p-4 backdrop-blur-sm"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              handleCloseReport();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="report-modal-title"
+            className="relative my-auto w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl sm:p-7"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-red-500/10 text-red-500">
+                  <Flag size={22} />
+                </div>
+
+                <h2
+                  id="report-modal-title"
+                  className="text-xl font-bold text-[var(--text)]"
+                >
+                  Report {reportTargetType === "listing" ? "Listing" : "Seller"}
+                </h2>
+
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  Help us keep the AutoNest marketplace safe.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCloseReport}
+                disabled={isSubmittingReport}
+                aria-label="Close report form"
+                className="rounded-lg p-2 text-[var(--muted)] transition hover:bg-[var(--surface-secondary)] disabled:opacity-50"
+              >
+                <X size={21} />
+              </button>
+            </div>
+
+            <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4">
+              <p className="text-xs text-[var(--muted)]">Reporting</p>
+
+              <p className="mt-1 font-semibold text-[var(--text)]">
+                {reportTargetType === "listing" ? car.title : dealerName}
+              </p>
+            </div>
+
+            <form onSubmit={handleSubmitReport} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="report-reason"
+                  className="mb-2 block text-sm font-semibold text-[var(--text)]"
+                >
+                  Report Reason <span className="text-red-500">*</span>
+                </label>
+
+                <select
+                  id="report-reason"
+                  required
+                  value={reportReason}
+                  onChange={(event) =>
+                    setReportReason(event.target.value as ReportReason | "")
+                  }
+                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                >
+                  <option value="">Select a reason</option>
+
+                  {reportReasons
+                    .filter((reason) =>
+                      reason.targets.includes(reportTargetType),
+                    )
+                    .map((reason) => (
+                      <option key={reason.value} value={reason.value}>
+                        {reason.label}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="report-description"
+                  className="mb-2 block text-sm font-semibold text-[var(--text)]"
+                >
+                  Additional Details <span className="text-red-500">*</span>
+                </label>
+
+                <textarea
+                  id="report-description"
+                  rows={5}
+                  required
+                  maxLength={2000}
+                  value={reportDescription}
+                  onChange={(event) => setReportDescription(event.target.value)}
+                  placeholder="Explain why you are reporting this listing or seller..."
+                  className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm leading-6 text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                />
+
+                <p className="mt-1 text-right text-xs text-[var(--muted)]">
+                  {reportDescription.length}/2000
+                </p>
+              </div>
+
+              {reportError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-500"
+                >
+                  {reportError}
+                </div>
+              )}
+
+              <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={handleCloseReport}
+                  disabled={isSubmittingReport}
+                  className="flex-1 rounded-xl border border-[var(--border)] px-5 py-3 font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)] disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={
+                    !reportReason ||
+                    !reportDescription.trim() ||
+                    isSubmittingReport
+                  }
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-red-500 px-5 py-3 font-bold text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Flag size={17} />
+                  {isSubmittingReport ? "Submitting..." : "Submit Report"}
+                </button>
+              </div>
+
+              <p className="text-center text-xs leading-5 text-[var(--muted)]">
+                Reports are stored for review. Please provide accurate
+                information.
+              </p>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Send Inquiry Modal */}
       {showInquiryForm && (

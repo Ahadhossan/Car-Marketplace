@@ -23,6 +23,39 @@ export interface NewCarLocation {
   area?: string;
 }
 
+/**
+ * New car inspection information.
+ */
+export type NewCarInspectionStatus =
+  | "not-inspected"
+  | "scheduled"
+  | "inspected"
+  | "failed";
+
+export interface NewCarInspection {
+  status: NewCarInspectionStatus;
+  inspectedAt?: string;
+  inspectorName?: string;
+  note?: string;
+}
+
+/**
+ * New car document availability.
+ */
+export type NewCarDocumentStatus =
+  | "available"
+  | "not-available"
+  | "pending"
+  | "not-applicable";
+
+export interface NewCarDocuments {
+  invoice?: NewCarDocumentStatus;
+  warrantyCertificate?: NewCarDocumentStatus;
+  registrationAssistance?: NewCarDocumentStatus;
+  insurance?: NewCarDocumentStatus;
+  otherDocuments?: string[];
+}
+
 export interface NewCar {
   id: string;
   slug: string;
@@ -67,6 +100,12 @@ export interface NewCar {
   // Public listing lifecycle — separate from stock availability.
   // Optional for backward compatibility with existing persisted records.
   listingStatus?: NewCarListingStatus;
+
+  // Optional inspection information.
+  inspection?: NewCarInspection;
+
+  // Optional document availability information.
+  documents?: NewCarDocuments;
 
   createdAt: string;
 }

@@ -6,6 +6,28 @@ export type UsedCarTransmission = "Automatic" | "Manual";
 
 export type SellerType = "individual" | "dealer";
 
+export type UsedCarInspectionStatus =
+  | "not_inspected"
+  | "scheduled"
+  | "passed"
+  | "passed_with_notes"
+  | "failed";
+
+export type UsedCarDocumentStatus =
+  | "not_provided"
+  | "pending"
+  | "verified"
+  | "expired"
+  | "rejected";
+
+export type UsedCarDocumentType =
+  | "registration_certificate"
+  | "tax_token"
+  | "fitness_certificate"
+  | "insurance"
+  | "ownership_proof"
+  | "other";
+
 /**
  * Bangladesh vehicle location structure.
  * Optional fields maintain compatibility with existing listings.
@@ -15,6 +37,31 @@ export interface UsedCarLocation {
   district: string;
   city?: string;
   area?: string;
+}
+
+/**
+ * Vehicle inspection information.
+ * Optional to maintain compatibility with existing listings.
+ */
+export interface UsedCarInspection {
+  status: UsedCarInspectionStatus;
+  inspectedAt?: string;
+  inspectorName?: string;
+  inspectionProvider?: string;
+  summary?: string;
+}
+
+/**
+ * Vehicle document verification information.
+ * Never expose private document files or sensitive document numbers publicly.
+ */
+export interface UsedCarDocument {
+  type: UsedCarDocumentType;
+  label: string;
+  status: UsedCarDocumentStatus;
+  expiryDate?: string;
+  verifiedAt?: string;
+  note?: string;
 }
 
 export interface UsedCar {
@@ -63,6 +110,12 @@ export interface UsedCar {
   ownership: number;
   accidentHistory: boolean;
   registrationStatus: string;
+
+  // Inspection information.
+  inspection?: UsedCarInspection;
+
+  // Document verification information.
+  documents?: UsedCarDocument[];
 
   status: "available" | "sold" | "pending";
 
