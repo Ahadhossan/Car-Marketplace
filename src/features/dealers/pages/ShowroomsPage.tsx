@@ -25,6 +25,7 @@ interface ShowroomCardData {
   location: string;
   address: string;
   phone: string;
+  showPhone: boolean;
   description: string;
   specialties: string[];
   verified: boolean;
@@ -90,6 +91,7 @@ function ShowroomsPage() {
         location: dealer.location,
         address: dealer.address,
         phone: dealer.phone,
+        showPhone: true,
         description: dealer.description,
         specialties: dealer.specialties,
         verified: dealer.verified,
@@ -106,13 +108,20 @@ function ShowroomsPage() {
       )
       .map((dealer) => ({
         id: dealer.id,
-        slug: getRegisteredShowroomSlug(dealer.businessName, dealer.id),
+
+        // Keep the permanent store slug.
+        // Generate a fallback only if the stored slug is missing.
+        slug:
+          dealer.slug ||
+          getRegisteredShowroomSlug(dealer.businessName, dealer.id),
+
         name: dealer.businessName,
         logo: dealer.logo || "",
         coverImage: dealer.coverImage || DEFAULT_COVER_IMAGE,
         location: getLocationFromAddress(dealer.address),
         address: dealer.address,
         phone: dealer.phone,
+        showPhone: dealer.contactPrivacy?.showPhone ?? true,
         description:
           dealer.description ||
           "Explore available vehicles and services from this registered showroom.",
@@ -391,14 +400,16 @@ function ShowroomsPage() {
                         <span>{showroom.address}</span>
                       </div>
 
-                      <div className="flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
-                        <Phone
-                          size={16}
-                          className="shrink-0 text-[var(--accent)]"
-                        />
+                      {showroom.showPhone && showroom.phone && (
+                        <div className="flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
+                          <Phone
+                            size={16}
+                            className="shrink-0 text-[var(--accent)]"
+                          />
 
-                        <span>{showroom.phone}</span>
-                      </div>
+                          <span>{showroom.phone}</span>
+                        </div>
+                      )}
 
                       <div className="flex items-center gap-2 text-sm text-[var(--muted-foreground)]">
                         <CarFront
@@ -429,7 +440,7 @@ function ShowroomsPage() {
 
                     {/* Profile Link */}
                     <Link
-                      to={`/dealers/${showroom.slug}`}
+                      to={`/showrooms/${showroom.slug}`}
                       className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-bold text-black transition hover:opacity-90"
                     >
                       View Showroom

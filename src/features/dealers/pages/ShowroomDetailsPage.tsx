@@ -49,6 +49,10 @@ interface ShowroomProfile {
     instagram?: string;
     youtube?: string;
   };
+  contactPrivacy?: {
+    showPhone: boolean;
+    showWhatsApp: boolean;
+  };
   isDemo: boolean;
 }
 
@@ -110,7 +114,12 @@ const getPhoneHref = (phone: string) => {
 };
 
 const getWhatsAppHref = (phone: string) => {
-  const digits = phone.replace(/\D/g, "");
+  let digits = phone.replace(/\D/g, "");
+
+  // Bangladesh local mobile number to international format.
+  if (/^01[3-9]\d{8}$/.test(digits)) {
+    digits = `88${digits}`;
+  }
 
   return digits ? `https://wa.me/${digits}` : undefined;
 };
@@ -128,23 +137,32 @@ export default function ShowroomDetailsPage() {
   // Resolve Registered Showroom Identity
   // --------------------------------------------------
 
-  // Permanent slug is the primary identifier.
-  // Legacy URL matching is retained for older profile links.
-  const matchedRegisteredShowroom = useMemo(
-    () =>
-      registeredDealers.find((item) => {
-        const businessSlug = slugify(item.businessName);
-        const fullIdSlug = `${businessSlug}-${item.id}`;
-        const shortId = item.id.replace(/^dealer-/, "");
-        const shortIdSlug = `${businessSlug}-${shortId}`;
+  const matchedRegisteredShowroom = useMemo(() => {
+    const routeSlug = slugify(slug || "");
 
-        return (
-          item.registrationCategory === "registered-showroom" &&
-          (item.slug === slug || slug === fullIdSlug || slug === shortIdSlug)
-        );
-      }),
-    [registeredDealers, slug],
-  );
+    if (!routeSlug) return undefined;
+
+    return registeredDealers.find((item) => {
+      if (item.registrationCategory !== "registered-showroom") {
+        return false;
+      }
+
+      const businessSlug = slugify(item.businessName || "");
+      const storedSlug = slugify(item.slug || "");
+      const shortId = item.id.replace(/^dealer-/, "");
+
+      const possibleSlugs = [
+        storedSlug,
+        businessSlug,
+        `${businessSlug}-${item.id}`,
+        `${businessSlug}-${shortId}`,
+        item.id,
+        shortId,
+      ].map(slugify);
+
+      return possibleSlugs.includes(routeSlug);
+    });
+  }, [registeredDealers, slug]);
 
   // Only completed, approved and active showrooms are public.
   const registeredShowroom = useMemo(() => {
@@ -167,8 +185,8 @@ export default function ShowroomDetailsPage() {
     return matchedRegisteredShowroom;
   }, [matchedRegisteredShowroom]);
 
-  // Do not show demo data when the URL belongs to an
-  // existing registered showroom that is not publicly approved.
+  // Do not display demo information for an existing
+  // registered showroom that is not publicly approved.
   const demoShowroom = useMemo(
     () =>
       matchedRegisteredShowroom
@@ -185,6 +203,15 @@ export default function ShowroomDetailsPage() {
 
   const showroom = useMemo<ShowroomProfile | undefined>(() => {
     if (registeredShowroom) {
+      const registeredLocation = [
+        registeredShowroom.district,
+        registeredShowroom.city,
+        registeredShowroom.area,
+      ]
+        .map((value) => value?.trim())
+        .filter(Boolean)
+        .join(", ");
+
       return {
         id: registeredShowroom.id,
         slug: registeredShowroom.slug,
@@ -194,13 +221,22 @@ export default function ShowroomDetailsPage() {
         description:
           registeredShowroom.description ||
           "Welcome to our showroom. Contact us for vehicle details, availability and services.",
-        location: getLocationFromAddress(registeredShowroom.address),
-        address: registeredShowroom.address,
-        phone: registeredShowroom.phone,
-        email: registeredShowroom.email,
+        location:
+          registeredLocation ||
+          getLocationFromAddress(registeredShowroom.address || ""),
+        address: registeredShowroom.address || "",
+        phone: registeredShowroom.phone || "",
+        email: registeredShowroom.email || "",
+        website: registeredShowroom.website,
         verified: true,
         joinedAt: registeredShowroom.createdAt,
+        businessHours: registeredShowroom.businessHours,
         specialties: registeredShowroom.specialties || [],
+        socialLinks: registeredShowroom.socialLinks,
+        contactPrivacy: {
+          showPhone: registeredShowroom.contactPrivacy?.showPhone ?? true,
+          showWhatsApp: registeredShowroom.contactPrivacy?.showWhatsApp ?? true,
+        },
         isDemo: false,
       };
     }
@@ -225,6 +261,10 @@ export default function ShowroomDetailsPage() {
         specialties: demoShowroom.specialties || [],
         totalCarsSold: demoShowroom.totalCarsSold,
         socialLinks: demoShowroom.socialLinks,
+        contactPrivacy: {
+          showPhone: true,
+          showWhatsApp: true,
+        },
         isDemo: true,
       };
     }
@@ -239,15 +279,12 @@ export default function ShowroomDetailsPage() {
   const showroomCars = useMemo(() => {
     if (!showroom) return [];
 
-    // Demo inventory is restricted to this showroom.
     const demoInventory = newCars.filter((car) => car.dealerId === showroom.id);
 
-    // Managed inventory is also restricted to this showroom.
     const managedInventory = dealerInventory.filter(
       (car) => car.dealerId === showroom.id,
     );
 
-    // Merge only within the same showroom.
     // Managed inventory takes priority for matching showroom + slug.
     const carsByKey = new Map(
       demoInventory.map((car) => [`${car.dealerId}:${car.slug}`, car]),
@@ -257,7 +294,6 @@ export default function ShowroomDetailsPage() {
       carsByKey.set(`${car.dealerId}:${car.slug}`, car);
     });
 
-    // Soft-deleted records only affect their owning showroom.
     const deletedIds = new Set(
       deletedCars
         .filter((item) => item.car.dealerId === showroom.id)
@@ -331,9 +367,15 @@ export default function ShowroomDetailsPage() {
       ? new Date().getFullYear() - showroom.establishedYear
       : null;
 
-  const phoneHref = getPhoneHref(showroom.phone);
+  const canShowPhone = showroom.contactPrivacy?.showPhone ?? true;
 
-  const whatsappHref = getWhatsAppHref(showroom.phone);
+  const canShowWhatsApp = showroom.contactPrivacy?.showWhatsApp ?? true;
+
+  const phoneHref = canShowPhone ? getPhoneHref(showroom.phone) : undefined;
+
+  const whatsappHref = canShowWhatsApp
+    ? getWhatsAppHref(showroom.phone)
+    : undefined;
 
   const websiteUrl = getSafeExternalUrl(showroom.website);
 
@@ -648,6 +690,7 @@ export default function ShowroomDetailsPage() {
               </p>
 
               <div className="mt-5 space-y-5">
+                {/* Address */}
                 <div className="flex gap-3">
                   <MapPin
                     size={18}
@@ -658,32 +701,45 @@ export default function ShowroomDetailsPage() {
                     <p className="text-xs text-[var(--muted)]">Address</p>
 
                     <p className="mt-1 text-sm font-medium leading-6 text-[var(--text)]">
-                      {showroom.address}
+                      {showroom.address || "Not available"}
                     </p>
-                  </div>
-                </div>
 
-                <div className="flex gap-3">
-                  <Phone size={18} className="shrink-0 text-[var(--accent)]" />
-
-                  <div>
-                    <p className="text-xs text-[var(--muted)]">Phone</p>
-
-                    {phoneHref ? (
-                      <a
-                        href={phoneHref}
-                        className="mt-1 block text-sm font-medium text-[var(--text)] hover:text-[var(--accent)]"
-                      >
-                        {showroom.phone}
-                      </a>
-                    ) : (
-                      <p className="mt-1 text-sm text-[var(--muted)]">
-                        Not available
+                    {showroom.location && (
+                      <p className="mt-1 text-xs text-[var(--muted)]">
+                        {showroom.location}
                       </p>
                     )}
                   </div>
                 </div>
 
+                {/* Phone - Privacy controlled */}
+                {canShowPhone && (
+                  <div className="flex gap-3">
+                    <Phone
+                      size={18}
+                      className="shrink-0 text-[var(--accent)]"
+                    />
+
+                    <div>
+                      <p className="text-xs text-[var(--muted)]">Phone</p>
+
+                      {phoneHref ? (
+                        <a
+                          href={phoneHref}
+                          className="mt-1 block text-sm font-medium text-[var(--text)] hover:text-[var(--accent)]"
+                        >
+                          {showroom.phone}
+                        </a>
+                      ) : (
+                        <p className="mt-1 text-sm text-[var(--muted)]">
+                          Not available
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Email */}
                 {showroom.email && (
                   <div className="flex gap-3">
                     <Mail size={18} className="shrink-0 text-[var(--accent)]" />
@@ -701,6 +757,7 @@ export default function ShowroomDetailsPage() {
                   </div>
                 )}
 
+                {/* Website */}
                 {websiteUrl && (
                   <div className="flex gap-3">
                     <Globe
@@ -725,7 +782,8 @@ export default function ShowroomDetailsPage() {
                 )}
               </div>
 
-              {phoneHref && (
+              {/* Call - Privacy controlled */}
+              {canShowPhone && phoneHref && (
                 <a
                   href={phoneHref}
                   className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
@@ -735,7 +793,8 @@ export default function ShowroomDetailsPage() {
                 </a>
               )}
 
-              {whatsappHref && (
+              {/* WhatsApp - Privacy controlled */}
+              {canShowWhatsApp && whatsappHref && (
                 <a
                   href={whatsappHref}
                   target="_blank"
