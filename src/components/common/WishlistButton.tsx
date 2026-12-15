@@ -2,6 +2,8 @@ import { Heart } from "lucide-react";
 import { toast } from "react-hot-toast";
 
 import { useWishlistStore } from "../../store/wishlistStore";
+import { useCustomerAuthStore } from "../../store/customerAuthStore";
+
 import type { WishlistItem } from "../../types/wishlist";
 
 interface WishlistButtonProps {
@@ -16,11 +18,35 @@ function WishlistButton({ item, className = "" }: WishlistButtonProps) {
     (state) => state.removeFromWishlist,
   );
 
+  // Subscribe to authentication changes.
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
+
+  const customers = useCustomerAuthStore((state) => state.customers);
+
+  const isActiveCustomer = Boolean(
+    currentCustomer &&
+    customers.some(
+      (customer) =>
+        customer.id === currentCustomer.id &&
+        customer.accountStatus === "active",
+    ),
+  );
+
   const isInWishlist = useWishlistStore((state) =>
-    state.isInWishlist(item.carId, item.type),
+    isActiveCustomer ? state.isInWishlist(item.carId, item.type) : false,
   );
 
   const handleWishlist = () => {
+    // Recheck the latest authentication state before modifying data.
+    const authState = useCustomerAuthStore.getState();
+
+    if (!authState.isAuthenticated()) {
+      toast.error("Please log in with your customer account to use wishlist.");
+      return;
+    }
+
     if (isInWishlist) {
       removeFromWishlist(item.carId, item.type);
 
@@ -33,7 +59,7 @@ function WishlistButton({ item, className = "" }: WishlistButtonProps) {
     if (added) {
       toast.success("Added to wishlist");
     } else {
-      toast("This car is already in your wishlist");
+      toast.error("This car is already in your wishlist or cannot be saved.");
     }
   };
 

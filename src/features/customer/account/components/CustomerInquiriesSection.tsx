@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 
 import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
+import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
 import { useInquiryStore } from "../../../../store/inquiryStore";
 import type { CarInquiry, InquiryStatus } from "../../../../types/inquiry";
 
@@ -40,10 +41,12 @@ function formatDate(date: string) {
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: "Asia/Dhaka",
   });
 }
 
-const formatPrice = (price: number) => `৳${price.toLocaleString("en-BD")}`;
+const formatPrice = (price: number) =>
+  `৳${Number(price || 0).toLocaleString("en-BD")}`;
 
 function getStatusDetails(status: InquiryStatus) {
   const details = {
@@ -162,6 +165,7 @@ function InquiryCard({ inquiry }: { inquiry: CarInquiry }) {
           </button>
         </div>
 
+        {/* Vehicle information */}
         <div className="mt-4 flex flex-col gap-4 rounded-lg bg-[var(--surface-secondary)] p-3 sm:flex-row sm:items-center">
           <div className="h-32 w-full shrink-0 overflow-hidden rounded-lg bg-[var(--surface)] sm:h-24 sm:w-36">
             {inquiry.carImage ? (
@@ -171,6 +175,9 @@ function InquiryCard({ inquiry }: { inquiry: CarInquiry }) {
                 loading="lazy"
                 decoding="async"
                 className="h-full w-full object-cover"
+                onError={(event) => {
+                  event.currentTarget.style.display = "none";
+                }}
               />
             ) : (
               <div className="flex h-full items-center justify-center">
@@ -218,8 +225,10 @@ function InquiryCard({ inquiry }: { inquiry: CarInquiry }) {
           </div>
         </div>
 
+        {/* Expanded inquiry details */}
         {expanded && (
           <div className="mt-5 space-y-5 border-t border-[var(--border)] pt-5">
+            {/* Customer message */}
             <div>
               <h4 className="mb-3 flex items-center gap-2 text-sm font-bold text-[var(--text)]">
                 <MessageSquareText size={17} className="text-[var(--accent)]" />
@@ -233,12 +242,13 @@ function InquiryCard({ inquiry }: { inquiry: CarInquiry }) {
                   </p>
                 )}
 
-                <p className="whitespace-pre-wrap text-sm leading-7 text-[var(--muted)]">
+                <p className="whitespace-pre-wrap break-words text-sm leading-7 text-[var(--muted)]">
                   {inquiry.message}
                 </p>
               </div>
             </div>
 
+            {/* Dealer response */}
             <div>
               <h4 className="mb-3 flex items-center gap-2 text-sm font-bold text-[var(--text)]">
                 <Send size={17} className="text-[var(--accent)]" />
@@ -263,7 +273,7 @@ function InquiryCard({ inquiry }: { inquiry: CarInquiry }) {
                     </span>
                   </div>
 
-                  <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-[var(--muted)]">
+                  <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-7 text-[var(--muted)]">
                     {inquiry.dealerResponse.message}
                   </p>
                 </div>
@@ -287,6 +297,7 @@ function InquiryCard({ inquiry }: { inquiry: CarInquiry }) {
               )}
             </div>
 
+            {/* Dealer and reference information */}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-lg border border-[var(--border)] p-4">
                 <p className="text-xs text-[var(--muted)]">Dealer</p>
@@ -325,31 +336,51 @@ function CustomerInquiriesSection() {
     (state) => state.currentCustomer,
   );
 
-  // Subscribe directly to the inquiries array.
-  // This ensures the component re-renders when inquiries change.
+  const isCustomerAuthenticated = useCustomerAuthStore((state) =>
+    state.isAuthenticated(),
+  );
+
+  const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
+  // Subscribe to the store array for reactive updates.
   const inquiries = useInquiryStore((state) => state.inquiries);
 
   const [activeFilter, setActiveFilter] = useState<FilterType>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Only show inquiries belonging to the currently logged-in customer.
-  const myInquiries = useMemo(
-    () =>
-      currentCustomer
-        ? inquiries.filter(
-            (inquiry) => inquiry.customerId === currentCustomer.id,
-          )
-        : [],
-    [inquiries, currentCustomer?.id],
-  );
+  const customerId = currentCustomer?.id;
+
+  const hasValidCustomerSession =
+    Boolean(currentCustomer) &&
+    Boolean(customerId) &&
+    isCustomerAuthenticated &&
+    !currentDealer;
+
+  // Only retrieve inquiries belonging to the authenticated customer.
+  // The store getter applies the same ownership rule.
+  const myInquiries = useMemo(() => {
+    if (!hasValidCustomerSession || !customerId) {
+      return [];
+    }
+
+    return useInquiryStore
+      .getState()
+      .getInquiriesByCustomerId(customerId)
+      .filter((inquiry) => inquiry.customerId === customerId);
+  }, [inquiries, customerId, hasValidCustomerSession]);
 
   // Latest inquiries appear first.
   const sortedInquiries = useMemo(
     () =>
-      [...myInquiries].sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      ),
+      [...myInquiries].sort((a, b) => {
+        const firstDate = new Date(a.createdAt).getTime();
+        const secondDate = new Date(b.createdAt).getTime();
+
+        return (
+          (Number.isFinite(secondDate) ? secondDate : 0) -
+          (Number.isFinite(firstDate) ? firstDate : 0)
+        );
+      }),
     [myInquiries],
   );
 
@@ -366,16 +397,19 @@ function CustomerInquiriesSection() {
         inquiry.referenceNumber.toLowerCase().includes(query) ||
         inquiry.carTitle.toLowerCase().includes(query) ||
         inquiry.dealerName.toLowerCase().includes(query) ||
-        inquiry.subject?.toLowerCase().includes(query);
+        (inquiry.subject ?? "").toLowerCase().includes(query);
 
       return matchesFilter && matchesSearch;
     });
   }, [sortedInquiries, activeFilter, searchQuery]);
 
-  if (!currentCustomer) return null;
+  // Never expose customer inquiry data to guests or dealer sessions.
+  if (!hasValidCustomerSession) {
+    return null;
+  }
 
-  const responseCount = sortedInquiries.filter(
-    (inquiry) => inquiry.dealerResponse,
+  const responseCount = sortedInquiries.filter((inquiry) =>
+    Boolean(inquiry.dealerResponse),
   ).length;
 
   const pendingCount = sortedInquiries.filter((inquiry) =>
@@ -559,7 +593,7 @@ function CustomerInquiriesSection() {
 
         <p className="text-xs leading-6 text-[var(--muted)]">
           Your inquiry history is private. Only inquiries associated with your
-          customer account are displayed here.
+          authenticated customer account are displayed here.
         </p>
       </div>
     </section>

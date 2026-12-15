@@ -126,7 +126,15 @@ function App() {
 
           {/* Car Comparison and Wishlist */}
           <Route path="/compare" element={<ComparisonPage />} />
-          <Route path="/wishlist" element={<WishlistPage />} />
+          {/* Customer Wishlist */}
+          <Route
+            path="/wishlist"
+            element={
+              <CustomerProtectedRoute>
+                <WishlistPage />
+              </CustomerProtectedRoute>
+            }
+          />
 
           {/* Used Cars Marketplace */}
           <Route path="/cars" element={<UsedCarsPage />} />
