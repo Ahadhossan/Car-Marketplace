@@ -316,22 +316,21 @@ export function normalizeBusinessHours(
 export function normalizeContactPrivacy(
   value: unknown,
 ): ContactPrivacySettings {
-  if (!value || typeof value !== "object") {
-    return { ...DEFAULT_CONTACT_PRIVACY };
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {
+      showPhone: false,
+      showWhatsApp: false,
+    };
   }
 
   const privacy = value as Partial<ContactPrivacySettings>;
 
   return {
     showPhone:
-      typeof privacy.showPhone === "boolean"
-        ? privacy.showPhone
-        : DEFAULT_CONTACT_PRIVACY.showPhone,
+      typeof privacy.showPhone === "boolean" ? privacy.showPhone : false,
 
     showWhatsApp:
-      typeof privacy.showWhatsApp === "boolean"
-        ? privacy.showWhatsApp
-        : DEFAULT_CONTACT_PRIVACY.showWhatsApp,
+      typeof privacy.showWhatsApp === "boolean" ? privacy.showWhatsApp : false,
   };
 }
 

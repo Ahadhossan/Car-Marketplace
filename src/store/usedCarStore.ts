@@ -3,66 +3,115 @@ import { persist, createJSONStorage } from "zustand/middleware";
 
 import type { UsedCar } from "../types/usedCar";
 import { useCustomerAuthStore } from "./customerAuthStore";
+import {
+  useDealerAuthStore,
+  isDealerEligibleForPublicListings,
+} from "./dealerAuthStore";
 
 interface DeletedUsedCar {
   car: UsedCar;
   deletedAt: string;
 }
 
+interface StoreActionResult {
+  success: boolean;
+  message: string;
+}
+
 interface UsedCarState {
   cars: UsedCar[];
   deletedCars: DeletedUsedCar[];
 
-  addCar: (car: UsedCar) => void;
-  updateCar: (id: string, updatedData: Partial<UsedCar>) => void;
-  deleteCar: (id: string) => void;
-  restoreCar: (id: string) => void;
-  permanentlyDeleteCar: (id: string) => void;
+  addCar: (car: UsedCar) => StoreActionResult;
+  updateCar: (id: string, updatedData: Partial<UsedCar>) => StoreActionResult;
+  deleteCar: (id: string) => StoreActionResult;
+  restoreCar: (id: string) => StoreActionResult;
+  permanentlyDeleteCar: (id: string) => StoreActionResult;
 
   getCarById: (id: string) => UsedCar | undefined;
   getCarsBySellerId: (sellerId: string) => UsedCar[];
   getDeletedCarsBySellerId: (sellerId: string) => DeletedUsedCar[];
 }
 
+type ActiveSeller = {
+  id: string;
+  name: string;
+  phone: string;
+  sellerType: "individual" | "dealer";
+  sellerVerified: boolean;
+};
+
 // --------------------------------------------------
-// Authentication Helpers
+// AUTHENTICATED SELLER
 // --------------------------------------------------
 
-function getActiveCustomer() {
-  const auth = useCustomerAuthStore.getState();
+function getActiveSeller(): ActiveSeller | null {
+  const dealerAuth = useDealerAuthStore.getState();
 
-  if (!auth.isAuthenticated() || !auth.currentCustomer) {
+  if (dealerAuth.currentDealer?.id) {
+    const dealer = dealerAuth.dealers.find(
+      (item) => item.id === dealerAuth.currentDealer?.id,
+    );
+
+    if (!dealer) return null;
+
+    if (dealer.registrationCategory !== "authorized-dealer") {
+      return null;
+    }
+
+    if (!isDealerEligibleForPublicListings(dealer)) {
+      return null;
+    }
+
+    return {
+      id: dealer.id,
+      name: dealer.businessName,
+      phone: dealer.phone,
+      sellerType: "dealer",
+      sellerVerified: true,
+    };
+  }
+
+  const customerAuth = useCustomerAuthStore.getState();
+
+  if (!customerAuth.isAuthenticated() || !customerAuth.currentCustomer) {
     return null;
   }
 
-  const customer = auth.customers.find(
-    (item) => item.id === auth.currentCustomer?.id,
+  const customer = customerAuth.customers.find(
+    (item) => item.id === customerAuth.currentCustomer?.id,
   );
 
   if (!customer || customer.accountStatus !== "active") {
     return null;
   }
 
-  return auth.currentCustomer;
+  return {
+    id: customer.id,
+    name: customer.fullName,
+    phone: customer.phone,
+    sellerType: "individual",
+    sellerVerified: false,
+  };
 }
 
 // --------------------------------------------------
-// Validation Helpers
+// VALIDATION HELPERS
 // --------------------------------------------------
 
 function isValidString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function isValidPrice(value: number) {
+function isValidPrice(value: number): boolean {
   return Number.isFinite(value) && value > 0;
 }
 
-function isValidMileage(value: number) {
+function isValidMileage(value: number): boolean {
   return Number.isFinite(value) && value >= 0;
 }
 
-function isValidYear(value: number) {
+function isValidYear(value: number): boolean {
   const currentYear = new Date().getFullYear();
 
   return Number.isInteger(value) && value >= 1950 && value <= currentYear + 1;
@@ -77,8 +126,15 @@ function isValidUsedCar(car: UsedCar): boolean {
     !isValidString(car.title) ||
     !isValidString(car.location) ||
     !isValidString(car.address) ||
-    !isValidString(car.description)
+    !isValidString(car.sellerId) ||
+    !isValidString(car.sellerName) ||
+    !isValidString(car.phone)
   ) {
+    return false;
+  }
+
+  // Description is optional.
+  if (typeof car.description !== "string" || car.description.length > 3000) {
     return false;
   }
 
@@ -88,8 +144,8 @@ function isValidUsedCar(car: UsedCar): boolean {
     !isValidYear(car.manufacturingYear) ||
     !isValidYear(car.registrationYear) ||
     car.registrationYear < car.manufacturingYear ||
-    !Number.isFinite(car.engineCC) ||
-    car.engineCC < 0
+    !Number.isInteger(car.engineCC) ||
+    car.engineCC <= 0
   ) {
     return false;
   }
@@ -104,10 +160,14 @@ function isValidUsedCar(car: UsedCar): boolean {
   }
 
   if (
+    !["individual", "dealer"].includes(car.sellerType) ||
+    typeof car.sellerVerified !== "boolean" ||
     !Array.isArray(car.images) ||
     !Array.isArray(car.features) ||
     !Number.isInteger(car.ownership) ||
-    car.ownership < 1
+    car.ownership < 1 ||
+    !car.images.every(isValidString) ||
+    !car.features.every(isValidString)
   ) {
     return false;
   }
@@ -116,7 +176,39 @@ function isValidUsedCar(car: UsedCar): boolean {
 }
 
 // --------------------------------------------------
-// Duplicate Helpers
+// NORMALIZATION
+// --------------------------------------------------
+
+function normalizeCar(car: UsedCar): UsedCar {
+  return {
+    ...car,
+    id: car.id.trim(),
+    slug: car.slug.trim(),
+    title: car.title.trim(),
+    brand: car.brand.trim(),
+    model: car.model.trim(),
+    description:
+      typeof car.description === "string" ? car.description.trim() : "",
+    location: car.location.trim(),
+    address: car.address.trim(),
+    sellerId: car.sellerId.trim(),
+    sellerName: car.sellerName.trim(),
+    phone: car.phone.trim(),
+    images: Array.isArray(car.images)
+      ? car.images.map((image) => image.trim())
+      : [],
+    features: Array.isArray(car.features)
+      ? car.features.map((feature) => feature.trim())
+      : [],
+  };
+}
+
+function normalizeSlug(slug: string): string {
+  return slug.trim().toLowerCase();
+}
+
+// --------------------------------------------------
+// DUPLICATE HELPERS
 // --------------------------------------------------
 
 function isDuplicateCarId(
@@ -124,7 +216,7 @@ function isDuplicateCarId(
   cars: UsedCar[],
   deletedCars: DeletedUsedCar[],
   excludedId?: string,
-) {
+): boolean {
   return (
     cars.some((car) => car.id !== excludedId && car.id === id) ||
     deletedCars.some((item) => item.car.id !== excludedId && item.car.id === id)
@@ -136,17 +228,32 @@ function isDuplicateCarSlug(
   cars: UsedCar[],
   deletedCars: DeletedUsedCar[],
   excludedId?: string,
-) {
+): boolean {
+  const normalizedSlug = normalizeSlug(slug);
+
   return (
-    cars.some((car) => car.id !== excludedId && car.slug === slug) ||
+    cars.some(
+      (car) =>
+        car.id !== excludedId && normalizeSlug(car.slug) === normalizedSlug,
+    ) ||
     deletedCars.some(
-      (item) => item.car.id !== excludedId && item.car.slug === slug,
+      (item) =>
+        item.car.id !== excludedId &&
+        normalizeSlug(item.car.slug) === normalizedSlug,
     )
   );
 }
 
 // --------------------------------------------------
-// Store
+// SELLER OWNERSHIP
+// --------------------------------------------------
+
+function ownsCar(car: UsedCar, seller: ActiveSeller): boolean {
+  return car.sellerId === seller.id && car.sellerType === seller.sellerType;
+}
+
+// --------------------------------------------------
+// STORE
 // --------------------------------------------------
 
 export const useUsedCarStore = create<UsedCarState>()(
@@ -155,218 +262,301 @@ export const useUsedCarStore = create<UsedCarState>()(
       cars: [],
       deletedCars: [],
 
-      // --------------------------------------------------
-      // Add Car
-      // --------------------------------------------------
+      // ----------------------------------------------
+      // ADD USED CAR
+      // ----------------------------------------------
 
       addCar: (car) => {
-        const customer = getActiveCustomer();
+        const seller = getActiveSeller();
 
-        if (!customer) return;
-
-        const newCar: UsedCar = {
-          ...car,
-
-          // Seller identity always comes from authenticated account.
-          sellerId: customer.id,
-          sellerName: customer.fullName,
-          sellerType: "individual",
-          sellerVerified: false,
-          phone: customer.phone,
-
-          id: car.id?.trim() ?? "",
-          slug: car.slug?.trim() ?? "",
-          title: car.title?.trim() ?? "",
-          brand: car.brand?.trim() ?? "",
-          model: car.model?.trim() ?? "",
-          location: car.location?.trim() ?? "",
-          address: car.address?.trim() ?? "",
-          description: car.description?.trim() ?? "",
-          status: "available",
-        };
-
-        if (!isValidUsedCar(newCar)) return;
-
-        set((state) => {
-          const duplicateId = isDuplicateCarId(
-            newCar.id,
-            state.cars,
-            state.deletedCars,
-          );
-
-          const duplicateSlug = isDuplicateCarSlug(
-            newCar.slug,
-            state.cars,
-            state.deletedCars,
-          );
-
-          if (duplicateId || duplicateSlug) return state;
-
+        if (!seller) {
           return {
-            cars: [newCar, ...state.cars],
+            success: false,
+            message:
+              "Your account is not eligible to publish used car listings.",
           };
+        }
+
+        const newCar = normalizeCar({
+          ...car,
+          sellerId: seller.id,
+          sellerName: seller.name,
+          sellerType: seller.sellerType,
+          sellerVerified: seller.sellerVerified,
+          phone: seller.phone,
+          status: "available",
         });
+
+        if (!isValidUsedCar(newCar)) {
+          return {
+            success: false,
+            message:
+              "Some car information is invalid. Please check the required fields.",
+          };
+        }
+
+        const currentState = get();
+
+        if (
+          isDuplicateCarId(
+            newCar.id,
+            currentState.cars,
+            currentState.deletedCars,
+          )
+        ) {
+          return {
+            success: false,
+            message: "A listing with this ID already exists.",
+          };
+        }
+
+        if (
+          isDuplicateCarSlug(
+            newCar.slug,
+            currentState.cars,
+            currentState.deletedCars,
+          )
+        ) {
+          return {
+            success: false,
+            message: "A listing with this URL already exists.",
+          };
+        }
+
+        set((state) => ({
+          cars: [newCar, ...state.cars],
+        }));
+
+        const savedCar = get().cars.find((item) => item.id === newCar.id);
+
+        if (!savedCar) {
+          return {
+            success: false,
+            message: "Unable to save your listing.",
+          };
+        }
+
+        return {
+          success: true,
+          message: "Your used car listing has been created successfully.",
+        };
       },
 
-      // --------------------------------------------------
-      // Update Car
-      // --------------------------------------------------
+      // ----------------------------------------------
+      // UPDATE USED CAR
+      // ----------------------------------------------
 
       updateCar: (id, updatedData) => {
-        const customer = getActiveCustomer();
+        const seller = getActiveSeller();
 
-        if (!customer || !id) return;
-
-        set((state) => {
-          const existingCar = state.cars.find(
-            (car) => car.id === id && car.sellerId === customer.id,
-          );
-
-          if (!existingCar) return state;
-
-          // Never accept changes to seller identity or listing identity.
-          const updatedCar: UsedCar = {
-            ...existingCar,
-            ...updatedData,
-
-            id: existingCar.id,
-            sellerId: existingCar.sellerId,
-            sellerName: existingCar.sellerName,
-            sellerType: existingCar.sellerType,
-            sellerVerified: existingCar.sellerVerified,
-            phone: existingCar.phone,
+        if (!seller || !id) {
+          return {
+            success: false,
+            message: "Unable to verify the seller account.",
           };
+        }
 
-          updatedCar.slug = updatedCar.slug.trim();
-          updatedCar.title = updatedCar.title.trim();
-          updatedCar.brand = updatedCar.brand.trim();
-          updatedCar.model = updatedCar.model.trim();
-          updatedCar.location = updatedCar.location.trim();
-          updatedCar.address = updatedCar.address.trim();
-          updatedCar.description = updatedCar.description.trim();
+        const existingCar = get().cars.find(
+          (car) => car.id === id && ownsCar(car, seller),
+        );
 
-          if (!isValidUsedCar(updatedCar)) return state;
+        if (!existingCar) {
+          return {
+            success: false,
+            message: "Listing not found or access denied.",
+          };
+        }
 
-          const duplicateSlug = isDuplicateCarSlug(
+        const updatedCar = normalizeCar({
+          ...existingCar,
+          ...updatedData,
+
+          id: existingCar.id,
+          sellerId: existingCar.sellerId,
+          sellerName: existingCar.sellerName,
+          sellerType: existingCar.sellerType,
+          sellerVerified: existingCar.sellerVerified,
+          phone: existingCar.phone,
+        });
+
+        if (!isValidUsedCar(updatedCar)) {
+          return {
+            success: false,
+            message: "Invalid car information.",
+          };
+        }
+
+        const state = get();
+
+        if (
+          isDuplicateCarSlug(
             updatedCar.slug,
             state.cars,
             state.deletedCars,
             existingCar.id,
-          );
-
-          if (duplicateSlug) return state;
-
+          )
+        ) {
           return {
-            cars: state.cars.map((car) => (car.id === id ? updatedCar : car)),
+            success: false,
+            message: "Another listing already uses this URL.",
           };
-        });
+        }
+
+        set((current) => ({
+          cars: current.cars.map((car) => (car.id === id ? updatedCar : car)),
+        }));
+
+        return {
+          success: true,
+          message: "Your listing has been updated successfully.",
+        };
       },
 
-      // --------------------------------------------------
-      // Soft Delete Car
-      // --------------------------------------------------
+      // ----------------------------------------------
+      // SOFT DELETE
+      // ----------------------------------------------
 
       deleteCar: (id) => {
-        const customer = getActiveCustomer();
+        const seller = getActiveSeller();
 
-        if (!customer || !id) return;
-
-        set((state) => {
-          const car = state.cars.find(
-            (item) => item.id === id && item.sellerId === customer.id,
-          );
-
-          if (!car) return state;
-
-          const alreadyDeleted = state.deletedCars.some(
-            (item) => item.car.id === id,
-          );
-
-          if (alreadyDeleted) return state;
-
+        if (!seller || !id) {
           return {
-            cars: state.cars.filter((item) => item.id !== id),
-
-            deletedCars: [
-              {
-                car,
-                deletedAt: new Date().toISOString(),
-              },
-              ...state.deletedCars,
-            ],
+            success: false,
+            message: "Unable to verify the seller account.",
           };
-        });
+        }
+
+        const car = get().cars.find(
+          (item) => item.id === id && ownsCar(item, seller),
+        );
+
+        if (!car) {
+          return {
+            success: false,
+            message: "Listing not found or access denied.",
+          };
+        }
+
+        set((state) => ({
+          cars: state.cars.filter((item) => item.id !== id),
+          deletedCars: [
+            {
+              car,
+              deletedAt: new Date().toISOString(),
+            },
+            ...state.deletedCars,
+          ],
+        }));
+
+        return {
+          success: true,
+          message: "Listing moved to deleted items.",
+        };
       },
 
-      // --------------------------------------------------
-      // Restore Deleted Car
-      // --------------------------------------------------
+      // ----------------------------------------------
+      // RESTORE DELETED CAR
+      // ----------------------------------------------
 
       restoreCar: (id) => {
-        const customer = getActiveCustomer();
+        const seller = getActiveSeller();
 
-        if (!customer || !id) return;
+        if (!seller || !id) {
+          return {
+            success: false,
+            message: "Unable to verify the seller account.",
+          };
+        }
 
-        set((state) => {
-          const deletedItem = state.deletedCars.find(
-            (item) => item.car.id === id && item.car.sellerId === customer.id,
-          );
+        const state = get();
 
-          if (!deletedItem) return state;
+        const deletedItem = state.deletedCars.find(
+          (item) => item.car.id === id && ownsCar(item.car, seller),
+        );
 
-          const duplicateId = isDuplicateCarId(
+        if (!deletedItem) {
+          return {
+            success: false,
+            message: "Deleted listing not found or access denied.",
+          };
+        }
+
+        const remainingDeletedCars = state.deletedCars.filter(
+          (item) => item.car.id !== id,
+        );
+
+        if (
+          isDuplicateCarId(
             deletedItem.car.id,
             state.cars,
-            state.deletedCars,
-            deletedItem.car.id,
-          );
-
-          const duplicateSlug = isDuplicateCarSlug(
+            remainingDeletedCars,
+          ) ||
+          isDuplicateCarSlug(
             deletedItem.car.slug,
             state.cars,
-            state.deletedCars,
-            deletedItem.car.id,
-          );
-
-          if (duplicateId || duplicateSlug) return state;
-
-          const restoredCar: UsedCar = {
-            ...deletedItem.car,
-            status: "available",
-          };
-
+            remainingDeletedCars,
+          )
+        ) {
           return {
-            deletedCars: state.deletedCars.filter((item) => item.car.id !== id),
-            cars: [restoredCar, ...state.cars],
+            success: false,
+            message: "This listing conflicts with an existing listing.",
           };
-        });
+        }
+
+        const restoredCar: UsedCar = {
+          ...deletedItem.car,
+          status: "available",
+        };
+
+        set((current) => ({
+          deletedCars: current.deletedCars.filter((item) => item.car.id !== id),
+          cars: [restoredCar, ...current.cars],
+        }));
+
+        return {
+          success: true,
+          message: "Your listing has been restored.",
+        };
       },
 
-      // --------------------------------------------------
-      // Permanently Delete Car
-      // --------------------------------------------------
+      // ----------------------------------------------
+      // PERMANENTLY DELETE
+      // ----------------------------------------------
 
       permanentlyDeleteCar: (id) => {
-        const customer = getActiveCustomer();
+        const seller = getActiveSeller();
 
-        if (!customer || !id) return;
-
-        set((state) => {
-          const ownsDeletedCar = state.deletedCars.some(
-            (item) => item.car.id === id && item.car.sellerId === customer.id,
-          );
-
-          if (!ownsDeletedCar) return state;
-
+        if (!seller || !id) {
           return {
-            deletedCars: state.deletedCars.filter((item) => item.car.id !== id),
+            success: false,
+            message: "Unable to verify the seller account.",
           };
-        });
+        }
+
+        const ownsDeletedCar = get().deletedCars.some(
+          (item) => item.car.id === id && ownsCar(item.car, seller),
+        );
+
+        if (!ownsDeletedCar) {
+          return {
+            success: false,
+            message: "Deleted listing not found or access denied.",
+          };
+        }
+
+        set((state) => ({
+          deletedCars: state.deletedCars.filter((item) => item.car.id !== id),
+        }));
+
+        return {
+          success: true,
+          message: "Listing permanently deleted.",
+        };
       },
 
-      // --------------------------------------------------
-      // Get Car By ID
-      // --------------------------------------------------
+      // ----------------------------------------------
+      // GET CAR BY ID
+      // ----------------------------------------------
 
       getCarById: (id) => {
         if (!id) return undefined;
@@ -374,30 +564,28 @@ export const useUsedCarStore = create<UsedCarState>()(
         return get().cars.find((car) => car.id === id);
       },
 
-      // --------------------------------------------------
-      // Get Cars By Seller ID
-      // --------------------------------------------------
+      // ----------------------------------------------
+      // GET CARS BY SELLER
+      // ----------------------------------------------
 
       getCarsBySellerId: (sellerId) => {
-        const customer = getActiveCustomer();
+        const seller = getActiveSeller();
 
-        if (!customer || sellerId !== customer.id) return [];
+        if (!seller || sellerId !== seller.id) return [];
 
-        return get().cars.filter((car) => car.sellerId === customer.id);
+        return get().cars.filter((car) => ownsCar(car, seller));
       },
 
-      // --------------------------------------------------
-      // Get Deleted Cars By Seller ID
-      // --------------------------------------------------
+      // ----------------------------------------------
+      // GET DELETED CARS BY SELLER
+      // ----------------------------------------------
 
       getDeletedCarsBySellerId: (sellerId) => {
-        const customer = getActiveCustomer();
+        const seller = getActiveSeller();
 
-        if (!customer || sellerId !== customer.id) return [];
+        if (!seller || sellerId !== seller.id) return [];
 
-        return get().deletedCars.filter(
-          (item) => item.car.sellerId === customer.id,
-        );
+        return get().deletedCars.filter((item) => ownsCar(item.car, seller));
       },
     }),
     {

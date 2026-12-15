@@ -31,12 +31,16 @@ import CarPartsExplorer from "../components/CarPartsExplorer";
 import PriceEstimator from "../components/PriceEstimator";
 import EMICalculator from "../../../components/common/EMICalculator";
 import TotalCostEstimator from "../../../components/common/TotalCostEstimator";
+import CarInspectionChecklist from "../../../components/cars/CarInspectionChecklist";
 import { usedCars } from "../../../data/usedCars";
 import CarImageGallery from "../../../components/common/CarImageGallery";
 import { useRecentlyViewedStore } from "../../../store/recentlyViewedStore";
 import { useUsedCarStore } from "../../../store/usedCarStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
-import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+import {
+  useDealerAuthStore,
+  isDealerEligibleForPublicListings,
+} from "../../../store/dealerAuthStore";
 import { useReportStore } from "../../../store/reportStore";
 
 import type {
@@ -324,6 +328,8 @@ function UsedCarDetailsPage() {
 
   const dealerAccounts = useDealerAuthStore((state) => state.dealers);
 
+  const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
   const addRecentlyViewed = useRecentlyViewedStore(
     (state) => state.addRecentlyViewed,
   );
@@ -344,11 +350,14 @@ function UsedCarDetailsPage() {
   // --------------------------------------------------
 
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+
   const [reportTargetType, setReportTargetType] =
     useState<ReportTargetType>("listing");
+
   const [reportReason, setReportReason] = useState<ReportReason>(
     "misleading_information",
   );
+
   const [reportDescription, setReportDescription] = useState("");
   const [reportError, setReportError] = useState("");
 
@@ -402,7 +411,7 @@ function UsedCarDetailsPage() {
   }
 
   // --------------------------------------------------
-  // Seller account and contact privacy
+  // Seller account and eligibility
   // --------------------------------------------------
 
   const customerSeller =
@@ -415,20 +424,54 @@ function UsedCarDetailsPage() {
       ? dealerAccounts.find((seller) => seller.id === car.sellerId)
       : undefined;
 
+  const isDealerSellerEligible =
+    car.sellerType === "dealer" &&
+    Boolean(dealerSeller) &&
+    isDealerEligibleForPublicListings(dealerSeller!);
+
+  const isSellerVerified =
+    Boolean(car.sellerVerified) &&
+    (car.sellerType === "individual" || isDealerSellerEligible);
+
+  // --------------------------------------------------
+  // Seller profile route
+  // --------------------------------------------------
+
+  const dealerProfilePath =
+    isDealerSellerEligible && dealerSeller?.slug
+      ? dealerSeller.registrationCategory === "registered-showroom"
+        ? `/showrooms/${dealerSeller.slug}`
+        : `/dealers/${dealerSeller.slug}`
+      : "";
+
+  // --------------------------------------------------
+  // Contact privacy
+  // Fail closed: missing account/settings or
+  // unverified seller means no direct contact.
+  // --------------------------------------------------
+
   const sellerContactPrivacy = {
     showPhone:
-      customerSeller?.contactPrivacy?.showPhone ??
-      dealerSeller?.contactPrivacy?.showPhone ??
-      true,
+      isSellerVerified &&
+      (car.sellerType === "individual"
+        ? customerSeller?.contactPrivacy?.showPhone === true
+        : isDealerSellerEligible &&
+          dealerSeller?.contactPrivacy?.showPhone === true),
 
     showWhatsApp:
-      customerSeller?.contactPrivacy?.showWhatsApp ??
-      dealerSeller?.contactPrivacy?.showWhatsApp ??
-      true,
+      isSellerVerified &&
+      (car.sellerType === "individual"
+        ? customerSeller?.contactPrivacy?.showWhatsApp === true
+        : isDealerSellerEligible &&
+          dealerSeller?.contactPrivacy?.showWhatsApp === true),
   };
 
   const sellerContactNumber =
-    customerSeller?.phone || dealerSeller?.phone || car.phone || "";
+    car.sellerType === "individual"
+      ? customerSeller?.phone || ""
+      : isDealerSellerEligible
+        ? dealerSeller?.phone || ""
+        : "";
 
   const normalizedSellerPhone = normalizeBangladeshPhone(sellerContactNumber);
 
@@ -464,10 +507,22 @@ function UsedCarDetailsPage() {
   // --------------------------------------------------
 
   const carLocation = formatLocation(car);
-  const sellerName = car.sellerName || "Private Seller";
+
+  const sellerName =
+    car.sellerType === "dealer"
+      ? dealerSeller?.businessName || car.sellerName || "Car Dealer"
+      : car.sellerName || "Private Seller";
 
   const sellerType =
-    car.sellerType === "dealer" ? "Car Dealer" : "Individual Seller";
+    car.sellerType === "dealer"
+      ? dealerSeller?.registrationCategory === "registered-showroom"
+        ? "Registered Showroom"
+        : "Authorized Dealer"
+      : "Individual Seller";
+
+  // const isSellerVerified =
+  //   Boolean(car.sellerVerified) &&
+  //   (car.sellerType === "individual" || isDealerSellerEligible);
 
   const sellerInitials = getInitials(sellerName);
   const features = car.features || [];
@@ -570,9 +625,12 @@ function UsedCarDetailsPage() {
   // --------------------------------------------------
 
   const isOwnListing =
-    car.sellerType === "individual" &&
-    Boolean(currentCustomer?.id) &&
-    currentCustomer?.id === car.sellerId;
+    (car.sellerType === "individual" &&
+      Boolean(currentCustomer?.id) &&
+      currentCustomer?.id === car.sellerId) ||
+    (car.sellerType === "dealer" &&
+      Boolean(currentDealer?.id) &&
+      currentDealer?.id === car.sellerId);
 
   // --------------------------------------------------
   // Make an Offer helpers
@@ -582,6 +640,11 @@ function UsedCarDetailsPage() {
     car.status === "available" && car.negotiable && !isOwnListing;
 
   const handleOpenOffer = () => {
+    if (currentDealer) {
+      toast.error("Dealer accounts cannot make customer offers.");
+      return;
+    }
+
     if (!currentCustomer) {
       navigate("/customer/login", {
         state: {
@@ -592,7 +655,6 @@ function UsedCarDetailsPage() {
           },
         },
       });
-
       return;
     }
 
@@ -604,6 +666,15 @@ function UsedCarDetailsPage() {
 
   const handleOfferSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
+    if (currentDealer || !currentCustomer) {
+      setOfferError(
+        currentDealer
+          ? "Dealer accounts cannot make customer offers."
+          : "Please sign in with a customer account to make an offer.",
+      );
+      return;
+    }
 
     const amount = Number(offerAmount);
 
@@ -643,6 +714,11 @@ Thank you.`,
   // --------------------------------------------------
 
   const handleOpenReport = (targetType: ReportTargetType) => {
+    if (currentDealer) {
+      toast.error("Dealer accounts cannot submit customer reports.");
+      return;
+    }
+
     if (!currentCustomer) {
       navigate("/customer/login", {
         state: {
@@ -653,7 +729,6 @@ Thank you.`,
           },
         },
       });
-
       return;
     }
 
@@ -679,9 +754,13 @@ Thank you.`,
   const handleReportSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
+    if (currentDealer) {
+      setReportError("Dealer accounts cannot submit customer reports.");
+      return;
+    }
+
     if (!currentCustomer?.id) {
       setIsReportModalOpen(false);
-
       navigate("/customer/login", {
         state: {
           from: {
@@ -691,7 +770,6 @@ Thank you.`,
           },
         },
       });
-
       return;
     }
 
@@ -842,7 +920,7 @@ Thank you.`,
                 {statusLabel}
               </span>
 
-              {car.sellerVerified && (
+              {isSellerVerified && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-3 py-1 text-xs font-medium text-[var(--text)]">
                   <BadgeCheck size={14} className="text-[var(--accent)]" />
                   Verified Seller
@@ -1308,6 +1386,12 @@ Thank you.`,
                 </p>
               </div>
             </section>
+
+            {/* Buyer Car Inspection Checklist */}
+
+            <section>
+              <CarInspectionChecklist carType="used" />
+            </section>
           </div>
 
           {/* Right Sidebar */}
@@ -1431,12 +1515,22 @@ Thank you.`,
                   <p className="mt-1 text-xs text-[var(--muted)]">
                     {sellerType}
                   </p>
+
+                  {dealerProfilePath && (
+                    <Link
+                      to={dealerProfilePath}
+                      className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] transition hover:opacity-80"
+                    >
+                      View Seller Profile
+                      <ArrowLeft className="rotate-180" size={13} />
+                    </Link>
+                  )}
                 </div>
               </div>
 
               {/* Verification */}
 
-              {car.sellerVerified ? (
+              {isSellerVerified ? (
                 <div className="mt-4 inline-flex items-center gap-2 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-500">
                   <BadgeCheck size={15} />
                   Verified Seller
@@ -1628,11 +1722,13 @@ Thank you.`,
                     const nextTarget = event.target.value as ReportTargetType;
 
                     setReportTargetType(nextTarget);
+
                     setReportReason(
                       nextTarget === "seller"
                         ? "suspicious_seller"
                         : "misleading_information",
                     );
+
                     setReportError("");
                   }}
                   className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] px-4 py-3 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)]"
