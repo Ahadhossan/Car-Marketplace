@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
@@ -21,6 +21,38 @@ import type { SavedSearch } from "../../../../types/savedSearch";
 
 type MarketplaceFilter = "all" | "new" | "used";
 
+const FILTER_LABELS: Record<string, string> = {
+  search: "Keyword",
+  brand: "Brand",
+  model: "Model",
+  bodyType: "Body Type",
+  fuel: "Fuel Type",
+  transmission: "Transmission",
+  district: "District",
+  city: "City",
+  area: "Area",
+  minPrice: "Minimum Price",
+  maxPrice: "Maximum Price",
+  maxMileage: "Maximum Mileage",
+  condition: "Condition",
+  sort: "Sort By",
+  availability: "Availability",
+  priceMode: "Price Mode",
+};
+
+const FILTER_VALUE_LABELS: Record<string, string> = {
+  latest: "Newest First",
+  "price-low": "Price: Low to High",
+  "price-high": "Price: High to Low",
+  "year-new": "Newest Year",
+  "year-old": "Oldest Year",
+  available: "Available",
+  "seller-not-verified": "Seller Not Verified",
+  "out-of-stock": "Out of Stock",
+  all: "All",
+  custom: "Custom",
+};
+
 function formatDate(date: string) {
   const parsedDate = new Date(date);
 
@@ -39,6 +71,34 @@ function getActiveFilters(search: SavedSearch) {
   return Object.entries(search.filters).filter(
     ([, value]) => typeof value === "string" && value.trim() !== "",
   );
+}
+
+function getFilterLabel(key: string) {
+  return (
+    FILTER_LABELS[key] ??
+    key
+      .replace(/([A-Z])/g, " $1")
+      .replace(/[_-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/\b\w/g, (character) => character.toUpperCase())
+  );
+}
+
+function formatFilterValue(value: string) {
+  const normalized = value.trim();
+
+  if (!normalized) return "";
+
+  const knownLabel = FILTER_VALUE_LABELS[normalized.toLowerCase()];
+
+  if (knownLabel) return knownLabel;
+
+  return normalized
+    .replace(/[_-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 function buildSearchUrl(search: SavedSearch) {
@@ -78,9 +138,7 @@ function SavedSearchesPage() {
   );
 
   const [activeFilter, setActiveFilter] = useState<MarketplaceFilter>("all");
-
   const [editingSearchId, setEditingSearchId] = useState<string | null>(null);
-
   const [editingName, setEditingName] = useState("");
   const [deletingSearchId, setDeletingSearchId] = useState<string | null>(null);
 
@@ -102,6 +160,27 @@ function SavedSearchesPage() {
       (search) => search.marketplace === activeFilter,
     );
   }, [customerSearches, activeFilter]);
+
+  const deletingSearch = useMemo(
+    () => customerSearches.find((search) => search.id === deletingSearchId),
+    [customerSearches, deletingSearchId],
+  );
+
+  useEffect(() => {
+    if (!deletingSearchId) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setDeletingSearchId(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [deletingSearchId]);
 
   if (!currentCustomer || !isAuthenticated()) {
     return (
@@ -264,7 +343,7 @@ function SavedSearchesPage() {
           </div>
         </div>
 
-        {/* Filters */}
+        {/* Marketplace Filters */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap gap-2">
             {filterOptions.map((option) => {
@@ -275,6 +354,7 @@ function SavedSearchesPage() {
                   key={option.id}
                   type="button"
                   onClick={() => setActiveFilter(option.id)}
+                  aria-pressed={isActive}
                   className={`rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
                     isActive
                       ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
@@ -293,7 +373,7 @@ function SavedSearchesPage() {
           </p>
         </div>
 
-        {/* Search List */}
+        {/* Saved Search List */}
         {filteredSearches.length > 0 ? (
           <div className="grid gap-4">
             {filteredSearches.map((search) => {
@@ -337,6 +417,7 @@ function SavedSearchesPage() {
                               <button
                                 type="submit"
                                 aria-label="Save name"
+                                title="Save name"
                                 className="rounded-lg bg-[var(--accent)] p-2 text-[var(--accent-foreground)]"
                               >
                                 <Check size={17} />
@@ -346,6 +427,7 @@ function SavedSearchesPage() {
                                 type="button"
                                 onClick={handleCancelEdit}
                                 aria-label="Cancel editing"
+                                title="Cancel editing"
                                 className="rounded-lg border border-[var(--border)] p-2 text-[var(--muted)] hover:text-[var(--text)]"
                               >
                                 <X size={17} />
@@ -397,7 +479,7 @@ function SavedSearchesPage() {
                       )}
                     </div>
 
-                    {/* Active Filters */}
+                    {/* Active Search Filters */}
                     <div className="rounded-xl bg-[var(--surface-secondary)] p-4">
                       <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
                         <SlidersHorizontal size={16} />
@@ -412,9 +494,9 @@ function SavedSearchesPage() {
                               className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--muted)]"
                             >
                               <span className="font-semibold text-[var(--text)]">
-                                {key.replace(/([A-Z])/g, " $1")}:
+                                {getFilterLabel(key)}:
                               </span>{" "}
-                              {value}
+                              {formatFilterValue(value)}
                             </span>
                           ))}
                         </div>
@@ -425,7 +507,7 @@ function SavedSearchesPage() {
                       )}
                     </div>
 
-                    {/* Apply */}
+                    {/* Apply Search */}
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <p className="text-xs text-[var(--muted)]">
                         Last updated: {formatDate(search.updatedAt)}
@@ -499,6 +581,7 @@ function SavedSearchesPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-search-title"
+            aria-describedby="delete-search-description"
             className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
           >
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-500/10 text-red-500">
@@ -512,9 +595,17 @@ function SavedSearchesPage() {
               Delete Saved Search?
             </h2>
 
-            <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-              This saved search will be permanently removed from your account.
-              This action cannot be undone.
+            <p
+              id="delete-search-description"
+              className="mt-2 text-sm leading-6 text-[var(--muted)]"
+            >
+              {deletingSearch
+                ? `"${deletingSearch.name}" will be permanently removed from your account. This action cannot be undone.`
+                : "This saved search will be permanently removed from your account. This action cannot be undone."}
+            </p>
+
+            <p className="mt-2 text-xs text-[var(--muted)]">
+              Press Escape to close this confirmation.
             </p>
 
             <div className="mt-6 flex justify-end gap-3">
@@ -529,7 +620,8 @@ function SavedSearchesPage() {
               <button
                 type="button"
                 onClick={handleDelete}
-                className="rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-600"
+                disabled={!deletingSearch}
+                className="rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Delete Search
               </button>

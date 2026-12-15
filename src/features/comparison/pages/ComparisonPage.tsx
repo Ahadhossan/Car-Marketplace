@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 
 import { useComparisonStore } from "../../../store/comparisonStore";
+import { useCustomerAuthStore } from "../../../store/customerAuthStore";
 import { useNewCarStore } from "../../../store/newCarStore";
 import { useUsedCarStore } from "../../../store/usedCarStore";
 import {
@@ -52,7 +53,6 @@ interface ComparisonCarView {
   bodyType: string;
   location: string;
   type: "new" | "used";
-
   mileage?: number;
   condition?: string;
   negotiable?: boolean;
@@ -63,7 +63,6 @@ interface ComparisonCarView {
   registrationStatus?: string;
   verified: boolean;
   verificationLabel: string;
-
   available: boolean;
   availabilityLabel: string;
   sourceIsLive: boolean;
@@ -76,13 +75,20 @@ interface SummaryMetric {
   icon: typeof Trophy;
 }
 
+interface ComparisonSpecification {
+  label: string;
+  value: (car: ComparisonCarView) => string;
+}
+
 function formatPrice(price: number) {
   if (!Number.isFinite(price) || price < 0) return "N/A";
+
   return `৳ ${price.toLocaleString("en-BD")}`;
 }
 
 function formatValue(value: number | undefined, suffix = "") {
   if (value === undefined || !Number.isFinite(value)) return "N/A";
+
   return `${value.toLocaleString("en-BD")}${suffix}`;
 }
 
@@ -144,11 +150,10 @@ function mapNewCar(
 
   const stockValid = Number.isInteger(car.stock) && car.stock > 0;
 
+  const verified = sourceIsLive ? dealerEligible : car.dealerVerified;
+
   const available =
-    !unavailableReason &&
-    listingStatus === "active" &&
-    stockValid &&
-    (sourceIsLive ? dealerEligible : car.dealerVerified);
+    !unavailableReason && listingStatus === "active" && stockValid && verified;
 
   let availabilityLabel = "Available";
 
@@ -158,10 +163,10 @@ function mapNewCar(
     availabilityLabel = "Listing Inactive";
   } else if (!stockValid) {
     availabilityLabel = "Out of Stock";
-  } else if (!sourceIsLive && !car.dealerVerified) {
-    availabilityLabel = "Seller Not Verified";
-  } else if (sourceIsLive && !dealerEligible) {
-    availabilityLabel = "Dealer Not Eligible";
+  } else if (!verified) {
+    availabilityLabel = sourceIsLive
+      ? "Dealer Not Eligible"
+      : "Seller Not Verified";
   }
 
   return {
@@ -184,14 +189,8 @@ function mapNewCar(
     type: "new",
     warranty: car.warranty,
     stock: car.stock,
-    verified: sourceIsLive ? dealerEligible : car.dealerVerified,
-    verificationLabel: sourceIsLive
-      ? dealerEligible
-        ? "Verified Dealer"
-        : "Dealer Not Verified"
-      : car.dealerVerified
-        ? "Verified Dealer"
-        : "Dealer Not Verified",
+    verified,
+    verificationLabel: verified ? "Verified Dealer" : "Dealer Not Verified",
     available,
     availabilityLabel,
     sourceIsLive,
@@ -267,9 +266,11 @@ function getWarrantyMonths(warranty?: string) {
   const value = warranty.toLowerCase();
 
   const yearMatch = value.match(/(\d+(?:\.\d+)?)\s*(?:year|yr)/);
+
   if (yearMatch) return Number(yearMatch[1]) * 12;
 
   const monthMatch = value.match(/(\d+(?:\.\d+)?)\s*month/);
+
   if (monthMatch) return Number(monthMatch[1]);
 
   return undefined;
@@ -282,12 +283,14 @@ function getWinner(
 ) {
   const validCars = cars.filter((car) => {
     const value = getValue(car);
+
     return value !== undefined && Number.isFinite(value);
   });
 
   if (!validCars.length) return "Not available";
 
   const values = validCars.map((car) => getValue(car)!);
+
   const bestValue =
     direction === "low" ? Math.min(...values) : Math.max(...values);
 
@@ -304,41 +307,34 @@ function getBestOverallValue(cars: ComparisonCarView[]) {
     cars[0].type === "new"
       ? [
           {
-            label: "Price",
             getValue: (car: ComparisonCarView) => car.price,
             direction: "low" as const,
           },
           {
-            label: "Model Year",
             getValue: (car: ComparisonCarView) =>
               car.modelYear ?? car.manufacturingYear,
             direction: "high" as const,
           },
           {
-            label: "Warranty",
             getValue: (car: ComparisonCarView) =>
               getWarrantyMonths(car.warranty),
             direction: "high" as const,
           },
           {
-            label: "Dealer Verification",
             getValue: (car: ComparisonCarView) => (car.verified ? 1 : 0),
             direction: "high" as const,
           },
         ]
       : [
           {
-            label: "Price",
             getValue: (car: ComparisonCarView) => car.price,
             direction: "low" as const,
           },
           {
-            label: "Mileage",
             getValue: (car: ComparisonCarView) => car.mileage,
             direction: "low" as const,
           },
           {
-            label: "Condition",
             getValue: (car: ComparisonCarView) =>
               car.condition === "Excellent"
                 ? 3
@@ -350,12 +346,10 @@ function getBestOverallValue(cars: ComparisonCarView[]) {
             direction: "high" as const,
           },
           {
-            label: "Ownership",
             getValue: (car: ComparisonCarView) => car.ownership,
             direction: "low" as const,
           },
           {
-            label: "Accident History",
             getValue: (car: ComparisonCarView) =>
               car.accidentHistory === undefined
                 ? undefined
@@ -367,58 +361,85 @@ function getBestOverallValue(cars: ComparisonCarView[]) {
         ];
 
   const scores = new Map<string, number>();
-  const counts = new Map<string, number>();
 
   cars.forEach((car) => {
     scores.set(car.key, 0);
-    counts.set(car.key, 0);
   });
 
+  let comparableCriteriaCount = 0;
+
   criteria.forEach((criterion) => {
-    const validCars = cars.filter((car) => {
-      const value = criterion.getValue(car);
-      return value !== undefined && Number.isFinite(value);
-    });
+    const values = cars.map((car) => criterion.getValue(car));
 
-    if (validCars.length < 2) return;
+    // Compare only criteria available for every selected car.
+    if (
+      values.some((value) => value === undefined || !Number.isFinite(value))
+    ) {
+      return;
+    }
 
-    const values = validCars.map((car) => criterion.getValue(car)!);
+    comparableCriteriaCount += 1;
+
+    const numericValues = values as number[];
+
     const bestValue =
-      criterion.direction === "low" ? Math.min(...values) : Math.max(...values);
+      criterion.direction === "low"
+        ? Math.min(...numericValues)
+        : Math.max(...numericValues);
 
-    validCars.forEach((car) => {
-      counts.set(car.key, (counts.get(car.key) ?? 0) + 1);
-
-      if (criterion.getValue(car) === bestValue) {
+    cars.forEach((car, index) => {
+      if (numericValues[index] === bestValue) {
         scores.set(car.key, (scores.get(car.key) ?? 0) + 1);
       }
     });
   });
 
-  const eligibleCars = cars.filter((car) => (counts.get(car.key) ?? 0) >= 2);
+  if (comparableCriteriaCount === 0) return null;
 
-  if (!eligibleCars.length) return null;
+  const results = cars.map((car) => ({
+    car,
+    score: scores.get(car.key) ?? 0,
+    percentage: ((scores.get(car.key) ?? 0) / comparableCriteriaCount) * 100,
+  }));
 
-  const bestScore = Math.max(
-    ...eligibleCars.map((car) => scores.get(car.key) ?? 0),
-  );
+  const bestPercentage = Math.max(...results.map((item) => item.percentage));
 
-  const winners = eligibleCars.filter(
-    (car) => (scores.get(car.key) ?? 0) === bestScore,
+  const winners = results.filter(
+    (item) => Math.abs(item.percentage - bestPercentage) < 0.0001,
   );
 
   return {
-    winner: winners.map((car) => car.title).join(" / "),
-    score: bestScore,
-    total: Math.max(...winners.map((car) => counts.get(car.key) ?? 0)),
+    winner: winners.map((item) => item.car.title).join(" / "),
+    score: Math.round(bestPercentage),
+    total: 100,
+    criteriaCount: comparableCriteriaCount,
   };
 }
 
 function ComparisonPage() {
-  const items = useComparisonStore((state) => state.items);
+  // Current account. A null customer ID represents the Guest list.
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
+
+  const currentCustomerId = currentCustomer?.id ?? null;
+
+  const allItems = useComparisonStore((state) => state.items);
+
+  // Never display another customer's comparison items.
+  // Legacy items without customerId remain in the Guest list.
+  const items = useMemo(
+    () =>
+      allItems.filter(
+        (item) => (item.customerId ?? null) === currentCustomerId,
+      ),
+    [allItems, currentCustomerId],
+  );
+
   const removeFromComparison = useComparisonStore(
     (state) => state.removeFromComparison,
   );
+
   const clearComparison = useComparisonStore((state) => state.clearComparison);
 
   const liveNewCars = useNewCarStore((state) => state.cars);
@@ -501,14 +522,23 @@ function ComparisonPage() {
     dealers,
   ]);
 
-  const availableItems = resolvedItems.filter((item) => item.available);
+  const availableItems = useMemo(
+    () => resolvedItems.filter((item) => item.available),
+    [resolvedItems],
+  );
 
-  const unavailableItems = resolvedItems.filter((item) => !item.available);
+  const unavailableItems = useMemo(
+    () => resolvedItems.filter((item) => !item.available),
+    [resolvedItems],
+  );
 
-  const groups = {
-    new: availableItems.filter((item) => item.type === "new"),
-    used: availableItems.filter((item) => item.type === "used"),
-  };
+  const groups = useMemo(
+    () => ({
+      new: availableItems.filter((item) => item.type === "new"),
+      used: availableItems.filter((item) => item.type === "used"),
+    }),
+    [availableItems],
+  );
 
   const summaryGroups = useMemo(() => {
     const result: {
@@ -623,78 +653,57 @@ function ComparisonPage() {
     }
 
     return result;
-  }, [groups.new, groups.used]);
+  }, [groups]);
 
-  const specifications = [
-    {
-      label: "Brand",
-      value: (car: ComparisonCarView) => car.brand,
-    },
-    {
-      label: "Model",
-      value: (car: ComparisonCarView) => car.model,
-    },
-    {
-      label: "Variant",
-      value: (car: ComparisonCarView) => car.variant,
-    },
-    {
-      label: "Price",
-      value: (car: ComparisonCarView) => formatPrice(car.price),
-    },
+  const specifications: ComparisonSpecification[] = [
+    { label: "Brand", value: (car) => car.brand || "N/A" },
+    { label: "Model", value: (car) => car.model || "N/A" },
+    { label: "Variant", value: (car) => car.variant || "N/A" },
+    { label: "Price", value: (car) => formatPrice(car.price) },
     {
       label: "Manufacturing Year",
-      value: (car: ComparisonCarView) => formatValue(car.manufacturingYear),
+      value: (car) => formatValue(car.manufacturingYear),
     },
     {
       label: "Model Year",
-      value: (car: ComparisonCarView) =>
+      value: (car) =>
         car.modelYear ? formatValue(car.modelYear) : "Not applicable",
     },
     {
       label: "Registration Year",
-      value: (car: ComparisonCarView) =>
+      value: (car) =>
         car.registrationYear
           ? formatValue(car.registrationYear)
           : "Not applicable",
     },
-    {
-      label: "Fuel Type",
-      value: (car: ComparisonCarView) => car.fuel || "N/A",
-    },
-    {
-      label: "Transmission",
-      value: (car: ComparisonCarView) => car.transmission || "N/A",
-    },
+    { label: "Fuel Type", value: (car) => car.fuel || "N/A" },
+    { label: "Transmission", value: (car) => car.transmission || "N/A" },
     {
       label: "Engine Capacity",
-      value: (car: ComparisonCarView) => formatValue(car.engineCC, " CC"),
+      value: (car) => formatValue(car.engineCC, " CC"),
     },
-    {
-      label: "Body Type",
-      value: (car: ComparisonCarView) => car.bodyType || "N/A",
-    },
+    { label: "Body Type", value: (car) => car.bodyType || "N/A" },
     {
       label: "Mileage",
-      value: (car: ComparisonCarView) =>
+      value: (car) =>
         car.mileage !== undefined
           ? formatValue(car.mileage, " km")
           : "Not applicable",
     },
     {
       label: "Condition",
-      value: (car: ComparisonCarView) => car.condition || "Not applicable",
+      value: (car) => car.condition || "Not applicable",
     },
     {
       label: "Ownership",
-      value: (car: ComparisonCarView) =>
+      value: (car) =>
         car.ownership !== undefined
           ? formatValue(car.ownership)
           : "Not applicable",
     },
     {
       label: "Accident History",
-      value: (car: ComparisonCarView) =>
+      value: (car) =>
         car.accidentHistory === undefined
           ? "Not applicable"
           : car.accidentHistory
@@ -703,21 +712,20 @@ function ComparisonPage() {
     },
     {
       label: "Registration Status",
-      value: (car: ComparisonCarView) =>
-        car.registrationStatus || "Not applicable",
+      value: (car) => car.registrationStatus || "Not applicable",
     },
     {
       label: "Warranty",
-      value: (car: ComparisonCarView) => car.warranty || "Not applicable",
+      value: (car) => car.warranty || "Not applicable",
     },
     {
       label: "Stock",
-      value: (car: ComparisonCarView) =>
+      value: (car) =>
         car.type === "new" ? formatValue(car.stock) : "Not applicable",
     },
     {
       label: "Negotiable",
-      value: (car: ComparisonCarView) =>
+      value: (car) =>
         car.negotiable === undefined
           ? "Not applicable"
           : car.negotiable
@@ -726,31 +734,43 @@ function ComparisonPage() {
     },
     {
       label: "Seller / Dealer Verification",
-      value: (car: ComparisonCarView) => car.verificationLabel,
+      value: (car) => car.verificationLabel,
     },
     {
       label: "Location",
-      value: (car: ComparisonCarView) =>
-        car.location ? `${car.location}, Bangladesh` : "N/A",
+      value: (car) => (car.location ? `${car.location}, Bangladesh` : "N/A"),
     },
     {
       label: "Availability",
-      value: (car: ComparisonCarView) => car.availabilityLabel,
+      value: (car) => car.availabilityLabel,
     },
     {
       label: "Car Type",
-      value: (car: ComparisonCarView) =>
-        car.type === "new" ? "Brand New" : "Used",
+      value: (car) => (car.type === "new" ? "Brand New" : "Used"),
     },
   ];
 
-  const visibleSpecifications = specifications.filter((spec) => {
-    if (!differencesOnly) return true;
+  const comparisonGroups = useMemo(
+    () =>
+      [
+        { title: "New Cars", cars: groups.new },
+        { title: "Used Cars", cars: groups.used },
+      ].filter((group) => group.cars.length > 0),
+    [groups],
+  );
 
-    const values = availableItems.map((car) => String(spec.value(car)));
+  // Calculate differences independently within each car category.
+  const getVisibleSpecifications = (cars: ComparisonCarView[]) => {
+    if (!differencesOnly || cars.length < 2) {
+      return specifications;
+    }
 
-    return new Set(values).size > 1;
-  });
+    return specifications.filter((spec) => {
+      const values = cars.map((car) => spec.value(car).trim());
+
+      return new Set(values).size > 1;
+    });
+  };
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
@@ -863,6 +883,7 @@ function ComparisonPage() {
                               <p className="truncate text-sm font-semibold text-[var(--text)]">
                                 {car.title}
                               </p>
+
                               <p className="mt-1 text-xs text-amber-500">
                                 {car.availabilityLabel}
                               </p>
@@ -897,6 +918,7 @@ function ComparisonPage() {
                       <h2 className="font-heading text-2xl font-bold text-[var(--text)]">
                         Smart Comparison Summary
                       </h2>
+
                       <p className="mt-1 text-sm text-[var(--muted)]">
                         Highlights based on currently available vehicle data.
                       </p>
@@ -959,11 +981,12 @@ function ComparisonPage() {
                                 </p>
 
                                 <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
-                                  Equal-weight comparison: {group.overall.score}{" "}
-                                  best-result points across{" "}
-                                  {group.overall.total} available criteria.
-                                  Missing information is excluded. This is an
-                                  informational comparison, not a purchase
+                                  Normalized score: {group.overall.score}%.
+                                  Based on up to {group.overall.criteriaCount}{" "}
+                                  comparable criteria for the winning car.
+                                  Missing information is excluded. Equal weight
+                                  is assigned to each available criterion. This
+                                  is an informational comparison, not a purchase
                                   guarantee.
                                 </p>
                               </div>
@@ -991,6 +1014,7 @@ function ComparisonPage() {
                       <h2 className="font-heading text-xl font-bold text-[var(--text)]">
                         Detailed Comparison
                       </h2>
+
                       <p className="mt-1 text-xs text-[var(--muted)]">
                         Showing {availableItems.length} available car
                         {availableItems.length > 1 ? "s" : ""}.
@@ -999,11 +1023,15 @@ function ComparisonPage() {
 
                     <button
                       type="button"
+                      disabled={
+                        availableItems.length < 2 ||
+                        (groups.new.length < 2 && groups.used.length < 2)
+                      }
                       onClick={() =>
                         setDifferencesOnly((previous) => !previous)
                       }
                       aria-pressed={differencesOnly}
-                      className={`rounded-xl border px-4 py-2.5 text-xs font-bold transition ${
+                      className={`rounded-xl border px-4 py-2.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                         differencesOnly
                           ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                           : "border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)]"
@@ -1015,124 +1043,176 @@ function ComparisonPage() {
                     </button>
                   </div>
 
-                  <div className="overflow-x-auto">
-                    <div
-                      className="grid min-w-[850px]"
-                      style={{
-                        gridTemplateColumns: `190px repeat(${availableItems.length}, minmax(220px, 1fr))`,
-                      }}
-                    >
-                      <div className="border-b border-r border-[var(--border)] bg-[var(--surface-secondary)] p-5">
-                        <h3 className="font-heading text-lg font-bold text-[var(--text)]">
-                          Specifications
-                        </h3>
-                        <p className="mt-2 text-xs text-[var(--muted)]">
-                          Compare every detail
-                        </p>
-                      </div>
+                  <div className="space-y-8 p-4 md:p-5">
+                    {comparisonGroups.map((group) => {
+                      const visibleSpecifications = getVisibleSpecifications(
+                        group.cars,
+                      );
 
-                      {availableItems.map((car) => (
-                        <div
-                          key={car.key}
-                          className="relative border-b border-r border-[var(--border)] p-5"
+                      return (
+                        <section
+                          key={group.title}
+                          className="overflow-hidden rounded-xl border border-[var(--border)]"
                         >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              removeFromComparison(car.id, car.type)
-                            }
-                            aria-label={`Remove ${car.title}`}
-                            className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] transition hover:bg-red-500/10 hover:text-red-500"
-                          >
-                            <X size={18} />
-                          </button>
-
-                          <div className="overflow-hidden rounded-xl bg-[var(--surface-secondary)]">
-                            {car.image ? (
-                              <img
-                                src={car.image}
-                                alt={car.title}
-                                loading="lazy"
-                                onError={(event) => {
-                                  event.currentTarget.style.display = "none";
-                                }}
-                                className="h-36 w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-36 items-center justify-center text-[var(--muted)]">
-                                <CarFront size={40} />
-                              </div>
-                            )}
+                          <div className="border-b border-[var(--border)] bg-[var(--surface-secondary)] px-4 py-3">
+                            <h3 className="font-heading text-base font-bold text-[var(--text)]">
+                              {group.title}
+                            </h3>
                           </div>
 
-                          <span className="mt-4 inline-flex rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-bold text-[var(--accent-foreground)]">
-                            {car.type === "new" ? "NEW CAR" : "USED CAR"}
-                          </span>
-
-                          <h3 className="mt-2 pr-5 font-heading text-base font-bold text-[var(--text)]">
-                            {car.title}
-                          </h3>
-
-                          <p className="mt-2 font-heading text-lg font-extrabold text-[var(--accent)]">
-                            {formatPrice(car.price)}
-                          </p>
-
-                          <div className="mt-3 flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                            <CheckCircle2
-                              size={14}
-                              className="text-[var(--accent)]"
-                            />
-                            {car.verificationLabel}
-                          </div>
-
-                          <Link
-                            to={
-                              car.type === "new"
-                                ? `/new-cars/${car.slug}`
-                                : `/cars/${car.slug}`
-                            }
-                            className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3 py-2.5 text-xs font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
-                          >
-                            View Details
-                            <ArrowUpRight size={15} />
-                          </Link>
-                        </div>
-                      ))}
-
-                      {visibleSpecifications.map((spec, index) => (
-                        <div key={spec.label} className="contents">
-                          <div
-                            className={`flex items-center border-b border-r border-[var(--border)] px-5 py-4 ${
-                              index % 2 === 0
-                                ? "bg-[var(--surface-secondary)]"
-                                : ""
-                            }`}
-                          >
-                            <span className="text-sm font-semibold text-[var(--text)]">
-                              {spec.label}
-                            </span>
-                          </div>
-
-                          {availableItems.map((car) => (
+                          <div className="overflow-x-auto">
                             <div
-                              key={`${car.key}-${spec.label}`}
-                              className={`flex items-center border-b border-r border-[var(--border)] px-5 py-4 ${
-                                index % 2 === 0
-                                  ? "bg-[var(--surface-secondary)]"
-                                  : ""
-                              }`}
+                              className="grid min-w-[850px]"
+                              style={{
+                                gridTemplateColumns: `190px repeat(${group.cars.length}, minmax(220px, 1fr))`,
+                              }}
                             >
-                              <span className="text-sm text-[var(--muted)]">
-                                {spec.value(car)}
-                              </span>
+                              <div className="border-b border-r border-[var(--border)] bg-[var(--surface-secondary)] p-5">
+                                <h3 className="font-heading text-lg font-bold text-[var(--text)]">
+                                  Specifications
+                                </h3>
+
+                                <p className="mt-2 text-xs text-[var(--muted)]">
+                                  Compare every detail
+                                </p>
+                              </div>
+
+                              {group.cars.map((car) => (
+                                <div
+                                  key={car.key}
+                                  className="relative border-b border-r border-[var(--border)] p-5"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      removeFromComparison(car.id, car.type)
+                                    }
+                                    aria-label={`Remove ${car.title}`}
+                                    className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] transition hover:bg-red-500/10 hover:text-red-500"
+                                  >
+                                    <X size={18} />
+                                  </button>
+
+                                  <div className="overflow-hidden rounded-xl bg-[var(--surface-secondary)]">
+                                    {car.image ? (
+                                      <img
+                                        src={car.image}
+                                        alt={car.title}
+                                        loading="lazy"
+                                        onError={(event) => {
+                                          event.currentTarget.style.display =
+                                            "none";
+                                        }}
+                                        className="h-36 w-full object-cover"
+                                      />
+                                    ) : (
+                                      <div className="flex h-36 items-center justify-center text-[var(--muted)]">
+                                        <CarFront size={40} />
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <span className="mt-4 inline-flex rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[10px] font-bold text-[var(--accent-foreground)]">
+                                    {car.type === "new"
+                                      ? "NEW CAR"
+                                      : "USED CAR"}
+                                  </span>
+
+                                  <h3 className="mt-2 pr-5 font-heading text-base font-bold text-[var(--text)]">
+                                    {car.title}
+                                  </h3>
+
+                                  <p className="mt-2 font-heading text-lg font-extrabold text-[var(--accent)]">
+                                    {formatPrice(car.price)}
+                                  </p>
+
+                                  <div className="mt-3 flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                                    <CheckCircle2
+                                      size={14}
+                                      className={
+                                        car.verified
+                                          ? "text-[var(--accent)]"
+                                          : "text-amber-500"
+                                      }
+                                    />
+                                    {car.verificationLabel}
+                                  </div>
+
+                                  <Link
+                                    to={
+                                      car.type === "new"
+                                        ? `/new-cars/${car.slug}`
+                                        : `/cars/${car.slug}`
+                                    }
+                                    className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3 py-2.5 text-xs font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
+                                  >
+                                    View Details
+                                    <ArrowUpRight size={15} />
+                                  </Link>
+                                </div>
+                              ))}
+
+                              {visibleSpecifications.map((spec, index) => (
+                                <div key={spec.label} className="contents">
+                                  <div
+                                    className={`flex items-center border-b border-r border-[var(--border)] px-5 py-4 ${
+                                      index % 2 === 0
+                                        ? "bg-[var(--surface-secondary)]"
+                                        : ""
+                                    }`}
+                                  >
+                                    <span className="text-sm font-semibold text-[var(--text)]">
+                                      {spec.label}
+                                    </span>
+                                  </div>
+
+                                  {group.cars.map((car) => (
+                                    <div
+                                      key={`${car.key}-${spec.label}`}
+                                      className={`flex items-center border-b border-r border-[var(--border)] px-5 py-4 ${
+                                        index % 2 === 0
+                                          ? "bg-[var(--surface-secondary)]"
+                                          : ""
+                                      }`}
+                                    >
+                                      <span className="text-sm text-[var(--muted)]">
+                                        {spec.value(car)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ))}
+
+                              {differencesOnly &&
+                                group.cars.length > 1 &&
+                                visibleSpecifications.length === 0 && (
+                                  <div
+                                    className="col-span-full border-b border-[var(--border)] px-5 py-8 text-center text-sm text-[var(--muted)]"
+                                    style={{
+                                      gridColumn: `1 / span ${group.cars.length + 1}`,
+                                    }}
+                                  >
+                                    No differences found in the available
+                                    specifications.
+                                  </div>
+                                )}
                             </div>
-                          ))}
-                        </div>
-                      ))}
-                    </div>
+                          </div>
+                        </section>
+                      );
+                    })}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 p-5">
+                  {differencesOnly &&
+                    groups.new.length < 2 &&
+                    groups.used.length < 2 && (
+                      <p className="px-5 pb-4 text-xs text-[var(--muted)]">
+                        Select at least two cars of the same type to compare
+                        their differences.
+                      </p>
+                    )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] p-5">
                     <p className="text-xs text-[var(--muted)]">
                       Scroll horizontally to compare all selected cars.
                     </p>
@@ -1152,9 +1232,11 @@ function ComparisonPage() {
               {availableItems.length === 0 && (
                 <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
                   <AlertTriangle size={35} className="mx-auto text-amber-500" />
+
                   <h2 className="mt-4 font-heading text-xl font-bold text-[var(--text)]">
                     No Available Cars to Compare
                   </h2>
+
                   <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[var(--muted)]">
                     All selected listings are currently unavailable. Remove them
                     or explore the marketplace to add available cars.

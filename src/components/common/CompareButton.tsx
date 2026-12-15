@@ -20,8 +20,6 @@ function CompareButton({ item, className = "" }: CompareButtonProps) {
     state.isInComparison(item.carId, item.type),
   );
 
-  const comparisonCount = useComparisonStore((state) => state.items.length);
-
   const handleCompare = () => {
     if (isInComparison) {
       removeFromComparison(item.carId, item.type);
@@ -29,13 +27,24 @@ function CompareButton({ item, className = "" }: CompareButtonProps) {
       return;
     }
 
-    if (comparisonCount >= 3) {
-      toast.error("You can compare up to 3 cars only");
+    const added = addToComparison(item);
+
+    if (added) {
+      toast.success("Added to comparison");
       return;
     }
 
-    addToComparison(item);
-    toast.success("Added to comparison");
+    // The store returns false for either a duplicate or the 3-car limit.
+    const alreadyAdded = useComparisonStore
+      .getState()
+      .isInComparison(item.carId, item.type);
+
+    if (alreadyAdded) {
+      toast("This car is already in comparison");
+      return;
+    }
+
+    toast.error("You can compare up to 3 cars only");
   };
 
   return (

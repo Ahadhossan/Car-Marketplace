@@ -1,5 +1,6 @@
 import { Heart } from "lucide-react";
 import { toast } from "react-hot-toast";
+
 import { useWishlistStore } from "../../store/wishlistStore";
 import type { WishlistItem } from "../../types/wishlist";
 
@@ -22,13 +23,17 @@ function WishlistButton({ item, className = "" }: WishlistButtonProps) {
   const handleWishlist = () => {
     if (isInWishlist) {
       removeFromWishlist(item.carId, item.type);
+
       toast.success("Removed from wishlist");
-    } else {
-      addToWishlist({
-        ...item,
-        addedAt: new Date().toISOString(),
-      });
+      return;
+    }
+
+    const added = addToWishlist(item);
+
+    if (added) {
       toast.success("Added to wishlist");
+    } else {
+      toast("This car is already in your wishlist");
     }
   };
 
@@ -38,14 +43,17 @@ function WishlistButton({ item, className = "" }: WishlistButtonProps) {
       onClick={handleWishlist}
       aria-label={isInWishlist ? "Remove from wishlist" : "Add to wishlist"}
       aria-pressed={isInWishlist}
-      className={`flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-sm transition hover:scale-105 ${
-        isInWishlist ? "text-red-500" : "hover:text-red-500"
-      } ${className}`}
+      title={isInWishlist ? "Remove from wishlist" : "Add to wishlist"}
+      className={`
+        inline-flex items-center justify-center
+        transition-colors duration-200
+        ${className}
+      `}
     >
       <Heart
-        size={19}
-        fill={isInWishlist ? "currentColor" : "none"}
+        size={20}
         strokeWidth={2}
+        className={isInWishlist ? "fill-red-500 text-red-500" : "text-current"}
       />
     </button>
   );

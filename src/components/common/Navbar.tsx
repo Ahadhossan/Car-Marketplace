@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   CarFront,
@@ -21,9 +21,12 @@ import {
 import toast from "react-hot-toast";
 
 import ThemeToggle from "./ThemeToggle";
+
 import { useWishlistStore } from "../../store/wishlistStore";
 import { useCustomerAuthStore } from "../../store/customerAuthStore";
 import { useDealerAuthStore } from "../../store/dealerAuthStore";
+import { useNewCarStore } from "../../store/newCarStore";
+import { useUsedCarStore } from "../../store/usedCarStore";
 
 const navLinks = [
   { name: "Home", path: "/" },
@@ -48,14 +51,70 @@ function Navbar() {
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
   );
+
+  const customers = useCustomerAuthStore((state) => state.customers);
+
+  const isCustomerAuthenticated = useCustomerAuthStore((state) =>
+    state.isAuthenticated(),
+  );
+
   const logoutCustomer = useCustomerAuthStore((state) => state.logoutCustomer);
 
   // Dealer Authentication
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
   const logoutDealer = useDealerAuthStore((state) => state.logoutDealer);
 
-  // Wishlist
-  const wishlistCount = useWishlistStore((state) => state.items.length);
+  // Wishlist Store
+  const wishlistItems = useWishlistStore((state) => state.items);
+
+  // New and Used Car Inventory
+  const newCars = useNewCarStore((state) => state.cars);
+
+  const usedCars = useUsedCarStore((state) => state.cars);
+
+  // Current active customer ID
+  const currentCustomerId = useMemo(() => {
+    if (!isCustomerAuthenticated || !currentCustomer) {
+      return null;
+    }
+
+    const customer = customers.find((item) => item.id === currentCustomer.id);
+
+    return customer?.accountStatus === "active" ? currentCustomer.id : null;
+  }, [isCustomerAuthenticated, currentCustomer, customers]);
+
+  // Wishlist Count
+  // Only count current owner's available vehicles.
+  const wishlistCount = useMemo(() => {
+    return wishlistItems.filter((item) => {
+      // Guest and customer wishlist separation
+      if ((item.customerId ?? null) !== currentCustomerId) {
+        return false;
+      }
+
+      // New Car availability
+      if (item.type === "new") {
+        const car = newCars.find((car) => car.id === item.carId);
+
+        if (!car) {
+          return false;
+        }
+
+        const isActiveListing =
+          !car.listingStatus || car.listingStatus === "active";
+
+        const hasStock = Number.isInteger(car.stock) && car.stock > 0;
+
+        return isActiveListing && hasStock;
+      }
+
+      // Used Car availability
+      const car = usedCars.find((car) => car.id === item.carId);
+
+      return !!car && car.status === "available";
+    }).length;
+  }, [wishlistItems, currentCustomerId, newCars, usedCars]);
 
   const isDealer = Boolean(currentDealer);
   const isCustomer = Boolean(currentCustomer) && !isDealer;
@@ -251,6 +310,7 @@ function Navbar() {
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
               Welcome to AutoNest
             </p>
+
             <p className="mt-1 text-xs text-[var(--muted)]">
               Choose how you want to continue
             </p>
@@ -269,6 +329,7 @@ function Navbar() {
               <span className="block text-sm font-semibold text-[var(--text)]">
                 Customer Login
               </span>
+
               <span className="mt-0.5 block text-xs text-[var(--muted)]">
                 Explore and book your favorite cars
               </span>
@@ -293,6 +354,7 @@ function Navbar() {
               <span className="block text-sm font-semibold text-[var(--text)]">
                 Dealer / Showroom
               </span>
+
               <span className="mt-0.5 block text-xs text-[var(--muted)]">
                 Manage your dealership
               </span>
@@ -595,6 +657,7 @@ function Navbar() {
                     return (
                       <>
                         {link.name}
+
                         {active && (
                           <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
                         )}
@@ -615,6 +678,7 @@ function Navbar() {
                 <span className="text-sm font-medium text-[var(--muted)]">
                   Appearance
                 </span>
+
                 <ThemeToggle />
               </div>
             </div>
