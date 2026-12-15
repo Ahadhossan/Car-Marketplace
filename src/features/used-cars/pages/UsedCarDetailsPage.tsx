@@ -37,6 +37,7 @@ import CarImageGallery from "../../../components/common/CarImageGallery";
 import { useRecentlyViewedStore } from "../../../store/recentlyViewedStore";
 import { useUsedCarStore } from "../../../store/usedCarStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
+import { useOfferStore } from "../../offer/store/offerStore";
 import {
   useDealerAuthStore,
   isDealerEligibleForPublicListings,
@@ -340,10 +341,12 @@ function UsedCarDetailsPage() {
   // Make an Offer state
   // --------------------------------------------------
 
+  const createOffer = useOfferStore((state) => state.createOffer);
+
   const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
   const [offerAmount, setOfferAmount] = useState("");
   const [offerError, setOfferError] = useState("");
-  const [isOfferPrepared, setIsOfferPrepared] = useState(false);
+  const [isOfferSubmitting, setIsOfferSubmitting] = useState(false);
 
   // --------------------------------------------------
   // Report state
@@ -636,8 +639,15 @@ function UsedCarDetailsPage() {
   // Make an Offer helpers
   // --------------------------------------------------
 
+  // --------------------------------------------------
+  // Make an Offer handlers
+  // --------------------------------------------------
+
   const canMakeOffer =
-    car.status === "available" && car.negotiable && !isOwnListing;
+    car.status === "available" &&
+    car.negotiable &&
+    !isOwnListing &&
+    Boolean(car.sellerId);
 
   const handleOpenOffer = () => {
     if (currentDealer) {
@@ -645,7 +655,9 @@ function UsedCarDetailsPage() {
       return;
     }
 
-    if (!currentCustomer) {
+    const auth = useCustomerAuthStore.getState();
+
+    if (!auth.isAuthenticated() || !auth.currentCustomer) {
       navigate("/customer/login", {
         state: {
           from: {
@@ -658,28 +670,59 @@ function UsedCarDetailsPage() {
       return;
     }
 
+    if (isOwnListing) {
+      toast.error("You cannot make an offer on your own listing.");
+      return;
+    }
+
     setOfferAmount("");
     setOfferError("");
-    setIsOfferPrepared(false);
+    setIsOfferSubmitting(false);
     setIsOfferModalOpen(true);
   };
 
   const handleOfferSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (currentDealer || !currentCustomer) {
-      setOfferError(
-        currentDealer
-          ? "Dealer accounts cannot make customer offers."
-          : "Please sign in with a customer account to make an offer.",
-      );
+    if (isOfferSubmitting) return;
+
+    if (currentDealer) {
+      setOfferError("Dealer accounts cannot make customer offers.");
+      return;
+    }
+
+    const auth = useCustomerAuthStore.getState();
+
+    if (!auth.isAuthenticated() || !auth.currentCustomer) {
+      setIsOfferModalOpen(false);
+
+      navigate("/customer/login", {
+        state: {
+          from: {
+            pathname: location.pathname,
+            search: location.search,
+            hash: location.hash,
+          },
+        },
+      });
+
+      return;
+    }
+
+    if (isOwnListing) {
+      setOfferError("You cannot make an offer on your own listing.");
+      return;
+    }
+
+    if (car.status !== "available" || !car.negotiable) {
+      setOfferError("This car is no longer accepting offers.");
       return;
     }
 
     const amount = Number(offerAmount);
 
-    if (!offerAmount.trim() || !Number.isFinite(amount) || amount <= 0) {
-      setOfferError("Enter a valid offer amount.");
+    if (!offerAmount.trim() || !Number.isSafeInteger(amount) || amount <= 0) {
+      setOfferError("Enter a valid whole-number offer amount.");
       return;
     }
 
@@ -688,8 +731,47 @@ function UsedCarDetailsPage() {
       return;
     }
 
+    if (!car.sellerId) {
+      setOfferError("Seller information is unavailable.");
+      return;
+    }
+
+    setIsOfferSubmitting(true);
     setOfferError("");
-    setIsOfferPrepared(true);
+
+    try {
+      const createdOffer = createOffer({
+        carId: car.id,
+        carSlug: car.slug,
+        carTitle: car.title,
+        carImage: car.images?.[0] || "",
+        askingPrice: car.price,
+        offeredPrice: amount,
+
+        sellerId: car.sellerId,
+        sellerType: car.sellerType,
+        sellerName,
+
+        message: "",
+      });
+
+      toast.success(
+        `Offer submitted successfully! Reference: ${createdOffer.reference}`,
+        { duration: 5000 },
+      );
+
+      setIsOfferModalOpen(false);
+      setOfferAmount("");
+      setOfferError("");
+    } catch (error) {
+      setOfferError(
+        error instanceof Error
+          ? error.message
+          : "Unable to submit your offer. Please try again.",
+      );
+    } finally {
+      setIsOfferSubmitting(false);
+    }
   };
 
   const offerWhatsAppMessage = encodeURIComponent(
@@ -1833,7 +1915,7 @@ Thank you.`,
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/60 px-4 py-6 backdrop-blur-sm"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
+            if (event.target === event.currentTarget && !isOfferSubmitting) {
               setIsOfferModalOpen(false);
             }
           }}
@@ -1858,15 +1940,16 @@ Thank you.`,
                 </h2>
 
                 <p className="mt-1 text-sm text-[var(--muted)]">
-                  Enter the amount you would like to offer the seller.
+                  Submit your offer directly through AutoNest.
                 </p>
               </div>
 
               <button
                 type="button"
+                disabled={isOfferSubmitting}
                 onClick={() => setIsOfferModalOpen(false)}
                 aria-label="Close offer dialog"
-                className="rounded-lg p-2 text-[var(--muted)] transition hover:bg-[var(--surface-secondary)] hover:text-[var(--text)]"
+                className="rounded-lg p-2 text-[var(--muted)] transition hover:bg-[var(--surface-secondary)] hover:text-[var(--text)] disabled:opacity-50"
               >
                 <X size={20} />
               </button>
@@ -1890,115 +1973,77 @@ Thank you.`,
               </div>
             </div>
 
-            {!isOfferPrepared ? (
-              <form onSubmit={handleOfferSubmit} className="mt-6">
-                <label
-                  htmlFor="offer-amount"
-                  className="mb-2 block text-sm font-semibold text-[var(--text)]"
-                >
-                  Your Offer Amount (BDT)
-                </label>
+            <form onSubmit={handleOfferSubmit} className="mt-6">
+              <label
+                htmlFor="offer-amount"
+                className="mb-2 block text-sm font-semibold text-[var(--text)]"
+              >
+                Your Offer Amount (BDT)
+              </label>
 
-                <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 font-semibold text-[var(--muted)]">
-                    ৳
-                  </span>
+              <div className="relative">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 font-semibold text-[var(--muted)]">
+                  ৳
+                </span>
 
-                  <input
-                    id="offer-amount"
-                    type="number"
-                    min="1"
-                    max={car.price - 1}
-                    step="1"
-                    value={offerAmount}
-                    onChange={(event) => {
-                      setOfferAmount(event.target.value);
-                      setOfferError("");
-                    }}
-                    placeholder="Enter your offer"
-                    className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] py-3.5 pl-9 pr-4 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)]"
-                    required
-                  />
-                </div>
-
-                {offerError && (
-                  <p className="mt-2 text-xs text-red-500">{offerError}</p>
-                )}
-
-                <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
-                  Your offer must be lower than the asking price. You can
-                  discuss the final amount directly with the seller.
-                </p>
-
-                <button
-                  type="submit"
-                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent-foreground)] transition hover:brightness-95"
-                >
-                  Continue
-                  <ArrowLeft className="rotate-180" size={17} />
-                </button>
-              </form>
-            ) : (
-              <div className="mt-6">
-                <div className="rounded-xl border border-[var(--border)] p-4">
-                  <p className="text-sm text-[var(--muted)]">
-                    Your prepared offer
-                  </p>
-
-                  <p className="mt-2 text-2xl font-bold text-[var(--accent)]">
-                    {formatPrice(Number(offerAmount))}
-                  </p>
-                </div>
-
-                <p className="mt-4 text-sm leading-6 text-[var(--muted)]">
-                  Your offer has not been submitted to AutoNest. You can share
-                  it directly with the seller using the available contact
-                  method.
-                </p>
-
-                {offerWhatsAppUrl ? (
-                  <a
-                    href={offerWhatsAppUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => setIsOfferModalOpen(false)}
-                    className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-5 py-3.5 font-bold text-white transition hover:opacity-90"
-                  >
-                    <Send size={17} />
-                    Share Offer via WhatsApp
-                  </a>
-                ) : hasPhoneContact ? (
-                  <a
-                    href={`tel:${sellerPhone}`}
-                    onClick={() => setIsOfferModalOpen(false)}
-                    className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
-                  >
-                    <Phone size={17} />
-                    Call Seller to Discuss
-                  </a>
-                ) : (
-                  <p className="mt-5 rounded-xl bg-[var(--surface-secondary)] p-4 text-center text-sm text-[var(--muted)]">
-                    The seller has not enabled a contact method for discussing
-                    this offer.
-                  </p>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsOfferPrepared(false);
+                <input
+                  id="offer-amount"
+                  type="number"
+                  min="1"
+                  max={car.price - 1}
+                  step="1"
+                  value={offerAmount}
+                  onChange={(event) => {
+                    setOfferAmount(event.target.value);
                     setOfferError("");
                   }}
-                  className="mt-3 w-full rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)]"
-                >
-                  Edit Offer
-                </button>
+                  placeholder="Enter your offer"
+                  disabled={isOfferSubmitting}
+                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] py-3.5 pl-9 pr-4 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)] disabled:opacity-60"
+                  required
+                />
               </div>
-            )}
+
+              {offerError && (
+                <div className="mt-3 flex items-start gap-2 rounded-xl bg-red-500/10 p-3 text-sm text-red-500">
+                  <AlertCircle size={17} className="mt-0.5 shrink-0" />
+                  <p>{offerError}</p>
+                </div>
+              )}
+
+              <p className="mt-3 text-xs leading-5 text-[var(--muted)]">
+                Your offer must be lower than the asking price. Once submitted,
+                the seller can review, accept, reject or counter your offer.
+              </p>
+
+              <button
+                type="submit"
+                disabled={isOfferSubmitting}
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent-foreground)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isOfferSubmitting ? (
+                  "Submitting Offer..."
+                ) : (
+                  <>
+                    <Send size={17} />
+                    Submit Offer
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={isOfferSubmitting}
+                onClick={() => setIsOfferModalOpen(false)}
+                className="mt-3 w-full rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </form>
 
             <p className="mt-5 text-center text-xs leading-5 text-[var(--muted)]">
-              Offers are not stored or submitted through AutoNest in this
-              entry-point version.
+              Your offer will be saved to your AutoNest account and associated
+              with this vehicle.
             </p>
           </section>
         </div>

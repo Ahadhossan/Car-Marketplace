@@ -210,7 +210,12 @@ function getAuthenticatedCustomerId(): string | null {
   const auth = useCustomerAuthStore.getState();
   const currentCustomer = auth.currentCustomer;
 
-  if (!currentCustomer || !auth.isAuthenticated()) {
+  // Customer and dealer sessions must not be active together.
+  if (
+    !currentCustomer ||
+    useDealerAuthStore.getState().currentDealer ||
+    !auth.isAuthenticated()
+  ) {
     return null;
   }
 
@@ -296,6 +301,7 @@ function isSameActor(
 }
 
 function canActorFinalizeCancellation(
+  booking: CarBooking,
   request: BookingCancellationRequest,
   actor: BookingActor,
 ): boolean {
@@ -304,7 +310,7 @@ function canActorFinalizeCancellation(
   }
 
   if (actor.role === "customer") {
-    return isAuthenticatedCustomer(actor);
+    return isAuthenticatedCustomer(actor) && wasBookedBy(booking, actor);
   }
 
   if (actor.role === "dealer" || actor.role === "showroom") {
@@ -313,7 +319,8 @@ function canActorFinalizeCancellation(
     return Boolean(
       currentDealer &&
       currentDealer.id === actor.id &&
-      currentDealer.accountStatus !== "inactive",
+      currentDealer.accountStatus !== "inactive" &&
+      isSellerOfBooking(booking, actor),
     );
   }
 
@@ -641,6 +648,8 @@ export const useBookingStore = create<BookingState>()(
 
       /**
        * Admin approves a pending booking.
+       * The admin route/session must authorize the caller;
+       * this frontend store does not own an admin auth store.
        */
       approveBooking: (bookingId, admin) => {
         if (!isValidActor(admin) || admin.role !== "admin") {
@@ -681,6 +690,7 @@ export const useBookingStore = create<BookingState>()(
 
       /**
        * Admin cancels a pending booking directly.
+       * The admin route/session must authorize the caller.
        */
       adminCancelBooking: (bookingId, admin) => {
         if (!isValidActor(admin) || admin.role !== "admin") {
@@ -716,6 +726,7 @@ export const useBookingStore = create<BookingState>()(
 
       /**
        * Admin reactivates a cancelled booking.
+       * The admin route/session must authorize the caller.
        *
        * Revalidates expiry, inventory, dealer eligibility
        * and showroom slot availability.
@@ -838,6 +849,7 @@ export const useBookingStore = create<BookingState>()(
 
       /**
        * Admin reviews a cancellation request.
+       * The admin route/session must authorize the caller.
        */
       reviewCancellationRequest: (
         bookingId,
@@ -939,7 +951,7 @@ export const useBookingStore = create<BookingState>()(
             if (
               !request ||
               request.status !== "approved" ||
-              !canActorFinalizeCancellation(request, actor)
+              !canActorFinalizeCancellation(booking, request, actor)
             ) {
               return booking;
             }
@@ -963,11 +975,28 @@ export const useBookingStore = create<BookingState>()(
       /**
        * Finds a booking using its public reference.
        */
+      /**
+       * Customer-only booking lookup by reference.
+       * Admin/dealer dashboards must use their own role-authorized lookup.
+       */
       getBookingByReference: (reference) => {
+        const authenticatedCustomerId = getAuthenticatedCustomerId();
+
+        if (!authenticatedCustomerId || !reference?.trim()) {
+          return undefined;
+        }
+
         get().expireBookings();
 
         return get().bookings.find(
-          (booking) => booking.reference === reference,
+          (booking) =>
+            booking.reference === reference &&
+            booking.customerId === authenticatedCustomerId &&
+            wasBookedBy(booking, {
+              id: authenticatedCustomerId,
+              name: "Customer",
+              role: "customer",
+            }),
         );
       },
 
@@ -978,7 +1007,12 @@ export const useBookingStore = create<BookingState>()(
        * Legacy records without bookedById remain supported.
        */
       getBookingsByCustomerId: (customerId) => {
-        if (typeof customerId !== "string" || !customerId.trim()) {
+        const authenticatedCustomerId = getAuthenticatedCustomerId();
+
+        if (
+          !authenticatedCustomerId ||
+          customerId !== authenticatedCustomerId
+        ) {
           return [];
         }
 
@@ -988,15 +1022,15 @@ export const useBookingStore = create<BookingState>()(
           if (booking.bookedById) {
             return (
               booking.bookedByRole === "customer" &&
-              booking.bookedById === customerId &&
-              booking.customerId === customerId
+              booking.bookedById === authenticatedCustomerId &&
+              booking.customerId === authenticatedCustomerId
             );
           }
 
           return (
             (booking.bookedByRole === undefined ||
               booking.bookedByRole === "customer") &&
-            booking.customerId === customerId
+            booking.customerId === authenticatedCustomerId
           );
         });
       },
@@ -1005,11 +1039,22 @@ export const useBookingStore = create<BookingState>()(
        * Returns bookings received by a specific dealer.
        */
       getBookingsByDealerId: (dealerId) => {
+        const currentDealer = useDealerAuthStore.getState().currentDealer;
+
+        if (
+          !currentDealer ||
+          currentDealer.id !== dealerId ||
+          currentDealer.accountStatus === "inactive"
+        ) {
+          return [];
+        }
+
         get().expireBookings();
 
         return get().bookings.filter(
           (booking) =>
-            booking.dealerId === dealerId || booking.sellerId === dealerId,
+            booking.dealerId === currentDealer.id ||
+            booking.sellerId === currentDealer.id,
         );
       },
 
@@ -1017,10 +1062,19 @@ export const useBookingStore = create<BookingState>()(
        * Returns bookings created by a specific account.
        */
       getBookingsByBookedById: (accountId) => {
+        const authenticatedCustomerId = getAuthenticatedCustomerId();
+
+        if (!authenticatedCustomerId || authenticatedCustomerId !== accountId) {
+          return [];
+        }
+
         get().expireBookings();
 
         return get().bookings.filter(
-          (booking) => booking.bookedById === accountId,
+          (booking) =>
+            booking.bookedByRole === "customer" &&
+            booking.bookedById === authenticatedCustomerId &&
+            booking.customerId === authenticatedCustomerId,
         );
       },
 
@@ -1028,6 +1082,32 @@ export const useBookingStore = create<BookingState>()(
        * Returns bookings created by a specific actor and role.
        */
       getBookingsByActor: (accountId, role) => {
+        if (role === "customer") {
+          const authenticatedCustomerId = getAuthenticatedCustomerId();
+
+          if (
+            !authenticatedCustomerId ||
+            authenticatedCustomerId !== accountId
+          ) {
+            return [];
+          }
+        } else if (role === "dealer" || role === "showroom") {
+          const currentDealer = useDealerAuthStore.getState().currentDealer;
+
+          if (
+            !currentDealer ||
+            currentDealer.id !== accountId ||
+            currentDealer.accountStatus === "inactive"
+          ) {
+            return [];
+          }
+        } else if (role === "admin") {
+          // Admin access must be protected by the admin route/session.
+          // This store has no admin-auth dependency.
+        } else {
+          return [];
+        }
+
         get().expireBookings();
 
         return get().bookings.filter((booking) => {

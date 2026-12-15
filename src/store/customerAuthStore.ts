@@ -6,6 +6,7 @@ import type {
   CustomerLoginData,
   CustomerRegisterData,
   ContactPrivacySettings,
+  CustomerContactVerification,
 } from "../features/customer/types/customer";
 
 export type CustomerAccountStatus = "active" | "inactive";
@@ -16,6 +17,7 @@ type CustomerAccount = Customer & {
   passwordResetAt: string | null;
   passwordChangedAt: string | null;
   contactPrivacy: ContactPrivacySettings;
+  contactVerification: CustomerContactVerification;
 };
 
 type LoggedInCustomer = Omit<CustomerAccount, "password">;
@@ -26,6 +28,7 @@ type PersistedCustomer = Customer & {
   passwordResetAt?: string | null;
   passwordChangedAt?: string | null;
   contactPrivacy?: Partial<ContactPrivacySettings>;
+  contactVerification?: Partial<CustomerContactVerification>;
 };
 
 type PersistedAuthState = {
@@ -89,12 +92,23 @@ interface CustomerAuthState {
 
 /**
  * Default contact privacy settings.
- *
- * Existing contact behavior is preserved for new and migrated accounts.
  */
 export const DEFAULT_CONTACT_PRIVACY: ContactPrivacySettings = {
   showPhone: true,
   showWhatsApp: true,
+};
+
+/**
+ * Default contact verification status.
+ *
+ * New accounts must complete actual verification
+ * before these values can become true.
+ */
+export const DEFAULT_CONTACT_VERIFICATION: CustomerContactVerification = {
+  emailVerified: false,
+  emailVerifiedAt: null,
+  phoneVerified: false,
+  phoneVerifiedAt: null,
 };
 
 /**
@@ -119,6 +133,35 @@ export function normalizeContactPrivacy(
       typeof privacy.showWhatsApp === "boolean"
         ? privacy.showWhatsApp
         : DEFAULT_CONTACT_PRIVACY.showWhatsApp,
+  };
+}
+
+/**
+ * Normalize contact verification settings.
+ */
+export function normalizeContactVerification(
+  value: unknown,
+): CustomerContactVerification {
+  if (!value || typeof value !== "object") {
+    return { ...DEFAULT_CONTACT_VERIFICATION };
+  }
+
+  const verification = value as Partial<CustomerContactVerification>;
+
+  return {
+    emailVerified: verification.emailVerified === true,
+
+    emailVerifiedAt:
+      typeof verification.emailVerifiedAt === "string"
+        ? verification.emailVerifiedAt
+        : null,
+
+    phoneVerified: verification.phoneVerified === true,
+
+    phoneVerifiedAt:
+      typeof verification.phoneVerifiedAt === "string"
+        ? verification.phoneVerifiedAt
+        : null,
   };
 }
 
@@ -157,15 +200,27 @@ const createLoggedInCustomer = (
   return customerWithoutPassword;
 };
 
+/**
+ * Migrate and normalize persisted customer accounts.
+ */
 const createCustomerAccount = (
   customer: PersistedCustomer,
 ): CustomerAccount => ({
   ...customer,
+
   accountStatus: customer.accountStatus === "inactive" ? "inactive" : "active",
+
   mustChangePassword: customer.mustChangePassword ?? false,
+
   passwordResetAt: customer.passwordResetAt ?? null,
+
   passwordChangedAt: customer.passwordChangedAt ?? null,
+
   contactPrivacy: normalizeContactPrivacy(customer.contactPrivacy),
+
+  contactVerification: normalizeContactVerification(
+    customer.contactVerification,
+  ),
 });
 
 export const useCustomerAuthStore = create<CustomerAuthState>()(
@@ -208,14 +263,34 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           };
         }
 
-        const existingCustomer = get().customers.some(
+        if (data.password !== data.confirmPassword) {
+          return {
+            success: false,
+            message: "Password and confirm password do not match.",
+          };
+        }
+
+        const existingCustomers = get().customers;
+
+        const existingEmail = existingCustomers.some(
           (customer) => customer.email.trim().toLowerCase() === normalizedEmail,
         );
 
-        if (existingCustomer) {
+        if (existingEmail) {
           return {
             success: false,
             message: "An account with this email already exists.",
+          };
+        }
+
+        const existingPhone = existingCustomers.some(
+          (customer) => customer.phone === normalizedPhone,
+        );
+
+        if (existingPhone) {
+          return {
+            success: false,
+            message: "An account with this mobile number already exists.",
           };
         }
 
@@ -226,11 +301,17 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           phone: normalizedPhone,
           password: data.password,
           createdAt: new Date().toISOString(),
+
           accountStatus: "active",
           mustChangePassword: false,
           passwordResetAt: null,
           passwordChangedAt: null,
+
           contactPrivacy: { ...DEFAULT_CONTACT_PRIVACY },
+
+          contactVerification: {
+            ...DEFAULT_CONTACT_VERIFICATION,
+          },
         };
 
         set((state) => ({
@@ -262,6 +343,8 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
         }
 
         if (customer.accountStatus === "inactive") {
+          set({ currentCustomer: null });
+
           return {
             success: false,
             message:
@@ -297,6 +380,19 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           };
         }
 
+        const existingAccount = get().customers.find(
+          (customer) => customer.id === currentCustomer.id,
+        );
+
+        if (!existingAccount || existingAccount.accountStatus !== "active") {
+          set({ currentCustomer: null });
+
+          return {
+            success: false,
+            message: "Your account is unavailable. Please log in again.",
+          };
+        }
+
         if (data.fullName !== undefined && !data.fullName.trim()) {
           return {
             success: false,
@@ -317,6 +413,19 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           }
 
           normalizedPhone = result;
+
+          const phoneAlreadyUsed = get().customers.some(
+            (customer) =>
+              customer.id !== currentCustomer.id &&
+              customer.phone === normalizedPhone,
+          );
+
+          if (phoneAlreadyUsed) {
+            return {
+              success: false,
+              message: "This mobile number is already used by another account.",
+            };
+          }
         }
 
         if (data.contactPrivacy !== undefined) {
@@ -338,25 +447,44 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
         }
 
         set((state) => {
-          const updatedCustomers = state.customers.map((customer) =>
-            customer.id === currentCustomer.id
-              ? {
-                  ...customer,
-                  ...data,
+          const updatedCustomers = state.customers.map((customer) => {
+            if (customer.id !== currentCustomer.id) {
+              return customer;
+            }
 
-                  ...(data.fullName !== undefined
-                    ? { fullName: data.fullName.trim() }
-                    : {}),
+            const phoneChanged =
+              normalizedPhone !== undefined &&
+              normalizedPhone !== customer.phone;
 
-                  ...(normalizedPhone ? { phone: normalizedPhone } : {}),
+            return {
+              ...customer,
+              ...data,
 
-                  contactPrivacy: {
-                    ...normalizeContactPrivacy(customer.contactPrivacy),
-                    ...(data.contactPrivacy ?? {}),
-                  },
-                }
-              : customer,
-          );
+              ...(data.fullName !== undefined
+                ? { fullName: data.fullName.trim() }
+                : {}),
+
+              ...(normalizedPhone !== undefined
+                ? { phone: normalizedPhone }
+                : {}),
+
+              contactPrivacy: {
+                ...normalizeContactPrivacy(customer.contactPrivacy),
+                ...(data.contactPrivacy ?? {}),
+              },
+
+              // A changed phone number must be verified again.
+              contactVerification: phoneChanged
+                ? {
+                    ...normalizeContactVerification(
+                      customer.contactVerification,
+                    ),
+                    phoneVerified: false,
+                    phoneVerifiedAt: null,
+                  }
+                : normalizeContactVerification(customer.contactVerification),
+            };
+          });
 
           const updatedCustomer = updatedCustomers.find(
             (customer) => customer.id === currentCustomer.id,
@@ -392,6 +520,8 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
         );
 
         if (!customer) {
+          set({ currentCustomer: null });
+
           return {
             success: false,
             message: "Customer account not found.",
@@ -526,6 +656,7 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
           customers: state.customers.map((item) =>
             item.id === customerId ? { ...item, accountStatus: status } : item,
           ),
+
           currentCustomer:
             status === "inactive" && state.currentCustomer?.id === customerId
               ? null
@@ -539,13 +670,20 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
       isAuthenticated: () => {
         const currentCustomer = get().currentCustomer;
 
-        if (!currentCustomer) return false;
+        if (!currentCustomer) {
+          return false;
+        }
 
         const customer = get().customers.find(
           (item) => item.id === currentCustomer.id,
         );
 
-        return Boolean(customer && customer.accountStatus === "active");
+        if (!customer || customer.accountStatus !== "active") {
+          set({ currentCustomer: null });
+          return false;
+        }
+
+        return true;
       },
     }),
 
@@ -567,7 +705,8 @@ export const useCustomerAuthStore = create<CustomerAuthState>()(
               customer &&
               typeof customer.id === "string" &&
               typeof customer.email === "string" &&
-              typeof customer.password === "string",
+              typeof customer.password === "string" &&
+              typeof customer.phone === "string",
           )
           .map(createCustomerAccount);
 

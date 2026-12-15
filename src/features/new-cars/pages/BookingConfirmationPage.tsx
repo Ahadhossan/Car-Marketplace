@@ -17,7 +17,6 @@ import {
   LockKeyhole,
   ArrowLeft,
   XCircle,
-  Ban,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -239,25 +238,38 @@ function getStatusCardIcon(status: string) {
 function BookingConfirmationPage() {
   const { reference } = useParams<{ reference: string }>();
 
+  // Customer authentication.
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
   );
 
+  const isCustomerAuthenticated = useCustomerAuthStore(
+    (state) => state.isAuthenticated,
+  );
+
+  // Dealer authentication.
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
 
+  const isDealerAccount = Boolean(currentDealer);
+
+  const isCustomerLoggedIn =
+    isCustomerAuthenticated() && Boolean(currentCustomer) && !isDealerAccount;
+
+  // Booking lookup.
+  // bookingStore also enforces authenticated customer ownership.
   const booking = useBookingStore((state) =>
     state.getBookingByReference(reference || ""),
   );
 
   const expireBookings = useBookingStore((state) => state.expireBookings);
 
-  // Refresh expired booking statuses when the confirmation page opens.
+  // Only an authenticated customer session may trigger
+  // the booking expiry update from this page.
   useEffect(() => {
-    expireBookings();
-  }, [expireBookings]);
+    if (!isCustomerLoggedIn) return;
 
-  const isDealerAccount = Boolean(currentDealer);
-  const isCustomerLoggedIn = Boolean(currentCustomer) && !isDealerAccount;
+    expireBookings();
+  }, [expireBookings, isCustomerLoggedIn]);
 
   // Dealer and showroom accounts cannot access customer confirmations.
   if (isDealerAccount) {
@@ -299,7 +311,7 @@ function BookingConfirmationPage() {
     );
   }
 
-  // Guests must log in before booking lookup results are revealed.
+  // Guests and inactive customer sessions must authenticate first.
   if (!isCustomerLoggedIn || !currentCustomer) {
     return (
       <Navigate
@@ -313,14 +325,14 @@ function BookingConfirmationPage() {
     );
   }
 
-  // Do not reveal booking information for another customer's reference.
+  // Missing or inaccessible references do not reveal booking information.
   if (!booking) {
     return <Navigate to="/my-bookings" replace />;
   }
 
-  // New customer bookings must match both account identifiers.
-  // Legacy records without bookedByRole are supported only when
-  // they also have no bookedById and belong to this customer.
+  // Verify that the booking belongs to the authenticated customer.
+  // Legacy records are accepted only when bookedByRole and bookedById
+  // are both absent and customerId matches the current customer.
   const isBookingOwner =
     booking.bookedByRole === "customer"
       ? booking.bookedById === currentCustomer.id &&
@@ -378,6 +390,7 @@ function BookingConfirmationPage() {
       }
 
       await navigator.clipboard.writeText(booking.reference);
+
       toast.success("Reference number copied!");
     } catch {
       toast.error("Unable to copy reference number.");
@@ -484,6 +497,7 @@ function BookingConfirmationPage() {
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <div>
                 <p className="text-xs text-[var(--muted)]">Booked By</p>
+
                 <p className="mt-1 text-sm font-semibold text-[var(--text)]">
                   {bookedByName}
                 </p>
@@ -491,6 +505,7 @@ function BookingConfirmationPage() {
 
               <div>
                 <p className="text-xs text-[var(--muted)]">Account Type</p>
+
                 <p className="mt-1 text-sm font-semibold text-[var(--text)]">
                   Customer
                 </p>
@@ -498,7 +513,7 @@ function BookingConfirmationPage() {
             </div>
           </div>
 
-          {/* Car Details */}
+          {/* Vehicle Details */}
           <div className="mt-7">
             <h3 className="mb-4 flex items-center gap-2 font-semibold text-[var(--text)]">
               <CarFront size={19} />
@@ -520,7 +535,7 @@ function BookingConfirmationPage() {
             </div>
           </div>
 
-          {/* Contact Details */}
+          {/* Customer Information */}
           <div className="mt-7">
             <h3 className="mb-4 font-semibold text-[var(--text)]">
               Customer Information
@@ -529,6 +544,7 @@ function BookingConfirmationPage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <p className="text-xs text-[var(--muted)]">Full Name</p>
+
                 <p className="mt-1 text-sm font-medium text-[var(--text)]">
                   {booking.customerName}
                 </p>
@@ -536,6 +552,7 @@ function BookingConfirmationPage() {
 
               <div>
                 <p className="text-xs text-[var(--muted)]">Mobile Number</p>
+
                 <p className="mt-1 flex items-center gap-2 text-sm font-medium text-[var(--text)]">
                   <Phone size={14} className="text-[var(--muted)]" />
                   {booking.phone}
@@ -544,6 +561,7 @@ function BookingConfirmationPage() {
 
               <div>
                 <p className="text-xs text-[var(--muted)]">Email Address</p>
+
                 <p className="mt-1 flex items-center gap-2 break-all text-sm font-medium text-[var(--text)]">
                   <Mail size={14} className="shrink-0 text-[var(--muted)]" />
                   {booking.email || "Not provided"}
@@ -552,6 +570,7 @@ function BookingConfirmationPage() {
 
               <div>
                 <p className="text-xs text-[var(--muted)]">Dealer / Showroom</p>
+
                 <p className="mt-1 text-sm font-medium text-[var(--text)]">
                   {booking.dealerName}
                 </p>
@@ -568,8 +587,10 @@ function BookingConfirmationPage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="flex items-center gap-3 rounded-xl bg-[var(--surface-secondary)] p-4">
                 <CalendarDays size={20} className="text-[var(--accent)]" />
+
                 <div>
                   <p className="text-xs text-[var(--muted)]">Preferred Date</p>
+
                   <p className="mt-1 text-sm font-semibold text-[var(--text)]">
                     {formatPreferredDate(booking.preferredDate)}
                   </p>
@@ -578,8 +599,10 @@ function BookingConfirmationPage() {
 
               <div className="flex items-center gap-3 rounded-xl bg-[var(--surface-secondary)] p-4">
                 <Clock size={20} className="text-[var(--accent)]" />
+
                 <div>
                   <p className="text-xs text-[var(--muted)]">Preferred Time</p>
+
                   <p className="mt-1 text-sm font-semibold text-[var(--text)]">
                     {booking.preferredTime}
                   </p>
@@ -713,8 +736,8 @@ function BookingConfirmationPage() {
         </section>
 
         <p className="mt-5 text-center text-xs leading-5 text-[var(--muted)]">
-          Demo environment: booking information is stored only in your browser's
-          localStorage.
+          Demo environment: booking information is stored only in your
+          browser&apos;s localStorage.
         </p>
       </div>
     </main>

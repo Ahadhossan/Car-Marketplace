@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+
 import type { WishlistItem } from "../types/wishlist";
 import { useCustomerAuthStore } from "./customerAuthStore";
 
@@ -15,13 +16,12 @@ interface WishlistState {
   clearWishlist: () => void;
 }
 
+/**
+ * Return the active authenticated customer's ID.
+ * Guest, dealer, showroom and inactive sessions are not eligible.
+ */
 const getCurrentCustomerId = (): string | null => {
   const authState = useCustomerAuthStore.getState();
-
-  if (!authState.isAuthenticated()) {
-    return null;
-  }
-
   const currentCustomer = authState.currentCustomer;
 
   if (!currentCustomer) {
@@ -36,11 +36,7 @@ const getCurrentCustomerId = (): string | null => {
     return null;
   }
 
-  return currentCustomer.id;
-};
-
-const isCurrentOwner = (item: WishlistItem): boolean => {
-  return (item.customerId ?? null) === getCurrentCustomerId();
+  return customer.id;
 };
 
 export const useWishlistStore = create<WishlistState>()(
@@ -51,11 +47,27 @@ export const useWishlistStore = create<WishlistState>()(
       addToWishlist: (item) => {
         const customerId = getCurrentCustomerId();
 
+        // Wishlist is available only to active customers.
+        if (!customerId) {
+          return false;
+        }
+
+        if (
+          !item.carId?.trim() ||
+          !item.carSlug?.trim() ||
+          !item.carTitle?.trim() ||
+          !["new", "used"].includes(item.type) ||
+          !Number.isFinite(item.price) ||
+          item.price < 0
+        ) {
+          return false;
+        }
+
         const alreadyExists = get().items.some(
           (existing) =>
             existing.carId === item.carId &&
             existing.type === item.type &&
-            (existing.customerId ?? null) === customerId,
+            existing.customerId === customerId,
         );
 
         if (alreadyExists) {
@@ -78,13 +90,17 @@ export const useWishlistStore = create<WishlistState>()(
       removeFromWishlist: (carId, type) => {
         const customerId = getCurrentCustomerId();
 
+        if (!customerId) {
+          return;
+        }
+
         set((state) => ({
           items: state.items.filter(
             (item) =>
               !(
                 item.carId === carId &&
                 item.type === type &&
-                (item.customerId ?? null) === customerId
+                item.customerId === customerId
               ),
           ),
         }));
@@ -93,21 +109,27 @@ export const useWishlistStore = create<WishlistState>()(
       isInWishlist: (carId, type) => {
         const customerId = getCurrentCustomerId();
 
+        if (!customerId) {
+          return false;
+        }
+
         return get().items.some(
           (item) =>
             item.carId === carId &&
             item.type === type &&
-            (item.customerId ?? null) === customerId,
+            item.customerId === customerId,
         );
       },
 
       clearWishlist: () => {
         const customerId = getCurrentCustomerId();
 
+        if (!customerId) {
+          return;
+        }
+
         set((state) => ({
-          items: state.items.filter(
-            (item) => (item.customerId ?? null) !== customerId,
-          ),
+          items: state.items.filter((item) => item.customerId !== customerId),
         }));
       },
     }),
@@ -120,7 +142,7 @@ export const useWishlistStore = create<WishlistState>()(
 
         return {
           ...state,
-          // Legacy wishlist items remain in the guest wishlist.
+          // Keep legacy guest items separate from customer wishlists.
           items: (state.items ?? []).map((item) => ({
             ...item,
             customerId: item.customerId ?? null,
