@@ -7,6 +7,16 @@ export interface ContactPrivacySettings {
 }
 
 /**
+ * Customer contact verification status.
+ */
+export interface CustomerContactVerification {
+  emailVerified: boolean;
+  emailVerifiedAt: string | null;
+  phoneVerified: boolean;
+  phoneVerifiedAt: string | null;
+}
+
+/**
  * Customer account model.
  *
  * Password is included only for the current frontend demo store.
@@ -29,9 +39,14 @@ export interface Customer {
   createdAt: string;
 
   /**
-   * Controls public phone and WhatsApp visibility on car listings.
+   * Contact visibility preferences.
    */
   contactPrivacy?: ContactPrivacySettings;
+
+  /**
+   * Email and phone verification information.
+   */
+  contactVerification?: CustomerContactVerification;
 }
 
 /**
@@ -68,5 +83,5 @@ export interface CustomerProfileUpdateData {
   phone?: string;
   address?: string;
   profileImage?: string;
-  contactPrivacy?: ContactPrivacySettings;
+  contactPrivacy?: Partial<ContactPrivacySettings>;
 }

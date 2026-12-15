@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, Navigate } from "react-router-dom";
 import {
   UserRound,
   CarFront,
@@ -11,6 +11,9 @@ import {
   CalendarDays,
   MessageCircle,
   Bookmark,
+  LogOut,
+  ClipboardCheck,
+  HandCoins,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -21,12 +24,16 @@ import {
 
 import CustomerBookingsSection from "../components/CustomerBookingsSection";
 import CustomerInquiriesSection from "../components/CustomerInquiriesSection";
+import CustomerOffersSection from "../components/CustomerOffersSection";
+import MyTestDrivesPage from "./MyTestDrivesPage";
 
 type AccountTab =
   | "profile"
   | "bookings"
+  | "test-drives"
   | "listings"
   | "inquiries"
+  | "offers"
   | "saved-searches"
   | "password";
 
@@ -37,11 +44,51 @@ const tabs: {
 }[] = [
   { id: "profile", label: "My Profile", icon: UserRound },
   { id: "bookings", label: "My Bookings", icon: CalendarDays },
+  { id: "test-drives", label: "My Test Drives", icon: ClipboardCheck },
   { id: "listings", label: "My Car Listings", icon: CarFront },
   { id: "inquiries", label: "My Inquiries", icon: MessageCircle },
+  { id: "offers", label: "My Offers", icon: HandCoins },
   { id: "saved-searches", label: "Saved Searches", icon: Bookmark },
   { id: "password", label: "Change Password", icon: LockKeyhole },
 ];
+
+const accountTabPaths: Record<AccountTab, string> = {
+  profile: "/account",
+  bookings: "/account?tab=bookings",
+  "test-drives": "/account?tab=test-drives",
+  listings: "/account/my-listings",
+  inquiries: "/account?tab=inquiries",
+  offers: "/account?tab=offers",
+  "saved-searches": "/account/saved-searches",
+  password: "/account?tab=password",
+};
+
+function getActiveTab(pathname: string, search: string): AccountTab {
+  if (pathname === "/account/my-listings") {
+    return "listings";
+  }
+
+  if (pathname === "/account/saved-searches") {
+    return "saved-searches";
+  }
+
+  if (pathname === "/account") {
+    const params = new URLSearchParams(search);
+    const tab = params.get("tab");
+
+    if (
+      tab === "bookings" ||
+      tab === "test-drives" ||
+      tab === "inquiries" ||
+      tab === "offers" ||
+      tab === "password"
+    ) {
+      return tab;
+    }
+  }
+
+  return "profile";
+}
 
 function formatDate(date: string) {
   const parsedDate = new Date(date);
@@ -59,6 +106,7 @@ function formatDate(date: string) {
 
 function CustomerAccountPage() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
@@ -72,11 +120,15 @@ function CustomerAccountPage() {
     (state) => state.changeCustomerPassword,
   );
 
+  const logoutCustomer = useCustomerAuthStore((state) => state.logoutCustomer);
+
   const isAuthenticated = useCustomerAuthStore(
     (state) => state.isAuthenticated,
   );
 
-  const [activeTab, setActiveTab] = useState<AccountTab>("profile");
+  const [activeTab, setActiveTab] = useState<AccountTab>(() =>
+    getActiveTab(location.pathname, location.search),
+  );
 
   const [profileData, setProfileData] = useState({
     fullName: currentCustomer?.fullName ?? "",
@@ -94,6 +146,10 @@ function CustomerAccountPage() {
     newPassword: "",
     confirmPassword: "",
   });
+
+  useEffect(() => {
+    setActiveTab(getActiveTab(location.pathname, location.search));
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     if (!currentCustomer) return;
@@ -123,12 +179,23 @@ function CustomerAccountPage() {
         to="/customer/login"
         replace
         state={{
-          from: "/account",
+          from: location,
           accountType: "customer",
         }}
       />
     );
   }
+
+  const handleTabChange = (tab: AccountTab) => {
+    setActiveTab(tab);
+    navigate(accountTabPaths[tab]);
+  };
+
+  const handleLogout = () => {
+    logoutCustomer();
+    toast.success("You have been logged out successfully.");
+    navigate("/", { replace: true });
+  };
 
   const handleProfileSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -239,19 +306,7 @@ function CustomerAccountPage() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => {
-                      if (tab.id === "listings") {
-                        navigate("/account/my-listings");
-                        return;
-                      }
-
-                      if (tab.id === "saved-searches") {
-                        navigate("/account/saved-searches");
-                        return;
-                      }
-
-                      setActiveTab(tab.id);
-                    }}
+                    onClick={() => handleTabChange(tab.id)}
                     aria-current={isActive ? "page" : undefined}
                     className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${
                       isActive
@@ -265,6 +320,17 @@ function CustomerAccountPage() {
                 );
               })}
             </nav>
+
+            <div className="mt-6 border-t border-[var(--border)] pt-5">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium text-red-500 transition hover:bg-red-500/10"
+              >
+                <LogOut size={18} />
+                Logout
+              </button>
+            </div>
           </aside>
 
           {/* Main Content */}
@@ -537,8 +603,14 @@ function CustomerAccountPage() {
             {/* Bookings */}
             {activeTab === "bookings" && <CustomerBookingsSection />}
 
+            {/* Test Drives */}
+            {activeTab === "test-drives" && <MyTestDrivesPage />}
+
             {/* Inquiries */}
             {activeTab === "inquiries" && <CustomerInquiriesSection />}
+
+            {/* Offers */}
+            {activeTab === "offers" && <CustomerOffersSection />}
 
             {/* Password */}
             {activeTab === "password" && (

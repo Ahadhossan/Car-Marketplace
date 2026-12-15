@@ -16,6 +16,7 @@ import {
 import toast from "react-hot-toast";
 
 import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
+import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
 import { useUsedCarStore } from "../../../../store/usedCarStore";
 import type { UsedCar, UsedCarCondition } from "../../../../types/usedCar";
 
@@ -49,6 +50,7 @@ const formatDate = (date: string) => {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone: "Asia/Dhaka",
   });
 };
 
@@ -77,8 +79,10 @@ export default function MyCarListingsPage() {
     state.isAuthenticated(),
   );
 
-  // Subscribe to stable Zustand state references.
-  // Avoid calling array-returning getters inside selectors.
+  // Dealer session must not access customer listing management.
+  const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
+  // Stable Zustand state references
   const allCars = useUsedCarStore((state) => state.cars);
   const allDeletedCars = useUsedCarStore((state) => state.deletedCars);
 
@@ -101,32 +105,45 @@ export default function MyCarListingsPage() {
   });
 
   const customerId = currentCustomer?.id;
+  const isDealerSession = Boolean(currentDealer);
+
+  const isCustomerSessionValid =
+    Boolean(currentCustomer) &&
+    Boolean(customerId) &&
+    isCustomerAuthenticated &&
+    !isDealerSession;
 
   // Redirect unauthorized users
   useEffect(() => {
-    if (!isCustomerAuthenticated || !customerId) {
+    if (isDealerSession) {
+      navigate("/dealer/dashboard", { replace: true });
+      return;
+    }
+
+    if (!isCustomerSessionValid) {
       navigate("/customer/login", {
         replace: true,
         state: {
           from: "/account/my-listings",
+          accountType: "customer",
         },
       });
     }
-  }, [isCustomerAuthenticated, customerId, navigate]);
+  }, [isDealerSession, isCustomerSessionValid, navigate]);
 
   // Filter only the current customer's active listings
   const activeCars = useMemo(() => {
-    if (!customerId) return [];
+    if (!isCustomerSessionValid || !customerId) return [];
 
     return allCars.filter((car) => car.sellerId === customerId);
-  }, [allCars, customerId]);
+  }, [allCars, customerId, isCustomerSessionValid]);
 
   // Filter only the current customer's deleted listings
   const deletedCars = useMemo(() => {
-    if (!customerId) return [];
+    if (!isCustomerSessionValid || !customerId) return [];
 
     return allDeletedCars.filter((item) => item.car.sellerId === customerId);
-  }, [allDeletedCars, customerId]);
+  }, [allDeletedCars, customerId, isCustomerSessionValid]);
 
   // Statistics
   const stats = useMemo(
@@ -156,22 +173,52 @@ export default function MyCarListingsPage() {
     };
   }, [editingCar, isSaving]);
 
+  // Recheck the current session before every mutation
+  const validateCustomerSession = () => {
+    const authState = useCustomerAuthStore.getState();
+    const dealerState = useDealerAuthStore.getState();
+
+    const customer = authState.currentCustomer;
+
+    if (
+      !customer ||
+      !customer.id ||
+      !authState.isAuthenticated() ||
+      dealerState.currentDealer
+    ) {
+      toast.error("Your customer session is invalid. Please log in again.");
+      return null;
+    }
+
+    return customer;
+  };
+
   // Open edit modal
   const openEditModal = (car: UsedCar) => {
-    if (!customerId || car.sellerId !== customerId) {
+    const customer = validateCustomerSession();
+
+    if (!customer || car.sellerId !== customer.id) {
       toast.error("You are not allowed to edit this listing.");
       return;
     }
 
-    setEditingCar(car);
+    // Confirm the listing still exists and belongs to this customer.
+    const latestCar = useUsedCarStore.getState().getCarById(car.id);
+
+    if (!latestCar || latestCar.sellerId !== customer.id) {
+      toast.error("This listing is no longer available.");
+      return;
+    }
+
+    setEditingCar(latestCar);
 
     setEditForm({
-      price: String(car.price),
-      mileage: String(car.mileage),
-      condition: car.condition,
-      description: car.description,
-      negotiable: car.negotiable,
-      status: car.status,
+      price: String(latestCar.price),
+      mileage: String(latestCar.mileage),
+      condition: latestCar.condition,
+      description: latestCar.description,
+      negotiable: latestCar.negotiable,
+      status: latestCar.status,
     });
   };
 
@@ -185,13 +232,21 @@ export default function MyCarListingsPage() {
   const handleEditSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (!editingCar || !currentCustomer) return;
+    if (!editingCar) return;
 
-    if (
-      !useCustomerAuthStore.getState().isAuthenticated() ||
-      editingCar.sellerId !== currentCustomer.id
-    ) {
-      toast.error("Your session is invalid. Please log in again.");
+    const customer = validateCustomerSession();
+
+    if (!customer || editingCar.sellerId !== customer.id) {
+      toast.error("You are not allowed to update this listing.");
+      return;
+    }
+
+    // Recheck the latest listing before updating.
+    const latestCar = useUsedCarStore.getState().getCarById(editingCar.id);
+
+    if (!latestCar || latestCar.sellerId !== customer.id) {
+      toast.error("This listing is no longer available.");
+      setEditingCar(null);
       return;
     }
 
@@ -199,12 +254,12 @@ export default function MyCarListingsPage() {
     const mileage = Number(editForm.mileage);
     const description = editForm.description.trim();
 
-    if (!Number.isFinite(price) || price <= 0) {
+    if (!Number.isSafeInteger(price) || price <= 0) {
       toast.error("Please enter a valid selling price.");
       return;
     }
 
-    if (!Number.isFinite(mileage) || mileage < 0) {
+    if (!Number.isSafeInteger(mileage) || mileage < 0) {
       toast.error("Please enter a valid mileage.");
       return;
     }
@@ -226,12 +281,12 @@ export default function MyCarListingsPage() {
         status: editForm.status,
       });
 
-      // Verify the mutation against the latest store state
+      // Verify the mutation against the latest store state.
       const updatedCar = useUsedCarStore.getState().getCarById(editingCar.id);
 
       if (
         !updatedCar ||
-        updatedCar.sellerId !== currentCustomer.id ||
+        updatedCar.sellerId !== customer.id ||
         updatedCar.price !== price ||
         updatedCar.mileage !== mileage ||
         updatedCar.condition !== editForm.condition ||
@@ -254,20 +309,41 @@ export default function MyCarListingsPage() {
 
   // Delete listing
   const handleDelete = (car: UsedCar) => {
-    if (
-      !useCustomerAuthStore.getState().isAuthenticated() ||
-      !currentCustomer ||
-      car.sellerId !== currentCustomer.id
-    ) {
+    const customer = validateCustomerSession();
+
+    if (!customer || car.sellerId !== customer.id) {
       toast.error("You are not allowed to delete this listing.");
       return;
     }
 
+    // Recheck ownership from the latest store state.
+    const latestCar = useUsedCarStore.getState().getCarById(car.id);
+
+    if (!latestCar || latestCar.sellerId !== customer.id) {
+      toast.error("This listing is no longer available.");
+      return;
+    }
+
     const confirmed = window.confirm(
-      `Are you sure you want to delete "${car.title}"? You can restore it later.`,
+      `Are you sure you want to delete "${latestCar.title}"? You can restore it later.`,
     );
 
     if (!confirmed) return;
+
+    // Recheck session and ownership immediately before mutation.
+    const verifiedCustomer = validateCustomerSession();
+
+    const currentCar = useUsedCarStore.getState().getCarById(car.id);
+
+    if (
+      !verifiedCustomer ||
+      verifiedCustomer.id !== customer.id ||
+      !currentCar ||
+      currentCar.sellerId !== customer.id
+    ) {
+      toast.error("Unable to verify listing ownership.");
+      return;
+    }
 
     deleteCar(car.id);
 
@@ -276,8 +352,7 @@ export default function MyCarListingsPage() {
     const stillExists = latestState.getCarById(car.id);
 
     const movedToDeleted = latestState.deletedCars.some(
-      (item) =>
-        item.car.id === car.id && item.car.sellerId === currentCustomer.id,
+      (item) => item.car.id === car.id && item.car.sellerId === customer.id,
     );
 
     if (stillExists || !movedToDeleted) {
@@ -290,12 +365,27 @@ export default function MyCarListingsPage() {
 
   // Restore listing
   const handleRestore = (car: UsedCar) => {
-    if (
-      !useCustomerAuthStore.getState().isAuthenticated() ||
-      !currentCustomer ||
-      car.sellerId !== currentCustomer.id
-    ) {
+    const customer = validateCustomerSession();
+
+    if (!customer || car.sellerId !== customer.id) {
       toast.error("You are not allowed to restore this listing.");
+      return;
+    }
+
+    // Find the latest deleted record and verify ownership.
+    const deletedItem = useUsedCarStore
+      .getState()
+      .deletedCars.find((item) => item.car.id === car.id);
+
+    if (!deletedItem || deletedItem.car.sellerId !== customer.id) {
+      toast.error("This deleted listing could not be found.");
+      return;
+    }
+
+    // Recheck session before mutation.
+    const verifiedCustomer = validateCustomerSession();
+
+    if (!verifiedCustomer || verifiedCustomer.id !== customer.id) {
       return;
     }
 
@@ -305,14 +395,15 @@ export default function MyCarListingsPage() {
     const restoredCar = latestState.getCarById(car.id);
 
     const stillDeleted = latestState.deletedCars.some(
-      (item) =>
-        item.car.id === car.id && item.car.sellerId === currentCustomer.id,
+      (item) => item.car.id === car.id && item.car.sellerId === customer.id,
     );
 
+    // The store restores the original car record and status.
+    // Do not force every restored listing to "available".
     if (
       !restoredCar ||
-      restoredCar.sellerId !== currentCustomer.id ||
-      restoredCar.status !== "available" ||
+      restoredCar.sellerId !== customer.id ||
+      restoredCar.status !== deletedItem.car.status ||
       stillDeleted
     ) {
       toast.error(
@@ -325,8 +416,8 @@ export default function MyCarListingsPage() {
     setActiveTab("active");
   };
 
-  // Do not render private content before authentication is confirmed
-  if (!currentCustomer || !isCustomerAuthenticated) {
+  // Do not render private content before authentication is confirmed.
+  if (!isCustomerSessionValid) {
     return null;
   }
 
@@ -588,6 +679,9 @@ export default function MyCarListingsPage() {
                           alt={item.car.title}
                           className="h-full w-full object-cover opacity-70"
                           loading="lazy"
+                          onError={(event) => {
+                            event.currentTarget.style.display = "none";
+                          }}
                         />
                       ) : (
                         <div className="flex h-full items-center justify-center text-[var(--muted)]">

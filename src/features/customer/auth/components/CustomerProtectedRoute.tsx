@@ -14,12 +14,36 @@ const CustomerProtectedRoute = ({ children }: CustomerProtectedRouteProps) => {
     (state) => state.currentCustomer,
   );
 
-  if (!currentCustomer) {
-    return <Navigate to="/customer/login" replace state={{ from: location }} />;
+  const isAuthenticated = useCustomerAuthStore(
+    (state) => state.isAuthenticated,
+  );
+
+  // Require a valid active customer session.
+  if (!currentCustomer || !isAuthenticated()) {
+    return (
+      <Navigate
+        to="/customer/login"
+        replace
+        state={{
+          from: location,
+          accountType: "customer",
+        }}
+      />
+    );
   }
 
+  // Force customers to change temporary passwords.
   if (currentCustomer.mustChangePassword) {
-    return <Navigate to="/customer/change-password" replace />;
+    return (
+      <Navigate
+        to="/customer/change-password"
+        replace
+        state={{
+          from: location,
+          accountType: "customer",
+        }}
+      />
+    );
   }
 
   return <>{children}</>;

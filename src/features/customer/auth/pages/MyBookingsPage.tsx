@@ -151,13 +151,27 @@ function getStatusDescription(status: string) {
 function MyBookingsPage() {
   const navigate = useNavigate();
 
+  // Customer authentication.
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
   );
 
+  const isCustomerAuthenticated = useCustomerAuthStore(
+    (state) => state.isAuthenticated,
+  );
+
+  // Dealer authentication.
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
 
-  const bookings = useBookingStore((state) => state.bookings);
+  const isDealerAccount = Boolean(currentDealer);
+
+  const isCustomerLoggedIn =
+    isCustomerAuthenticated() && Boolean(currentCustomer) && !isDealerAccount;
+
+  // Customer-scoped booking lookup.
+  const getBookingsByCustomerId = useBookingStore(
+    (state) => state.getBookingsByCustomerId,
+  );
 
   const expireBookings = useBookingStore((state) => state.expireBookings);
 
@@ -169,10 +183,6 @@ function MyBookingsPage() {
     (state) => state.finalCancelBooking,
   );
 
-  const isDealerAccount = Boolean(currentDealer);
-
-  const isCustomerLoggedIn = Boolean(currentCustomer) && !isDealerAccount;
-
   const [activeTab, setActiveTab] = useState<BookingTab>("active");
 
   const [bookingToCancel, setBookingToCancel] = useState<string | null>(null);
@@ -182,14 +192,14 @@ function MyBookingsPage() {
   const [isSubmittingCancellation, setIsSubmittingCancellation] =
     useState(false);
 
-  // Redirect guests and dealer accounts away from customer booking history.
+  // Redirect guests, inactive customers and dealer accounts.
   useEffect(() => {
     if (isDealerAccount) {
       navigate("/dealer/dashboard", { replace: true });
       return;
     }
 
-    if (!currentCustomer) {
+    if (!isCustomerLoggedIn) {
       navigate("/customer/login", {
         state: {
           from: "/my-bookings",
@@ -198,13 +208,14 @@ function MyBookingsPage() {
         replace: true,
       });
     }
-  }, [currentCustomer, isDealerAccount, navigate]);
+  }, [isCustomerLoggedIn, isDealerAccount, navigate]);
 
-  // Expire eligible bookings when the customer opens this page.
+  // Refresh expired booking statuses only during an authenticated
+  // customer session. The store owns the expiry rules.
   useEffect(() => {
-    if (isCustomerLoggedIn) {
-      expireBookings();
-    }
+    if (!isCustomerLoggedIn) return;
+
+    expireBookings();
   }, [isCustomerLoggedIn, expireBookings]);
 
   // Close the cancellation modal with Escape.
@@ -225,29 +236,16 @@ function MyBookingsPage() {
     };
   }, [bookingToCancel, isSubmittingCancellation]);
 
-  // Only show bookings owned by the currently logged-in customer.
-  // Legacy records are supported only when they have no creator metadata.
+  // Never retrieve private booking data for an unauthenticated session.
+  // The store also validates that the requested customer ID matches
+  // the currently authenticated customer.
   const customerBookings = useMemo(() => {
-    if (!currentCustomer || isDealerAccount) {
+    if (!isCustomerLoggedIn || !currentCustomer) {
       return [];
     }
 
-    return bookings.filter((booking) => {
-      if (booking.bookedByRole === "customer") {
-        return (
-          booking.bookedById === currentCustomer.id &&
-          booking.customerId === currentCustomer.id
-        );
-      }
-
-      const isLegacyCustomerBooking =
-        booking.bookedByRole === undefined && !booking.bookedById;
-
-      return (
-        isLegacyCustomerBooking && booking.customerId === currentCustomer.id
-      );
-    });
-  }, [bookings, currentCustomer, isDealerAccount]);
+    return getBookingsByCustomerId(currentCustomer.id);
+  }, [currentCustomer, getBookingsByCustomerId, isCustomerLoggedIn]);
 
   const activeBookings = useMemo(
     () =>
@@ -283,13 +281,21 @@ function MyBookingsPage() {
   const visibleBookings =
     activeTab === "active" ? activeBookings : historyBookings;
 
-  const selectedBooking = customerBookings.find(
-    (booking) => booking.id === bookingToCancel,
+  const selectedBooking = useMemo(
+    () => customerBookings.find((booking) => booking.id === bookingToCancel),
+    [customerBookings, bookingToCancel],
   );
 
   // Request cancellation.
   const handleRequestCancellation = () => {
-    if (!currentCustomer || !selectedBooking || isSubmittingCancellation) {
+    if (
+      !isCustomerAuthenticated() ||
+      !currentCustomer ||
+      isDealerAccount ||
+      !selectedBooking ||
+      isSubmittingCancellation
+    ) {
+      toast.error("Please use your active customer account.");
       return;
     }
 
@@ -338,7 +344,32 @@ function MyBookingsPage() {
 
   // Final cancellation after Admin approval.
   const handleFinalCancellation = (bookingId: string) => {
-    if (!currentCustomer) return;
+    if (!isCustomerAuthenticated() || !currentCustomer || isDealerAccount) {
+      toast.error("Please log in to your customer account.");
+      return;
+    }
+
+    // Ensure the booking is still part of the current customer's
+    // authorized booking collection.
+    const ownedBooking = customerBookings.find(
+      (booking) => booking.id === bookingId,
+    );
+
+    if (!ownedBooking) {
+      toast.error("You are not authorized to cancel this booking.");
+      return;
+    }
+
+    const cancellation = ownedBooking.cancellationRequest;
+
+    if (
+      ownedBooking.status !== "cancellation-approved" ||
+      cancellation?.requestedById !== currentCustomer.id ||
+      cancellation?.requestedByRole !== "customer"
+    ) {
+      toast.error("This booking is not eligible for final cancellation.");
+      return;
+    }
 
     const success = finalCancelBooking(bookingId, {
       id: currentCustomer.id,
@@ -362,6 +393,7 @@ function MyBookingsPage() {
     setCancellationReason("");
   };
 
+  // Avoid rendering private content while redirecting.
   if (!isCustomerLoggedIn || !currentCustomer) {
     return null;
   }
@@ -761,7 +793,8 @@ function MyBookingsPage() {
         )}
 
         <p className="mt-8 text-center text-xs leading-5 text-[var(--muted)]">
-          Demo only. Booking history is stored in this browser's localStorage.
+          Demo only. Booking history is stored in this browser&apos;s
+          localStorage.
         </p>
       </div>
 
