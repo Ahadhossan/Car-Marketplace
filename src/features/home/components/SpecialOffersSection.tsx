@@ -28,15 +28,16 @@ import type { NewCar } from "../../../types/newCar";
 import type { UsedCar } from "../../../types/usedCar";
 import type { Promotion } from "../../../store/promotionStore";
 
+// --------------------------------------------------
+// DATE HELPERS
+// --------------------------------------------------
+
 const getTodayDate = (): string => {
   const today = new Date();
 
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 };
 
-/**
- * Strict YYYY-MM-DD validation.
- */
 const isValidDate = (value?: string): boolean => {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
@@ -64,6 +65,17 @@ const isPromotionDateValid = (promotion: Promotion, today: string): boolean => {
   return promotion.startDate <= today && promotion.endDate >= today;
 };
 
+const formatDate = (date: string): string =>
+  new Date(`${date}T00:00:00`).toLocaleDateString("en-BD", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+
+// --------------------------------------------------
+// PRICE HELPERS
+// --------------------------------------------------
+
 const isPositiveFiniteNumber = (value: number | undefined): value is number => {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 };
@@ -74,21 +86,15 @@ const formatPrice = (price?: number): string | null => {
   return `৳ ${price.toLocaleString("en-BD")}`;
 };
 
-const formatDate = (date: string): string =>
-  new Date(`${date}T00:00:00`).toLocaleDateString("en-BD", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+// --------------------------------------------------
+// DISCOUNT HELPERS
+// --------------------------------------------------
 
 interface DiscountInfo {
   label: string;
   type: "percentage" | "amount";
 }
 
-/**
- * Validate discount information before displaying it.
- */
 const getDiscountInfo = (promotion: Promotion): DiscountInfo | null => {
   if (promotion.type !== "discount") return null;
 
@@ -123,7 +129,21 @@ const getDiscountInfo = (promotion: Promotion): DiscountInfo | null => {
   return null;
 };
 
+// --------------------------------------------------
+// PROMOTION CONTENT VALIDATION
+// --------------------------------------------------
+
 const isPromotionContentValid = (promotion: Promotion): boolean => {
+  if (
+    !promotion.id?.trim() ||
+    !promotion.dealerId?.trim() ||
+    !promotion.title?.trim() ||
+    !promotion.description?.trim() ||
+    !promotion.dealerName?.trim()
+  ) {
+    return false;
+  }
+
   if (promotion.type === "discount") {
     return getDiscountInfo(promotion) !== null;
   }
@@ -146,6 +166,10 @@ const isPromotionContentValid = (promotion: Promotion): boolean => {
   return true;
 };
 
+// --------------------------------------------------
+// OFFER LABEL
+// --------------------------------------------------
+
 const getOfferTypeLabel = (type: string): string => {
   const labels: Record<string, string> = {
     discount: "DISCOUNT OFFER",
@@ -159,14 +183,20 @@ const getOfferTypeLabel = (type: string): string => {
   return labels[type] ?? "SPECIAL OFFER";
 };
 
+// --------------------------------------------------
+// VEHICLE TYPES
+// --------------------------------------------------
+
 type RelatedVehicle =
   | {
       type: "new";
       slug: string;
+      name: string;
     }
   | {
       type: "used";
       slug: string;
+      name: string;
     };
 
 interface VehicleMaps {
@@ -176,12 +206,14 @@ interface VehicleMaps {
   usedCarsById: Map<string, UsedCar>;
 }
 
+// --------------------------------------------------
+// VEHICLE RESOLUTION
+// --------------------------------------------------
+
 /**
- * Resolve a promotion's related vehicle.
- *
- * null      = general promotion without a vehicle.
- * undefined = invalid or unavailable vehicle reference.
- * object    = valid public vehicle.
+ * null      = General promotion.
+ * undefined = Invalid or unavailable vehicle.
+ * object    = Valid public vehicle.
  */
 const getRelatedVehicle = (
   promotion: Promotion,
@@ -209,6 +241,7 @@ const getRelatedVehicle = (
     return {
       type: "new",
       slug: car.slug,
+      name: car.title,
     };
   }
 
@@ -224,6 +257,7 @@ const getRelatedVehicle = (
     return {
       type: "used",
       slug: car.slug,
+      name: car.title,
     };
   }
 
@@ -234,6 +268,10 @@ interface ValidPromotion {
   promotion: Promotion;
   vehicle: RelatedVehicle | null;
 }
+
+// --------------------------------------------------
+// COMPONENT
+// --------------------------------------------------
 
 export default function SpecialOffersSection() {
   const allPromotions = usePromotionStore((state) => state.promotions);
@@ -249,8 +287,16 @@ export default function SpecialOffersSection() {
   const today = getTodayDate();
 
   const promotions = useMemo<ValidPromotion[]>(() => {
-    // Merge demo and store New Cars.
-    // Store records override demo records by slug.
+    // ------------------------------------------------
+    // DEALER LOOKUP
+    // ------------------------------------------------
+
+    const dealersById = new Map(dealers.map((dealer) => [dealer.id, dealer]));
+
+    // ------------------------------------------------
+    // MERGE NEW CARS
+    // ------------------------------------------------
+
     const newCarMap = new Map<string, NewCar>();
 
     demoNewCars.forEach((car) => {
@@ -265,7 +311,10 @@ export default function SpecialOffersSection() {
       }
     });
 
-    // Merge demo and store Used Cars.
+    // ------------------------------------------------
+    // MERGE USED CARS
+    // ------------------------------------------------
+
     const usedCarMap = new Map<string, UsedCar>();
 
     demoUsedCars.forEach((car) => {
@@ -280,7 +329,10 @@ export default function SpecialOffersSection() {
       }
     });
 
-    // Deleted inventory IDs and slugs.
+    // ------------------------------------------------
+    // DELETED VEHICLE LOOKUPS
+    // ------------------------------------------------
+
     const deletedNewCarIds = new Set(deletedNewCars.map((item) => item.car.id));
 
     const deletedNewCarSlugs = new Set(
@@ -295,17 +347,25 @@ export default function SpecialOffersSection() {
       deletedUsedCars.map((item) => item.car.slug),
     );
 
-    // Identify registered New Car store inventory.
+    // ------------------------------------------------
+    // REGISTERED NEW CAR INVENTORY
+    // ------------------------------------------------
+
     const registeredNewCarIds = new Set(storeNewCars.map((car) => car.id));
 
     const registeredNewCarSlugs = new Set(storeNewCars.map((car) => car.slug));
 
-    // Prepare public New Car lookup maps.
+    // ------------------------------------------------
+    // PUBLIC NEW CAR LOOKUPS
+    // ------------------------------------------------
+
     const publicNewCarsBySlug = new Map<string, NewCar>();
     const publicNewCarsById = new Map<string, NewCar>();
 
     newCarMap.forEach((car) => {
       if (
+        !car.id ||
+        !car.slug ||
         deletedNewCarIds.has(car.id) ||
         deletedNewCarSlugs.has(car.slug) ||
         car.status !== "available" ||
@@ -315,16 +375,15 @@ export default function SpecialOffersSection() {
         return;
       }
 
-      // Registered dealer inventory must belong to an eligible dealer.
       const isRegisteredInventory =
         registeredNewCarIds.has(car.id) || registeredNewCarSlugs.has(car.slug);
 
       if (isRegisteredInventory) {
         if (!car.dealerId) return;
 
-        const dealer = dealers.find((item) => item.id === car.dealerId);
+        const dealer = dealersById.get(car.dealerId);
 
-        if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
+        if (!isDealerEligibleForPublicListings(dealer)) {
           return;
         }
       }
@@ -333,12 +392,17 @@ export default function SpecialOffersSection() {
       publicNewCarsById.set(car.id, car);
     });
 
-    // Prepare public Used Car lookup maps.
+    // ------------------------------------------------
+    // PUBLIC USED CAR LOOKUPS
+    // ------------------------------------------------
+
     const publicUsedCarsBySlug = new Map<string, UsedCar>();
     const publicUsedCarsById = new Map<string, UsedCar>();
 
     usedCarMap.forEach((car) => {
       if (
+        !car.id ||
+        !car.slug ||
         deletedUsedCarIds.has(car.id) ||
         deletedUsedCarSlugs.has(car.slug) ||
         car.status !== "available"
@@ -350,12 +414,20 @@ export default function SpecialOffersSection() {
       publicUsedCarsById.set(car.id, car);
     });
 
+    // ------------------------------------------------
+    // VEHICLE MAPS
+    // ------------------------------------------------
+
     const vehicleMaps: VehicleMaps = {
       newCarsBySlug: publicNewCarsBySlug,
       newCarsById: publicNewCarsById,
       usedCarsBySlug: publicUsedCarsBySlug,
       usedCarsById: publicUsedCarsById,
     };
+
+    // ------------------------------------------------
+    // VALIDATE PUBLIC PROMOTIONS
+    // ------------------------------------------------
 
     return allPromotions.reduce<ValidPromotion[]>((result, promotion) => {
       if (
@@ -366,9 +438,16 @@ export default function SpecialOffersSection() {
         return result;
       }
 
+      // Promotion owner must be an eligible dealer.
+      const dealer = dealersById.get(promotion.dealerId);
+
+      if (!isDealerEligibleForPublicListings(dealer)) {
+        return result;
+      }
+
+      // Resolve related vehicle, if any.
       const vehicle = getRelatedVehicle(promotion, vehicleMaps);
 
-      // Invalid vehicle references are not publicly displayed.
       if (vehicle === undefined) {
         return result;
       }
@@ -392,6 +471,10 @@ export default function SpecialOffersSection() {
 
   if (promotions.length === 0) return null;
 
+  // --------------------------------------------------
+  // RENDER
+  // --------------------------------------------------
+
   return (
     <section
       aria-labelledby="special-offers-heading"
@@ -412,7 +495,6 @@ export default function SpecialOffersSection() {
         {/* Section Header */}
         <div className="mb-10 flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
           <div className="max-w-2xl">
-            {/* Eyebrow */}
             <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[var(--accent)]/20 bg-[var(--accent)]/10 px-4 py-2">
               <Flame size={15} className="text-[var(--accent)]" />
 
@@ -421,7 +503,6 @@ export default function SpecialOffersSection() {
               </span>
             </div>
 
-            {/* Heading */}
             <h2
               id="special-offers-heading"
               className="font-heading text-3xl font-extrabold tracking-tight text-[var(--text)] sm:text-4xl lg:text-5xl"
@@ -503,7 +584,6 @@ export default function SpecialOffersSection() {
                     </div>
                   )}
 
-                  {/* Image Overlay */}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/20" />
 
                   {/* Offer Badge */}
@@ -525,7 +605,6 @@ export default function SpecialOffersSection() {
                     Ends {formatDate(promotion.endDate)}
                   </div>
 
-                  {/* Decorative Icon */}
                   <div className="absolute bottom-4 left-4 flex h-10 w-10 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white backdrop-blur-md">
                     <Sparkles size={19} />
                   </div>
@@ -533,7 +612,6 @@ export default function SpecialOffersSection() {
 
                 {/* Offer Content */}
                 <div className="flex flex-1 flex-col p-5 sm:p-6">
-                  {/* Dealer & Title */}
                   <div>
                     <div className="mb-3 flex items-center gap-2">
                       <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
@@ -553,7 +631,7 @@ export default function SpecialOffersSection() {
                   </div>
 
                   {/* Related Car */}
-                  {promotion.carName && (
+                  {vehicle && (
                     <div className="mt-5 flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)]/70 p-3">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)]/10">
                         <CarFront size={18} className="text-[var(--accent)]" />
@@ -565,7 +643,7 @@ export default function SpecialOffersSection() {
                         </p>
 
                         <p className="truncate text-sm font-bold text-[var(--text)]">
-                          {promotion.carName}
+                          {vehicle.name || promotion.carName}
                         </p>
                       </div>
                     </div>
@@ -596,7 +674,6 @@ export default function SpecialOffersSection() {
                   <div className="mt-5 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
                     <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--muted)]">
                       <CalendarDays size={15} className="shrink-0" />
-
                       <span>Valid until {formatDate(promotion.endDate)}</span>
                     </div>
 

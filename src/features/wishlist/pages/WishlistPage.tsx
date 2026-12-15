@@ -1,17 +1,89 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { Heart, MapPin, Trash2, CarFront, ArrowUpRight } from "lucide-react";
 
 import { useWishlistStore } from "../../../store/wishlistStore";
+import { useCustomerAuthStore } from "../../../store/customerAuthStore";
+import { useNewCarStore } from "../../../store/newCarStore";
+import { useUsedCarStore } from "../../../store/usedCarStore";
+
+import type { WishlistItem } from "../../../types/wishlist";
 
 function formatPrice(price: number) {
   return `৳ ${price.toLocaleString("en-BD")}`;
 }
 
 function WishlistPage() {
-  const items = useWishlistStore((state) => state.items);
+  const allItems = useWishlistStore((state) => state.items);
+
   const removeFromWishlist = useWishlistStore(
     (state) => state.removeFromWishlist,
   );
+
+  // Current customer authentication
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
+
+  const customers = useCustomerAuthStore((state) => state.customers);
+
+  const isAuthenticated = useCustomerAuthStore((state) =>
+    state.isAuthenticated(),
+  );
+
+  const currentCustomerId = useMemo(() => {
+    if (!isAuthenticated || !currentCustomer) {
+      return null;
+    }
+
+    const customer = customers.find((item) => item.id === currentCustomer.id);
+
+    return customer?.accountStatus === "active" ? currentCustomer.id : null;
+  }, [isAuthenticated, currentCustomer, customers]);
+
+  // Live inventory lookup
+  const getNewCarById = useNewCarStore((state) => state.getCarById);
+
+  const getUsedCarById = useUsedCarStore((state) => state.getCarById);
+
+  // Current owner's wishlist + available inventory
+  const visibleItems = useMemo(() => {
+    return allItems.filter((item) => {
+      const itemOwnerId = item.customerId ?? null;
+
+      // Keep guest and customer wishlist separate.
+      if (itemOwnerId !== currentCustomerId) {
+        return false;
+      }
+
+      if (item.type === "new") {
+        const car = getNewCarById(item.carId);
+
+        if (!car) {
+          return false;
+        }
+
+        const isActiveListing =
+          !car.listingStatus || car.listingStatus === "active";
+
+        const hasStock = Number.isInteger(car.stock) && car.stock > 0;
+
+        return isActiveListing && hasStock;
+      }
+
+      const car = getUsedCarById(item.carId);
+
+      if (!car) {
+        return false;
+      }
+
+      return car.status === "available";
+    });
+  }, [allItems, currentCustomerId, getNewCarById, getUsedCarById]);
+
+  const handleRemove = (item: WishlistItem) => {
+    removeFromWishlist(item.carId, item.type);
+  };
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
@@ -40,7 +112,8 @@ function WishlistPage() {
 
           <div className="mt-5 flex items-center gap-2 text-sm text-[var(--muted)]">
             <CarFront size={18} className="text-[var(--accent)]" />
-            {items.length} saved {items.length === 1 ? "vehicle" : "vehicles"}
+            {visibleItems.length} saved{" "}
+            {visibleItems.length === 1 ? "vehicle" : "vehicles"}
           </div>
         </div>
       </section>
@@ -48,9 +121,9 @@ function WishlistPage() {
       {/* Wishlist Content */}
       <section className="px-5 py-10 lg:px-8">
         <div className="mx-auto max-w-7xl">
-          {items.length > 0 ? (
+          {visibleItems.length > 0 ? (
             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {items.map((item) => (
+              {visibleItems.map((item) => (
                 <article
                   key={`${item.type}-${item.carId}`}
                   className="group overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition hover:-translate-y-1 hover:shadow-xl"
@@ -70,7 +143,7 @@ function WishlistPage() {
 
                     <button
                       type="button"
-                      onClick={() => removeFromWishlist(item.carId, item.type)}
+                      onClick={() => handleRemove(item)}
                       aria-label={`Remove ${item.carTitle} from wishlist`}
                       className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-red-500 shadow-md transition hover:scale-110 hover:bg-red-50"
                     >
@@ -123,8 +196,8 @@ function WishlistPage() {
               </h2>
 
               <p className="mx-auto mt-2 max-w-md text-sm leading-7 text-[var(--muted)]">
-                You haven't saved any cars yet. Explore our marketplace and add
-                your favorite vehicles to your wishlist.
+                You haven't saved any available cars yet. Explore our
+                marketplace and add your favorite vehicles to your wishlist.
               </p>
 
               <div className="mt-7 flex flex-wrap justify-center gap-3">

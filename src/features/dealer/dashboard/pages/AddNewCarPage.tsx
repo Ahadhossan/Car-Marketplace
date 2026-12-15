@@ -110,20 +110,25 @@ const sectionClass =
 
 const formatPrice = (price: number) => `৳ ${price.toLocaleString("en-BD")}`;
 
-const createSlug = (brand: string, model: string, year: number) =>
-  `${brand}-${model}-${year}`
+const createSlug = (brand: string, model: string, year: number) => {
+  const slug = `${brand}-${model}-${year}`
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
+  return slug || `car-${year}`;
+};
+
 const createUniqueId = (prefix: string, existingIds: string[]) => {
   const existing = new Set(existingIds);
-  let id = `${prefix}-${Date.now()}`;
+  const timestamp = Date.now();
+
+  let id = `${prefix}-${timestamp}`;
   let counter = 1;
 
   while (existing.has(id)) {
-    id = `${prefix}-${Date.now()}-${counter++}`;
+    id = `${prefix}-${timestamp}-${counter++}`;
   }
 
   return id;
@@ -198,8 +203,16 @@ const AddNewCarPage = () => {
   const dealerName = currentDealer?.businessName ?? "";
   const dealerPhone = currentDealer?.phone ?? "";
 
+  const isAuthorizedDealer =
+    currentDealer?.registrationCategory === "authorized-dealer";
+
+  const isRegisteredShowroom =
+    currentDealer?.registrationCategory === "registered-showroom";
+
+  const hasSupportedDealerCategory = isAuthorizedDealer || isRegisteredShowroom;
+
   const dealerVerified = Boolean(
-    currentDealer?.registrationCategory &&
+    hasSupportedDealerCategory &&
     currentDealer?.registrationCompletedAt &&
     currentDealer?.registrationStatus === "approved" &&
     (currentDealer?.accountStatus ?? "active") === "active",
@@ -208,6 +221,50 @@ const AddNewCarPage = () => {
   const dealerAccountActive =
     (currentDealer?.accountStatus ?? "active") === "active";
 
+  const canManageNewCars = Boolean(
+    currentDealer &&
+    hasSupportedDealerCategory &&
+    dealerVerified &&
+    dealerAccountActive,
+  );
+
+  const canManageUsedCars = Boolean(
+    currentDealer &&
+    isAuthorizedDealer &&
+    dealerVerified &&
+    dealerAccountActive,
+  );
+
+  // Re-check the latest dealer session before sensitive inventory actions.
+  const hasLatestDealerPermission = (type: ListingType) => {
+    const latestDealer = useDealerAuthStore.getState().currentDealer;
+
+    if (
+      !latestDealer ||
+      !dealerId ||
+      latestDealer.id !== dealerId ||
+      (latestDealer.accountStatus ?? "active") !== "active"
+    ) {
+      return false;
+    }
+
+    const supportedCategory =
+      latestDealer.registrationCategory === "authorized-dealer" ||
+      latestDealer.registrationCategory === "registered-showroom";
+
+    const latestDealerVerified = Boolean(
+      supportedCategory &&
+      latestDealer.registrationCompletedAt &&
+      latestDealer.registrationStatus === "approved",
+    );
+
+    if (!latestDealerVerified) return false;
+
+    if (type === "new") return supportedCategory;
+
+    return latestDealer.registrationCategory === "authorized-dealer";
+  };
+
   const myNewCars = useMemo(
     () => newCars.filter((car) => car.dealerId === dealerId),
     [newCars, dealerId],
@@ -215,10 +272,12 @@ const AddNewCarPage = () => {
 
   const myUsedCars = useMemo(
     () =>
-      usedCars.filter(
-        (car) => car.sellerId === dealerId && car.sellerType === "dealer",
-      ),
-    [usedCars, dealerId],
+      canManageUsedCars
+        ? usedCars.filter(
+            (car) => car.sellerId === dealerId && car.sellerType === "dealer",
+          )
+        : [],
+    [usedCars, dealerId, canManageUsedCars],
   );
 
   const myDeletedNewCars = useMemo(
@@ -228,11 +287,14 @@ const AddNewCarPage = () => {
 
   const myDeletedUsedCars = useMemo(
     () =>
-      deletedUsedCars.filter(
-        (item) =>
-          item.car.sellerId === dealerId && item.car.sellerType === "dealer",
-      ),
-    [deletedUsedCars, dealerId],
+      canManageUsedCars
+        ? deletedUsedCars.filter(
+            (item) =>
+              item.car.sellerId === dealerId &&
+              item.car.sellerType === "dealer",
+          )
+        : [],
+    [deletedUsedCars, dealerId, canManageUsedCars],
   );
 
   const activeListings = useMemo(
@@ -272,6 +334,7 @@ const AddNewCarPage = () => {
         model: item.car.model,
         price: item.car.price,
         images: item.car.images,
+        createdAt: item.car.createdAt,
         deletedAt: item.deletedAt,
         type: "new" as const,
       })),
@@ -282,6 +345,7 @@ const AddNewCarPage = () => {
         model: item.car.model,
         price: item.car.price,
         images: item.car.images,
+        createdAt: item.car.createdAt,
         deletedAt: item.deletedAt,
         type: "used" as const,
       })),
@@ -318,6 +382,11 @@ const AddNewCarPage = () => {
   };
 
   const openAddForm = () => {
+    if (!hasLatestDealerPermission("new")) {
+      toast.error("Your dealer account is not eligible to manage listings.");
+      return;
+    }
+
     setListingType("new");
     setForm({ ...initialForm });
     setEditingCar(null);
@@ -331,6 +400,21 @@ const AddNewCarPage = () => {
 
   const handleEdit = useCallback(
     (id: string, type: ListingType) => {
+      if (!hasLatestDealerPermission(type)) {
+        toast.error("You are not authorized to manage this listing.");
+        return;
+      }
+
+      if (type === "new" && !canManageNewCars) {
+        toast.error("You are not authorized to manage new car listings.");
+        return;
+      }
+
+      if (type === "used" && !canManageUsedCars) {
+        toast.error("Only approved Authorized Dealers can manage used cars.");
+        return;
+      }
+
       const newCar =
         type === "new" ? myNewCars.find((car) => car.id === id) : undefined;
 
@@ -393,7 +477,7 @@ const AddNewCarPage = () => {
         behavior: "smooth",
       });
     },
-    [myNewCars, myUsedCars],
+    [myNewCars, myUsedCars, canManageNewCars, canManageUsedCars],
   );
 
   useEffect(() => {
@@ -414,13 +498,57 @@ const AddNewCarPage = () => {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (!currentDealer || !dealerId) {
-      toast.error("Please login with your dealer account.");
+    const latestDealer = useDealerAuthStore.getState().currentDealer;
+
+    if (!latestDealer || !dealerId || latestDealer.id !== dealerId) {
+      toast.error(
+        "Your dealer session is no longer active. Please login again.",
+      );
+      navigate("/dealer/login");
       return;
     }
 
-    if (!dealerAccountActive) {
+    if ((latestDealer.accountStatus ?? "active") !== "active") {
       toast.error("Your dealer account is inactive.");
+      return;
+    }
+
+    const latestCategory = latestDealer.registrationCategory;
+
+    const latestHasSupportedCategory =
+      latestCategory === "authorized-dealer" ||
+      latestCategory === "registered-showroom";
+
+    const latestDealerVerified = Boolean(
+      latestHasSupportedCategory &&
+      latestDealer.registrationCompletedAt &&
+      latestDealer.registrationStatus === "approved",
+    );
+
+    if (!latestDealerVerified) {
+      toast.error(
+        "Your dealer registration must be completed and approved before publishing listings.",
+      );
+      return;
+    }
+
+    if (listingType === "new" && !latestHasSupportedCategory) {
+      toast.error("You are not authorized to publish new car listings.");
+      return;
+    }
+
+    if (listingType === "used" && latestCategory !== "authorized-dealer") {
+      toast.error("Only approved Authorized Dealers can publish used cars.");
+      return;
+    }
+
+    if (listingType === "new" && !canManageNewCars) {
+      toast.error("You are not authorized to publish new car listings.");
+      return;
+    }
+
+    if (listingType === "used" && !canManageUsedCars) {
+      toast.error("Only approved Authorized Dealers can publish used cars.");
       return;
     }
 
@@ -440,6 +568,11 @@ const AddNewCarPage = () => {
 
     if (editingCar && editingCar.type !== listingType) {
       toast.error("Listing type cannot be changed while editing.");
+      return;
+    }
+
+    if (editingCar && !hasLatestDealerPermission(editingCar.type)) {
+      toast.error("You are no longer authorized to edit this listing.");
       return;
     }
 
@@ -492,10 +625,14 @@ const AddNewCarPage = () => {
       return;
     }
 
-    const features = form.features
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
+    const features = Array.from(
+      new Set(
+        form.features
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean),
+      ),
+    );
 
     const locationDetails = hasStructuredLocation
       ? {
@@ -507,6 +644,9 @@ const AddNewCarPage = () => {
       : undefined;
 
     const baseSlug = createSlug(form.brand.trim(), form.model.trim(), year);
+
+    const activeDealerName = latestDealer.businessName;
+    const activeDealerPhone = latestDealer.phone;
 
     if (listingType === "new") {
       const existingCar = editingCar
@@ -601,21 +741,42 @@ const AddNewCarPage = () => {
         location: form.location.trim(),
         ...(locationDetails ? { locationDetails } : {}),
         dealerId,
-        dealerName,
-        dealerVerified,
+        dealerName: activeDealerName,
+        dealerVerified: latestDealerVerified,
         status: stock > 0 ? "available" : "out-of-stock",
         createdAt: existingCar?.createdAt ?? new Date().toISOString(),
       };
 
       if (existingCar) {
         newStore.updateCar(id, car);
+
+        const updated = useNewCarStore
+          .getState()
+          .cars.find(
+            (item) =>
+              item.id === id &&
+              item.dealerId === dealerId &&
+              item.slug === slug,
+          );
+
+        if (!updated) {
+          toast.error("Could not update the new car listing.");
+          return;
+        }
+
         toast.success("New car listing updated.");
       } else {
         addNewCar(car);
 
         const saved = useNewCarStore
           .getState()
-          .cars.some((item) => item.id === id);
+          .cars.find(
+            (item) =>
+              item.id === id &&
+              item.dealerId === dealerId &&
+              item.slug === slug &&
+              item.dealerVerified === latestDealerVerified,
+          );
 
         if (!saved) {
           toast.error("Could not add the new car listing.");
@@ -656,6 +817,13 @@ const AddNewCarPage = () => {
 
       if (!Number.isInteger(ownership) || ownership < 1 || ownership > 5) {
         toast.error("Ownership must be between 1 and 5.");
+        return;
+      }
+
+      if (!activeDealerPhone.trim()) {
+        toast.error(
+          "Your dealer contact number is missing. Update your profile first.",
+        );
         return;
       }
 
@@ -725,9 +893,9 @@ const AddNewCarPage = () => {
         ...(locationDetails ? { locationDetails } : {}),
         sellerType: "dealer",
         sellerId: dealerId,
-        sellerName: dealerName,
-        sellerVerified: dealerVerified,
-        phone: dealerPhone,
+        sellerName: activeDealerName,
+        sellerVerified: latestDealerVerified,
+        phone: activeDealerPhone,
         ownership,
         accidentHistory: form.accidentHistory,
         registrationStatus: form.registrationStatus.trim(),
@@ -737,13 +905,37 @@ const AddNewCarPage = () => {
 
       if (existingCar) {
         usedStore.updateCar(id, car);
+
+        const updated = useUsedCarStore
+          .getState()
+          .cars.find(
+            (item) =>
+              item.id === id &&
+              item.sellerType === "dealer" &&
+              item.sellerId === dealerId &&
+              item.sellerVerified === latestDealerVerified &&
+              item.slug === slug,
+          );
+
+        if (!updated) {
+          toast.error("Could not update the used car listing.");
+          return;
+        }
+
         toast.success("Used car listing updated.");
       } else {
         addUsedCar(car);
 
         const saved = useUsedCarStore
           .getState()
-          .cars.some((item) => item.id === id);
+          .cars.find(
+            (item) =>
+              item.id === id &&
+              item.sellerType === "dealer" &&
+              item.sellerId === dealerId &&
+              item.sellerVerified === latestDealerVerified &&
+              item.slug === slug,
+          );
 
         if (!saved) {
           toast.error("Could not add the used car listing.");
@@ -762,9 +954,28 @@ const AddNewCarPage = () => {
 
     const { id, type, permanent } = deleteTarget;
 
+    if (!hasLatestDealerPermission(type)) {
+      toast.error("You are not authorized to manage this listing.");
+      setDeleteTarget(null);
+      return;
+    }
+
+    if (
+      (type === "new" && !canManageNewCars) ||
+      (type === "used" && !canManageUsedCars)
+    ) {
+      toast.error("You are not authorized to manage this listing.");
+      setDeleteTarget(null);
+      return;
+    }
+
     if (type === "new") {
+      const store = useNewCarStore.getState();
+
       if (permanent) {
-        const exists = myDeletedNewCars.some((item) => item.car.id === id);
+        const exists = store.deletedCars.some(
+          (item) => item.car.id === id && item.car.dealerId === dealerId,
+        );
 
         if (!exists) {
           toast.error("Deleted listing not found.");
@@ -773,9 +984,22 @@ const AddNewCarPage = () => {
         }
 
         permanentlyDeleteNewCar(id);
+
+        const stillExists = useNewCarStore
+          .getState()
+          .deletedCars.some((item) => item.car.id === id);
+
+        if (stillExists) {
+          toast.error("Could not permanently delete this listing.");
+          setDeleteTarget(null);
+          return;
+        }
+
         toast.success("Listing permanently deleted.");
       } else {
-        const exists = myNewCars.some((car) => car.id === id);
+        const exists = store.cars.some(
+          (car) => car.id === id && car.dealerId === dealerId,
+        );
 
         if (!exists) {
           toast.error("Your active listing was not found.");
@@ -784,11 +1008,32 @@ const AddNewCarPage = () => {
         }
 
         deleteNewCar(id);
+
+        const latestStore = useNewCarStore.getState();
+        const movedToDeleted = latestStore.deletedCars.some(
+          (item) => item.car.id === id && item.car.dealerId === dealerId,
+        );
+
+        const remainsActive = latestStore.cars.some((car) => car.id === id);
+
+        if (!movedToDeleted || remainsActive) {
+          toast.error("Could not move this listing to Deleted Listings.");
+          setDeleteTarget(null);
+          return;
+        }
+
         toast.success("Listing moved to Deleted Listings.");
       }
     } else {
+      const store = useUsedCarStore.getState();
+
       if (permanent) {
-        const exists = myDeletedUsedCars.some((item) => item.car.id === id);
+        const exists = store.deletedCars.some(
+          (item) =>
+            item.car.id === id &&
+            item.car.sellerId === dealerId &&
+            item.car.sellerType === "dealer",
+        );
 
         if (!exists) {
           toast.error("Deleted listing not found.");
@@ -797,9 +1042,25 @@ const AddNewCarPage = () => {
         }
 
         permanentlyDeleteUsedCar(id);
+
+        const stillExists = useUsedCarStore
+          .getState()
+          .deletedCars.some((item) => item.car.id === id);
+
+        if (stillExists) {
+          toast.error("Could not permanently delete this listing.");
+          setDeleteTarget(null);
+          return;
+        }
+
         toast.success("Listing permanently deleted.");
       } else {
-        const exists = myUsedCars.some((car) => car.id === id);
+        const exists = store.cars.some(
+          (car) =>
+            car.id === id &&
+            car.sellerId === dealerId &&
+            car.sellerType === "dealer",
+        );
 
         if (!exists) {
           toast.error("Your active listing was not found.");
@@ -808,6 +1069,23 @@ const AddNewCarPage = () => {
         }
 
         deleteUsedCar(id);
+
+        const latestStore = useUsedCarStore.getState();
+        const movedToDeleted = latestStore.deletedCars.some(
+          (item) =>
+            item.car.id === id &&
+            item.car.sellerId === dealerId &&
+            item.car.sellerType === "dealer",
+        );
+
+        const remainsActive = latestStore.cars.some((car) => car.id === id);
+
+        if (!movedToDeleted || remainsActive) {
+          toast.error("Could not move this listing to Deleted Listings.");
+          setDeleteTarget(null);
+          return;
+        }
+
         toast.success("Listing moved to Deleted Listings.");
       }
     }
@@ -820,6 +1098,19 @@ const AddNewCarPage = () => {
   };
 
   const handleRestore = (id: string, type: ListingType) => {
+    if (!hasLatestDealerPermission(type)) {
+      toast.error("You are not authorized to restore this listing.");
+      return;
+    }
+
+    if (
+      (type === "new" && !canManageNewCars) ||
+      (type === "used" && !canManageUsedCars)
+    ) {
+      toast.error("You are not authorized to restore this listing.");
+      return;
+    }
+
     if (type === "new") {
       const store = useNewCarStore.getState();
       const usedStore = useUsedCarStore.getState();
@@ -850,11 +1141,17 @@ const AddNewCarPage = () => {
 
       restoreNewCar(id);
 
-      const restored = useNewCarStore
-        .getState()
-        .cars.some((car) => car.id === id);
+      const latestStore = useNewCarStore.getState();
 
-      if (!restored) {
+      const restored = latestStore.cars.some(
+        (car) => car.id === id && car.dealerId === dealerId,
+      );
+
+      const stillDeleted = latestStore.deletedCars.some(
+        (item) => item.car.id === id,
+      );
+
+      if (!restored || stillDeleted) {
         toast.error("Could not restore this listing.");
         return;
       }
@@ -891,11 +1188,20 @@ const AddNewCarPage = () => {
 
       restoreUsedCar(id);
 
-      const restored = useUsedCarStore
-        .getState()
-        .cars.some((car) => car.id === id);
+      const latestStore = useUsedCarStore.getState();
 
-      if (!restored) {
+      const restored = latestStore.cars.some(
+        (car) =>
+          car.id === id &&
+          car.sellerId === dealerId &&
+          car.sellerType === "dealer",
+      );
+
+      const stillDeleted = latestStore.deletedCars.some(
+        (item) => item.car.id === id,
+      );
+
+      if (!restored || stillDeleted) {
         toast.error("Could not restore this listing.");
         return;
       }
@@ -919,13 +1225,38 @@ const AddNewCarPage = () => {
 
         {!currentDealer && (
           <Link
-            to="/customer/login"
-            state={{ accountType: "dealer" }}
+            to="/dealer/login"
             className="mt-6 inline-flex rounded-xl bg-[var(--accent)] px-6 py-3 font-semibold text-[var(--accent-foreground)]"
           >
             Login as Dealer
           </Link>
         )}
+      </div>
+    );
+  }
+
+  if (!dealerVerified) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-20 text-center">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/10 text-amber-600">
+          <AlertTriangle size={28} />
+        </div>
+
+        <h2 className="mt-5 text-2xl font-bold text-[var(--text)]">
+          Registration Approval Required
+        </h2>
+
+        <p className="mt-2 text-[var(--muted)]">
+          Complete your dealer registration and wait for admin approval before
+          publishing or managing public car listings.
+        </p>
+
+        <p className="mt-3 text-sm text-[var(--muted)]">
+          Registration status:{" "}
+          <span className="font-semibold capitalize">
+            {currentDealer.registrationStatus ?? "Incomplete"}
+          </span>
+        </p>
       </div>
     );
   }
@@ -940,12 +1271,20 @@ const AddNewCarPage = () => {
           </p>
 
           <h1 className="mt-1 text-2xl font-bold text-[var(--text)] sm:text-3xl">
-            Add Car
+            Car Inventory
           </h1>
 
           <p className="mt-2 text-sm text-[var(--muted)]">
-            Add and manage your new and used car listings.
+            {isAuthorizedDealer
+              ? "Add and manage your new and used car listings."
+              : "Add and manage your new car listings."}
           </p>
+
+          {isRegisteredShowroom && (
+            <p className="mt-2 text-xs text-[var(--muted)]">
+              Registered Showroom accounts can manage New Car listings only.
+            </p>
+          )}
         </div>
 
         <button
@@ -954,12 +1293,16 @@ const AddNewCarPage = () => {
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
         >
           <Plus size={18} />
-          Add Car
+          Add New Car
         </button>
       </div>
 
       {/* Listing Statistics */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div
+        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+          canManageUsedCars ? "lg:grid-cols-3" : "lg:grid-cols-2"
+        }`}
+      >
         <div className={sectionClass}>
           <div className="flex items-center justify-between">
             <p className="text-sm text-[var(--muted)]">Total Listings</p>
@@ -982,16 +1325,18 @@ const AddNewCarPage = () => {
           </p>
         </div>
 
-        <div className={sectionClass}>
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-[var(--muted)]">Used Cars</p>
-            <CarFront className="text-[var(--accent)]" />
-          </div>
+        {canManageUsedCars && (
+          <div className={sectionClass}>
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-[var(--muted)]">Used Cars</p>
+              <CarFront className="text-[var(--accent)]" />
+            </div>
 
-          <p className="mt-3 text-3xl font-bold text-[var(--text)]">
-            {myUsedCars.length}
-          </p>
-        </div>
+            <p className="mt-3 text-3xl font-bold text-[var(--text)]">
+              {myUsedCars.length}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Add / Edit Car Form */}
@@ -1025,8 +1370,15 @@ const AddNewCarPage = () => {
             <div className="mb-5">
               <label className={labelClass}>Listing Type</label>
 
-              <div className="grid grid-cols-2 gap-3">
-                {(["new", "used"] as const).map((type) => (
+              <div
+                className={`grid gap-3 ${
+                  canManageUsedCars ? "grid-cols-2" : "grid-cols-1"
+                }`}
+              >
+                {(canManageUsedCars
+                  ? (["new", "used"] as const)
+                  : (["new"] as const)
+                ).map((type) => (
                   <button
                     key={type}
                     type="button"
@@ -1308,7 +1660,7 @@ const AddNewCarPage = () => {
             </div>
 
             {/* Used Car Fields */}
-            {listingType === "used" && (
+            {listingType === "used" && canManageUsedCars && (
               <div className="mt-6 border-t border-[var(--border)] pt-5">
                 <h3 className="mb-4 font-semibold text-[var(--text)]">
                   Used Car Information
@@ -1590,7 +1942,8 @@ const AddNewCarPage = () => {
             >
               <option value="all">All Cars</option>
               <option value="new">New Cars</option>
-              <option value="used">Used Cars</option>
+
+              {canManageUsedCars && <option value="used">Used Cars</option>}
             </select>
 
             <ChevronDown

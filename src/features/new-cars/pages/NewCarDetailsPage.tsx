@@ -31,6 +31,7 @@ import { dealers as demoDealers } from "../../../data/dealers";
 import CarImageGallery from "../../../components/common/CarImageGallery";
 import EMICalculator from "../../../components/common/EMICalculator";
 import TotalCostEstimator from "../../../components/common/TotalCostEstimator";
+import CarInspectionChecklist from "../../../components/cars/CarInspectionChecklist";
 
 import { useRecentlyViewedStore } from "../../../store/recentlyViewedStore";
 import { useNewCarStore } from "../../../store/newCarStore";
@@ -347,6 +348,12 @@ export default function NewCarDetailsPage() {
   const [reportError, setReportError] = useState("");
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
 
+  // Make an Offer state
+  const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
+  const [offerAmount, setOfferAmount] = useState("");
+  const [offerError, setOfferError] = useState("");
+  const [isOfferPrepared, setIsOfferPrepared] = useState(false);
+
   const inquirySubmittingRef = useRef(false);
 
   // --------------------------------------------------
@@ -381,7 +388,6 @@ export default function NewCarDetailsPage() {
   }, [car?.dealerId, registeredDealers, isDealerInventory]);
 
   const dealer = dealerResolution.dealer;
-
   const isDealerPublic = !isDealerInventory
     ? true
     : Boolean(
@@ -537,21 +543,25 @@ export default function NewCarDetailsPage() {
   // Dealer Contact Privacy
   // --------------------------------------------------
 
+  // Privacy by default: contact options remain hidden unless
+  // the seller explicitly enables them.
   const dealerContactPrivacy = {
-    showPhone: dealer?.contactPrivacy?.showPhone ?? true,
-    showWhatsApp: dealer?.contactPrivacy?.showWhatsApp ?? true,
+    showPhone: dealer?.contactPrivacy?.showPhone ?? false,
+    showWhatsApp: dealer?.contactPrivacy?.showWhatsApp ?? false,
   };
 
   const normalizedDealerPhone = isValidBangladeshPhone(dealerPhone)
     ? normalizePhone(dealerPhone)
     : "";
 
-  const visibleDealerPhone = dealerContactPrivacy.showPhone
-    ? normalizedDealerPhone
-    : "";
+  // Direct contact is available only for verified sellers.
+  const visibleDealerPhone =
+    dealerVerified && dealerContactPrivacy.showPhone
+      ? normalizedDealerPhone
+      : "";
 
   const dealerWhatsApp =
-    dealerContactPrivacy.showWhatsApp && normalizedDealerPhone
+    dealerVerified && dealerContactPrivacy.showWhatsApp && normalizedDealerPhone
       ? `https://wa.me/${normalizedDealerPhone}?text=${encodeURIComponent(
           `Hi, I'm interested in ${car.title} listed on AutoNest.`,
         )}`
@@ -792,6 +802,187 @@ export default function NewCarDetailsPage() {
 
     return Boolean(latestDealer?.id && latestDealer.id === car.dealerId);
   }
+
+  // --------------------------------------------------
+  // Make an Offer
+  // --------------------------------------------------
+
+  const isOwnListing = Boolean(
+    currentDealer?.id && currentDealer.id === car.dealerId,
+  );
+
+  const canMakeOffer =
+    isAvailable && car.negotiable === true && !isOwnListing && !currentDealer;
+
+  const handleOpenOffer = () => {
+    if (useDealerAuthStore.getState().currentDealer) {
+      toast.error("Dealer accounts cannot make customer offers.");
+      return;
+    }
+
+    if (!isCustomerAuthenticated() || !currentCustomer) {
+      navigate("/customer/login", {
+        state: {
+          from: {
+            pathname: location.pathname,
+            search: location.search,
+            hash: location.hash,
+          },
+        },
+      });
+      return;
+    }
+
+    if (isOwnListing) {
+      toast.error("You cannot make an offer on your own listing.");
+      return;
+    }
+
+    if (!isAvailable || car.negotiable !== true) {
+      toast.error("Offers are unavailable for this vehicle.");
+      return;
+    }
+
+    if (!dealer || !dealerVerified || !car.dealerId) {
+      toast.error("Verified seller information is required.");
+      return;
+    }
+
+    setOfferAmount("");
+    setOfferError("");
+    setIsOfferPrepared(false);
+    setIsOfferModalOpen(true);
+  };
+
+  const handleCloseOffer = () => {
+    setIsOfferModalOpen(false);
+    setOfferAmount("");
+    setOfferError("");
+    setIsOfferPrepared(false);
+  };
+
+  const handlePrepareOffer = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    if (useDealerAuthStore.getState().currentDealer) {
+      setOfferError("Dealer accounts cannot make customer offers.");
+      return;
+    }
+
+    const latestCustomerState = useCustomerAuthStore.getState();
+
+    if (
+      !latestCustomerState.currentCustomer ||
+      !latestCustomerState.isAuthenticated() ||
+      latestCustomerState.currentCustomer.id !== currentCustomer?.id
+    ) {
+      navigate("/customer/login", {
+        state: {
+          from: {
+            pathname: location.pathname,
+            search: location.search,
+            hash: location.hash,
+          },
+        },
+      });
+      return;
+    }
+
+    const latestDealer = useDealerAuthStore.getState().currentDealer;
+
+    if (latestDealer?.id && latestDealer.id === car.dealerId) {
+      setOfferError("You cannot make an offer on your own listing.");
+      return;
+    }
+
+    const latestInventory = useNewCarStore.getState();
+
+    const latestDealers = useDealerAuthStore.getState()
+      .dealers as unknown as DealerLookupRecord[];
+
+    const latestResolution = resolveCar(
+      slug,
+      latestInventory.cars,
+      latestInventory.deletedCars,
+      latestDealers,
+    );
+
+    const latestCar = latestResolution?.car;
+
+    if (
+      !latestCar ||
+      latestCar.id !== car.id ||
+      latestCar.dealerId !== car.dealerId ||
+      latestCar.negotiable !== true
+    ) {
+      setOfferError("This vehicle is no longer eligible for offers.");
+      return;
+    }
+
+    const latestDealerResolution = resolveDealer(
+      latestCar.dealerId,
+      latestDealers,
+      demoDealers as unknown as DealerLookupRecord[],
+      latestResolution.isDealerInventory,
+    );
+
+    const latestDealerRecord = latestDealerResolution.dealer;
+    const latestDealerVerified = latestDealerResolution.isRegistered
+      ? Boolean(
+          latestDealerRecord && isRegisteredDealerApproved(latestDealerRecord),
+        )
+      : latestDealerRecord?.verified === true;
+
+    if (!latestDealerRecord || !latestDealerVerified || !latestCar.dealerId) {
+      setOfferError("Seller verification is no longer valid.");
+      return;
+    }
+
+    const latestStock =
+      Number.isInteger(latestCar.stock) && latestCar.stock > 0
+        ? latestCar.stock
+        : 0;
+
+    if (!latestStock) {
+      setOfferError("This vehicle is currently out of stock.");
+      return;
+    }
+
+    const amount = Number(offerAmount);
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setOfferError("Enter a valid offer amount.");
+      return;
+    }
+
+    if (!Number.isFinite(latestCar.price) || amount >= latestCar.price) {
+      setOfferError("Your offer must be lower than the asking price.");
+      return;
+    }
+
+    setOfferError("");
+    setIsOfferPrepared(true);
+  };
+
+  const offerMessage = isOfferPrepared
+    ? [
+        `Hello ${dealerName},`,
+        "",
+        `I am interested in your ${car.title} listed on AutoNest.`,
+        `Asking Price: ${formatPrice(car.price)}`,
+        `My Offer: ${formatPrice(Number(offerAmount))}`,
+        "",
+        "Please let me know if this offer is acceptable.",
+      ].join("\n")
+    : "";
+
+  const offerWhatsAppUrl =
+    isOfferPrepared &&
+    dealerVerified &&
+    dealerContactPrivacy.showWhatsApp &&
+    normalizedDealerPhone
+      ? `https://wa.me/${normalizedDealerPhone}?text=${encodeURIComponent(offerMessage)}`
+      : "";
 
   // --------------------------------------------------
   // Inquiry handlers
@@ -1114,7 +1305,6 @@ export default function NewCarDetailsPage() {
           </Link>
 
           <span>/</span>
-
           <span className="font-medium text-[var(--text)]">{car.title}</span>
         </div>
 
@@ -1253,7 +1443,6 @@ export default function NewCarDetailsPage() {
                   <h2 className="text-xl font-bold text-[var(--text)]">
                     Vehicle Inspection
                   </h2>
-
                   <p className="mt-1 text-sm text-[var(--muted)]">
                     Inspection information provided by the seller.
                   </p>
@@ -1374,7 +1563,6 @@ export default function NewCarDetailsPage() {
                       </span>
                     </div>
                   ))}
-
                   {otherDocuments.map((document, index) => (
                     <div
                       key={`${document}-${index}`}
@@ -1415,6 +1603,11 @@ export default function NewCarDetailsPage() {
                 Document statuses are seller-provided information. Always verify
                 original documents before completing a purchase.
               </p>
+            </section>
+
+            {/* Car Inspection Checklist */}
+            <section>
+              <CarInspectionChecklist carType="new" />
             </section>
 
             {/* EMI Calculator */}
@@ -1722,10 +1915,12 @@ export default function NewCarDetailsPage() {
                 </div>
               ) : (
                 <div className="mt-4 rounded-xl bg-[var(--surface-secondary)] px-4 py-3 text-center text-xs leading-5 text-[var(--muted)]">
-                  {!dealerContactPrivacy.showPhone &&
-                  !dealerContactPrivacy.showWhatsApp
-                    ? "This business has disabled direct contact."
-                    : "Valid contact number is currently unavailable."}
+                  {!dealerVerified
+                    ? "Direct contact is unavailable until seller verification is confirmed."
+                    : !dealerContactPrivacy.showPhone &&
+                        !dealerContactPrivacy.showWhatsApp
+                      ? "This business has disabled direct contact."
+                      : "Valid contact number is currently unavailable."}
                 </div>
               )}
 
@@ -1908,6 +2103,228 @@ export default function NewCarDetailsPage() {
                 information.
               </p>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Make an Offer Modal */}
+      {isOfferModalOpen && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center overflow-y-auto bg-black/65 p-4 backdrop-blur-sm"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              handleCloseOffer();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="offer-modal-title"
+            className="relative my-auto w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl sm:p-7"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)]/15 text-[var(--accent)]">
+                  <ArrowUpRight size={22} />
+                </div>
+
+                <h2
+                  id="offer-modal-title"
+                  className="text-xl font-bold text-[var(--text)]"
+                >
+                  Make an Offer
+                </h2>
+
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  Propose your price directly to the seller.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCloseOffer}
+                aria-label="Close offer form"
+                className="rounded-lg p-2 text-[var(--muted)] transition hover:bg-[var(--surface-secondary)]"
+              >
+                <X size={21} />
+              </button>
+            </div>
+
+            <div className="mt-5 flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-3">
+              {car.images?.[0] ? (
+                <img
+                  src={car.images[0]}
+                  alt={car.title}
+                  className="h-16 w-20 shrink-0 rounded-lg object-cover"
+                />
+              ) : (
+                <div className="flex h-16 w-20 shrink-0 items-center justify-center rounded-lg bg-[var(--surface)]">
+                  <CarFront size={25} className="text-[var(--muted)]" />
+                </div>
+              )}
+
+              <div className="min-w-0">
+                <p className="line-clamp-2 text-sm font-bold text-[var(--text)]">
+                  {car.title}
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-[var(--accent)]">
+                  Asking Price: {formatPrice(car.price)}
+                </p>
+
+                <p className="mt-1 truncate text-xs text-[var(--muted)]">
+                  Seller: {dealerName}
+                </p>
+              </div>
+            </div>
+
+            {!isOfferPrepared ? (
+              <form onSubmit={handlePrepareOffer} className="mt-6 space-y-4">
+                <div>
+                  <label
+                    htmlFor="offer-amount"
+                    className="mb-2 block text-sm font-semibold text-[var(--text)]"
+                  >
+                    Your Offer Amount (BDT)
+                    <span className="ml-1 text-red-500">*</span>
+                  </label>
+
+                  <input
+                    id="offer-amount"
+                    type="number"
+                    min="1"
+                    max={Math.max(0, car.price - 1)}
+                    step="1"
+                    required
+                    value={offerAmount}
+                    onChange={(event) => {
+                      setOfferAmount(event.target.value);
+                      setOfferError("");
+                    }}
+                    placeholder="Enter your offer amount"
+                    className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)]"
+                  />
+
+                  <p className="mt-2 text-xs text-[var(--muted)]">
+                    Your offer must be lower than {formatPrice(car.price)}.
+                  </p>
+                </div>
+
+                {offerError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-500"
+                  >
+                    {offerError}
+                  </div>
+                )}
+
+                <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={handleCloseOffer}
+                    className="flex-1 rounded-xl border border-[var(--border)] px-5 py-3 font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={!offerAmount || Number(offerAmount) <= 0}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 font-bold text-[var(--accent-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Prepare Offer
+                    <ArrowUpRight size={17} />
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="mt-6 space-y-4">
+                <div className="rounded-xl border border-[var(--border)] p-4">
+                  <p className="text-xs text-[var(--muted)]">
+                    Your Proposed Offer
+                  </p>
+
+                  <p className="mt-1 text-2xl font-bold text-[var(--accent)]">
+                    {formatPrice(Number(offerAmount))}
+                  </p>
+
+                  <p className="mt-2 text-xs text-[var(--muted)]">
+                    Asking Price: {formatPrice(car.price)}
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="prepared-offer-message"
+                    className="mb-2 block text-sm font-semibold text-[var(--text)]"
+                  >
+                    Message to Seller
+                  </label>
+
+                  <textarea
+                    id="prepared-offer-message"
+                    rows={7}
+                    readOnly
+                    value={offerMessage}
+                    className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] px-4 py-3 text-sm leading-6 text-[var(--text)] outline-none"
+                  />
+                </div>
+
+                {offerError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-500"
+                  >
+                    {offerError}
+                  </div>
+                )}
+
+                {offerWhatsAppUrl ? (
+                  <a
+                    href={offerWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3.5 font-bold text-white transition hover:bg-emerald-700"
+                  >
+                    <MessageCircle size={18} />
+                    Send Offer via WhatsApp
+                    <ArrowUpRight size={17} />
+                  </a>
+                ) : visibleDealerPhone ? (
+                  <a
+                    href={`tel:+${visibleDealerPhone}`}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
+                  >
+                    <Phone size={18} />
+                    Call Seller
+                  </a>
+                ) : (
+                  <div className="rounded-xl bg-[var(--surface-secondary)] p-4 text-center text-sm leading-6 text-[var(--muted)]">
+                    Direct contact is unavailable. The seller has not enabled an
+                    eligible contact method.
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOfferPrepared(false);
+                    setOfferError("");
+                  }}
+                  className="w-full rounded-xl border border-[var(--border)] px-5 py-3 font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+                >
+                  Edit Offer
+                </button>
+
+                <p className="text-center text-xs leading-5 text-[var(--muted)]">
+                  This offer is prepared for direct communication. AutoNest does
+                  not submit or store the offer. The seller must confirm any
+                  agreed price directly.
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -2151,8 +2568,9 @@ export default function NewCarDetailsPage() {
                 </div>
 
                 <p className="text-center text-xs leading-5 text-[var(--muted)]">
-                  Your registered account information will be shared with the
-                  seller for responding to this inquiry.
+                  By submitting this inquiry, you agree to share your registered
+                  name, email address, and phone number with the seller so they
+                  can respond to your inquiry.
                 </p>
               </form>
             )}

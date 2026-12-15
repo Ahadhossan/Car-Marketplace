@@ -111,7 +111,6 @@ export default function CreateCarListingPage() {
 
     if (isSubmitting) return;
 
-    // Always validate the latest authenticated customer.
     const authState = useCustomerAuthStore.getState();
     const authenticatedCustomer = authState.currentCustomer;
 
@@ -165,9 +164,9 @@ export default function CreateCarListingPage() {
     if (
       !Number.isFinite(price) ||
       price <= 0 ||
-      !Number.isFinite(mileage) ||
+      !Number.isInteger(mileage) ||
       mileage < 0 ||
-      !Number.isFinite(engineCC) ||
+      !Number.isInteger(engineCC) ||
       engineCC <= 0 ||
       !Number.isInteger(ownership) ||
       ownership < 1
@@ -257,19 +256,25 @@ export default function CreateCarListingPage() {
     setIsSubmitting(true);
 
     try {
-      addCar(newCar);
+      // Store performs the final seller and listing validation.
+      const result = addCar(newCar);
 
-      // The store method returns void, so verify the persisted state.
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
+
+      // Confirm the listing exists before redirecting.
       const createdCar = useUsedCarStore.getState().getCarById(newCar.id);
 
       if (
         !createdCar ||
         createdCar.id !== newCar.id ||
         createdCar.sellerId !== authenticatedCustomer.id ||
-        createdCar.slug !== newCar.slug
+        createdCar.sellerType !== "individual"
       ) {
         toast.error(
-          "Unable to publish your listing. Please check your account and try again.",
+          "Your listing could not be verified after saving. Please try again.",
         );
         return;
       }
@@ -279,7 +284,8 @@ export default function CreateCarListingPage() {
       navigate("/account/my-listings", {
         replace: true,
       });
-    } catch {
+    } catch (error) {
+      console.error("Used car listing creation failed:", error);
       toast.error("Something went wrong while creating your listing.");
     } finally {
       setIsSubmitting(false);
