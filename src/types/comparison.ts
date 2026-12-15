@@ -16,7 +16,12 @@ export interface ComparisonItem {
   bodyType: string;
   location: string;
   type: ComparisonCarType;
+
   mileage?: number;
   condition?: string;
   negotiable?: boolean;
+
+  // Customer-specific comparison ownership.
+  // Optional for backward compatibility with existing saved items.
+  customerId?: string | null;
 }

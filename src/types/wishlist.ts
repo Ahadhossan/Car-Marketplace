@@ -11,4 +11,8 @@ export interface WishlistItem {
   location: string;
   type: WishlistCarType;
   addedAt: string;
+
+  // Customer-specific wishlist ownership.
+  // Optional for backward compatibility with existing saved items.
+  customerId?: string | null;
 }
