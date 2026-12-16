@@ -26,6 +26,7 @@ const formatPrice = (price: number) => `৳${price.toLocaleString("en-BD")}`;
 
 function formatDate(date?: string) {
   if (!date) return "Not available";
+
   const parsed = new Date(date);
   if (Number.isNaN(parsed.getTime())) return "Not available";
 
@@ -41,6 +42,7 @@ function formatDate(date?: string) {
 
 function formatPreferredDate(date?: string) {
   if (!date) return "Not available";
+
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!match) return "Not available";
 
@@ -51,8 +53,9 @@ function formatPreferredDate(date?: string) {
     parsed.getFullYear() !== Number(year) ||
     parsed.getMonth() !== Number(month) - 1 ||
     parsed.getDate() !== Number(day)
-  )
+  ) {
     return "Not available";
+  }
 
   return parsed.toLocaleDateString("en-BD", {
     day: "numeric",
@@ -68,6 +71,7 @@ function getExpiryDate(createdAt?: string, expiresAt?: string) {
   }
 
   if (!createdAt) return undefined;
+
   const created = new Date(createdAt);
   if (Number.isNaN(created.getTime())) return undefined;
 
@@ -106,6 +110,10 @@ function CustomerBookingsSection() {
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
   );
+  const isCustomerAuthenticated = useCustomerAuthStore(
+    (state) => state.isAuthenticated,
+  );
+
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
 
   const bookings = useBookingStore((state) => state.bookings);
@@ -118,30 +126,50 @@ function CustomerBookingsSection() {
   );
 
   const [activeTab, setActiveTab] = useState<BookingTab>("active");
+
   const [bookingToCancel, setBookingToCancel] = useState<string | null>(null);
   const [cancellationReason, setCancellationReason] = useState("");
   const [isSubmittingCancellation, setIsSubmittingCancellation] =
     useState(false);
 
-  const isCustomer = Boolean(currentCustomer && !currentDealer);
+  const [bookingToFinalize, setBookingToFinalize] = useState<string | null>(
+    null,
+  );
+  const [isFinalizingCancellation, setIsFinalizingCancellation] =
+    useState(false);
+
+  const isCustomer = Boolean(
+    currentCustomer && !currentDealer && isCustomerAuthenticated(),
+  );
 
   useEffect(() => {
-    if (isCustomer) expireBookings();
+    if (isCustomer) {
+      expireBookings();
+    }
   }, [isCustomer, expireBookings]);
 
   useEffect(() => {
-    if (!bookingToCancel) return;
+    if (!bookingToCancel && !bookingToFinalize) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isSubmittingCancellation) {
-        setBookingToCancel(null);
-        setCancellationReason("");
-      }
+      if (event.key !== "Escape") return;
+
+      if (isSubmittingCancellation || isFinalizingCancellation) return;
+
+      setBookingToCancel(null);
+      setCancellationReason("");
+      setBookingToFinalize(null);
     };
 
     window.addEventListener("keydown", handleKeyDown);
+
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [bookingToCancel, isSubmittingCancellation]);
+  }, [
+    bookingToCancel,
+    bookingToFinalize,
+    isSubmittingCancellation,
+    isFinalizingCancellation,
+  ]);
 
   const customerBookings = useMemo(() => {
     if (!currentCustomer || currentDealer) return [];
@@ -155,6 +183,7 @@ function CustomerBookingsSection() {
       }
 
       const legacy = booking.bookedByRole === undefined && !booking.bookedById;
+
       return legacy && booking.customerId === currentCustomer.id;
     });
   }, [bookings, currentCustomer, currentDealer]);
@@ -183,25 +212,46 @@ function CustomerBookingsSection() {
   const cancelledBookings = customerBookings.filter(
     (booking) => booking.status === "cancelled",
   );
+
   const expiredBookings = customerBookings.filter(
     (booking) => booking.status === "expired",
   );
 
   const visibleBookings =
     activeTab === "active" ? activeBookings : historyBookings;
+
   const selectedBooking = customerBookings.find(
     (booking) => booking.id === bookingToCancel,
   );
 
+  const selectedFinalBooking = customerBookings.find(
+    (booking) => booking.id === bookingToFinalize,
+  );
+
   const closeCancellationModal = () => {
     if (isSubmittingCancellation) return;
+
     setBookingToCancel(null);
     setCancellationReason("");
   };
 
+  const closeFinalCancellationModal = () => {
+    if (isFinalizingCancellation) return;
+
+    setBookingToFinalize(null);
+  };
+
   const handleRequestCancellation = () => {
-    if (!currentCustomer || !selectedBooking || isSubmittingCancellation)
+    if (
+      !currentCustomer ||
+      !isCustomerAuthenticated() ||
+      currentDealer ||
+      !selectedBooking ||
+      isSubmittingCancellation
+    ) {
+      toast.error("Your customer session is no longer valid.");
       return;
+    }
 
     const reason = cancellationReason.trim();
 
@@ -237,6 +287,7 @@ function CustomerBookingsSection() {
 
       setBookingToCancel(null);
       setCancellationReason("");
+
       toast.success("Cancellation request sent to Admin.");
     } catch {
       toast.error("Something went wrong. Please try again.");
@@ -245,22 +296,67 @@ function CustomerBookingsSection() {
     }
   };
 
-  const handleFinalCancellation = (bookingId: string) => {
-    if (!currentCustomer) return;
-
-    const success = finalCancelBooking(bookingId, {
-      id: currentCustomer.id,
-      name: currentCustomer.fullName,
-      role: "customer",
-    });
-
-    if (!success) {
-      toast.error("Unable to cancel this booking.");
+  const handleFinalCancellation = () => {
+    if (
+      !currentCustomer ||
+      !isCustomerAuthenticated() ||
+      currentDealer ||
+      !selectedFinalBooking ||
+      isFinalizingCancellation
+    ) {
+      toast.error("Your customer session is no longer valid.");
       return;
     }
 
-    toast.success("Booking cancelled successfully.");
-    setActiveTab("history");
+    // Read the latest booking state before final cancellation.
+    const latestBooking = useBookingStore
+      .getState()
+      .bookings.find((booking) => booking.id === selectedFinalBooking.id);
+
+    if (!latestBooking || latestBooking.customerId !== currentCustomer.id) {
+      toast.error("Booking not found or access denied.");
+      setBookingToFinalize(null);
+      return;
+    }
+
+    const cancellation = latestBooking.cancellationRequest;
+
+    if (
+      latestBooking.status !== "cancellation-approved" ||
+      cancellation?.status !== "approved" ||
+      cancellation.requestedById !== currentCustomer.id ||
+      cancellation.requestedByRole !== "customer"
+    ) {
+      toast.error("Admin approval is required before final cancellation.");
+      setBookingToFinalize(null);
+      return;
+    }
+
+    setIsFinalizingCancellation(true);
+
+    try {
+      const success = finalCancelBooking(latestBooking.id, {
+        id: currentCustomer.id,
+        name: currentCustomer.fullName,
+        role: "customer",
+      });
+
+      if (!success) {
+        toast.error(
+          "Unable to cancel this booking. Please refresh and try again.",
+        );
+        return;
+      }
+
+      setBookingToFinalize(null);
+      setActiveTab("history");
+
+      toast.success("Booking cancelled successfully.");
+    } catch {
+      toast.error("Something went wrong. Please try again.");
+    } finally {
+      setIsFinalizingCancellation(false);
+    }
   };
 
   if (!isCustomer || !currentCustomer) return null;
@@ -312,6 +408,7 @@ function CustomerBookingsSection() {
           },
         ].map((item) => {
           const Icon = item.icon;
+
           return (
             <div
               key={item.label}
@@ -322,6 +419,7 @@ function CustomerBookingsSection() {
               >
                 <Icon size={20} />
               </div>
+
               <div className="min-w-0">
                 <p className="text-xl font-bold text-[var(--text)]">
                   {item.value}
@@ -343,7 +441,8 @@ function CustomerBookingsSection() {
               : "border-transparent text-[var(--muted)]"
           }`}
         >
-          <Clock size={16} /> Active Bookings
+          <Clock size={16} />
+          Active Bookings
           <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-xs">
             {activeBookings.length}
           </span>
@@ -358,7 +457,8 @@ function CustomerBookingsSection() {
               : "border-transparent text-[var(--muted)]"
           }`}
         >
-          <ClipboardList size={16} /> Booking History
+          <ClipboardList size={16} />
+          Booking History
           <span className="rounded-full bg-gray-500/10 px-2 py-0.5 text-xs">
             {historyBookings.length}
           </span>
@@ -368,16 +468,19 @@ function CustomerBookingsSection() {
       {visibleBookings.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--border)] px-5 py-12 text-center">
           <CarFront size={38} className="mx-auto mb-4 text-[var(--muted)]" />
+
           <h3 className="font-semibold text-[var(--text)]">
             {activeTab === "active"
               ? "No Active Bookings"
               : "No Booking History"}
           </h3>
+
           <p className="mx-auto mt-2 max-w-md text-sm text-[var(--muted)]">
             {activeTab === "active"
               ? "You don't have any active bookings. Explore our car collection to book your dream car."
               : "Your cancelled and expired bookings will appear here."}
           </p>
+
           {activeTab === "active" && (
             <Link
               to="/new-cars"
@@ -391,6 +494,7 @@ function CustomerBookingsSection() {
         <div className="space-y-4">
           {visibleBookings.map((booking) => {
             const cancellation = booking.cancellationRequest;
+
             const expiryDate = getExpiryDate(
               booking.createdAt,
               booking.expiresAt,
@@ -401,6 +505,7 @@ function CustomerBookingsSection() {
 
             const canFinalizeCancellation =
               booking.status === "cancellation-approved" &&
+              cancellation?.status === "approved" &&
               cancellation?.requestedById === currentCustomer.id &&
               cancellation?.requestedByRole === "customer";
 
@@ -418,6 +523,7 @@ function CustomerBookingsSection() {
                       {booking.reference}
                     </h3>
                   </div>
+
                   <span
                     className={`rounded-full px-3 py-1.5 text-xs font-semibold capitalize ${getStatusStyle(booking.status)}`}
                   >
@@ -430,11 +536,14 @@ function CustomerBookingsSection() {
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                   <div>
                     <p className="flex items-center gap-2 text-sm text-[var(--muted)]">
-                      <CarFront size={16} /> Vehicle
+                      <CarFront size={16} />
+                      Vehicle
                     </p>
+
                     <p className="mt-2 font-semibold text-[var(--text)]">
                       {booking.carTitle}
                     </p>
+
                     <p className="mt-1 text-sm text-[var(--muted)]">
                       {booking.variant}
                     </p>
@@ -442,23 +551,30 @@ function CustomerBookingsSection() {
 
                   <div>
                     <p className="flex items-center gap-2 text-sm text-[var(--muted)]">
-                      <CalendarDays size={16} /> Preferred Date
+                      <CalendarDays size={16} />
+                      Preferred Date
                     </p>
+
                     <p className="mt-2 font-semibold text-[var(--text)]">
                       {formatPreferredDate(booking.preferredDate)}
                     </p>
+
                     <p className="mt-1 flex items-center gap-1 text-sm text-[var(--muted)]">
-                      <Clock size={14} /> {booking.preferredTime}
+                      <Clock size={14} />
+                      {booking.preferredTime}
                     </p>
                   </div>
 
                   <div>
                     <p className="text-sm text-[var(--muted)]">Vehicle Price</p>
+
                     <p className="mt-2 font-bold text-[var(--accent)]">
                       {formatPrice(booking.price)}
                     </p>
+
                     <p className="mt-1 flex items-center gap-1 text-sm text-[var(--muted)]">
-                      <MapPin size={14} /> {booking.dealerName}
+                      <MapPin size={14} />
+                      {booking.dealerName}
                     </p>
                   </div>
                 </div>
@@ -472,11 +588,14 @@ function CustomerBookingsSection() {
                   expiryDate && (
                     <div className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3">
                       <p className="flex items-center gap-2 text-sm font-semibold text-amber-500">
-                        <Hourglass size={16} /> Booking Expiry
+                        <Hourglass size={16} />
+                        Booking Expiry
                       </p>
+
                       <p className="mt-1 text-sm text-[var(--muted)]">
                         {formatDate(expiryDate)}
                       </p>
+
                       <p className="mt-1 text-xs text-[var(--muted)]">
                         This booking normally expires 24 hours after creation,
                         unless a different expiry is recorded.
@@ -487,16 +606,19 @@ function CustomerBookingsSection() {
                 {cancellation && (
                   <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] p-3">
                     <p className="flex items-center gap-2 font-semibold text-[var(--text)]">
-                      <ShieldCheck size={17} className="text-[var(--accent)]" />{" "}
+                      <ShieldCheck size={17} className="text-[var(--accent)]" />
                       Cancellation Request
                     </p>
+
                     <p className="mt-3 text-sm text-[var(--muted)]">
                       <strong className="text-[var(--text)]">Reason:</strong>{" "}
                       {cancellation.reason}
                     </p>
+
                     <p className="mt-2 text-xs text-[var(--muted)]">
                       Requested by: {cancellation.requestedByName}
                     </p>
+
                     <p className="mt-1 text-xs text-[var(--muted)]">
                       Requested on: {formatDate(cancellation.requestedAt)}
                     </p>
@@ -506,11 +628,13 @@ function CustomerBookingsSection() {
                         Waiting for Admin approval.
                       </p>
                     )}
+
                     {cancellation.status === "approved" && (
                       <div className="mt-3">
                         <p className="text-sm font-medium text-blue-500">
                           Admin approved your cancellation request.
                         </p>
+
                         {cancellation.reviewNote && (
                           <p className="mt-2 text-sm text-[var(--muted)]">
                             Admin Note: {cancellation.reviewNote}
@@ -518,11 +642,13 @@ function CustomerBookingsSection() {
                         )}
                       </div>
                     )}
+
                     {cancellation.status === "rejected" && (
                       <div className="mt-3">
                         <p className="text-sm font-medium text-red-500">
                           Your cancellation request was rejected.
                         </p>
+
                         {cancellation.reviewNote && (
                           <p className="mt-2 text-sm text-[var(--muted)]">
                             Admin Note: {cancellation.reviewNote}
@@ -530,6 +656,7 @@ function CustomerBookingsSection() {
                         )}
                       </div>
                     )}
+
                     {cancellation.finalCancelledAt && (
                       <p className="mt-2 text-xs text-[var(--muted)]">
                         Final cancellation:{" "}
@@ -543,6 +670,7 @@ function CustomerBookingsSection() {
                   <p className="text-xs text-[var(--muted)]">
                     Saved on {formatDate(booking.createdAt)}
                   </p>
+
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <Link
                       to={`/booking/confirmation/${booking.reference}`}
@@ -558,19 +686,23 @@ function CustomerBookingsSection() {
                           setBookingToCancel(booking.id);
                           setCancellationReason("");
                         }}
-                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-500 hover:bg-red-500/10"
+                        disabled={isSubmittingCancellation}
+                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-500 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <XCircle size={15} /> Request Cancellation
+                        <XCircle size={15} />
+                        Request Cancellation
                       </button>
                     )}
 
                     {canFinalizeCancellation && (
                       <button
                         type="button"
-                        onClick={() => handleFinalCancellation(booking.id)}
-                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-red-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-600"
+                        onClick={() => setBookingToFinalize(booking.id)}
+                        disabled={isFinalizingCancellation}
+                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-red-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        <CheckCircle2 size={15} /> Final Cancel Booking
+                        <CheckCircle2 size={15} />
+                        Final Cancel Booking
                       </button>
                     )}
                   </div>
@@ -585,6 +717,7 @@ function CustomerBookingsSection() {
         Demo only. Booking history is stored in this browser's localStorage.
       </p>
 
+      {/* Cancellation request modal */}
       {bookingToCancel && selectedBooking && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
@@ -607,6 +740,7 @@ function CustomerBookingsSection() {
             >
               Request Booking Cancellation
             </h3>
+
             <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
               Your request will be sent to Admin. Your booking will only be
               cancelled after Admin approval and your final confirmation.
@@ -614,9 +748,11 @@ function CustomerBookingsSection() {
 
             <div className="mt-4 rounded-lg bg-[var(--surface-secondary)] p-3">
               <p className="text-xs text-[var(--muted)]">Booking Reference</p>
+
               <p className="mt-1 font-semibold text-[var(--text)]">
                 {selectedBooking.reference}
               </p>
+
               <p className="mt-2 text-sm text-[var(--text)]">
                 {selectedBooking.carTitle}
               </p>
@@ -629,6 +765,7 @@ function CustomerBookingsSection() {
               >
                 Cancellation Reason
               </label>
+
               <textarea
                 id="cancellation-reason"
                 rows={4}
@@ -636,8 +773,10 @@ function CustomerBookingsSection() {
                 value={cancellationReason}
                 onChange={(event) => setCancellationReason(event.target.value)}
                 placeholder="Please explain why you want to cancel this booking..."
-                className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                disabled={isSubmittingCancellation}
+                className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
               />
+
               <p className="mt-1 text-right text-xs text-[var(--muted)]">
                 {cancellationReason.length}/500
               </p>
@@ -652,6 +791,7 @@ function CustomerBookingsSection() {
               >
                 Keep Booking
               </button>
+
               <button
                 type="button"
                 onClick={handleRequestCancellation}
@@ -662,6 +802,81 @@ function CustomerBookingsSection() {
               >
                 <Send size={16} />
                 {isSubmittingCancellation ? "Submitting..." : "Submit Request"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Final cancellation confirmation modal */}
+      {bookingToFinalize && selectedFinalBooking && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={closeFinalCancellationModal}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="final-cancel-title"
+            aria-describedby="final-cancel-description"
+            className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-red-500/10">
+              <AlertTriangle size={27} className="text-red-500" />
+            </div>
+
+            <h3
+              id="final-cancel-title"
+              className="mt-5 text-xl font-bold text-[var(--text)]"
+            >
+              Confirm Final Cancellation
+            </h3>
+
+            <p
+              id="final-cancel-description"
+              className="mt-2 text-sm leading-6 text-[var(--muted)]"
+            >
+              Admin has approved your cancellation request. Once you confirm,
+              this booking will be permanently marked as cancelled.
+            </p>
+
+            <div className="mt-4 rounded-lg bg-[var(--surface-secondary)] p-3">
+              <p className="text-xs text-[var(--muted)]">Booking Reference</p>
+
+              <p className="mt-1 font-semibold text-[var(--text)]">
+                {selectedFinalBooking.reference}
+              </p>
+
+              <p className="mt-2 text-sm text-[var(--text)]">
+                {selectedFinalBooking.carTitle}
+              </p>
+
+              <p className="mt-1 text-sm font-semibold text-[var(--accent)]">
+                {formatPrice(selectedFinalBooking.price)}
+              </p>
+            </div>
+
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={closeFinalCancellationModal}
+                disabled={isFinalizingCancellation}
+                className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Keep Booking
+              </button>
+
+              <button
+                type="button"
+                onClick={handleFinalCancellation}
+                disabled={isFinalizingCancellation}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-5 py-3 text-sm font-semibold text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <CheckCircle2 size={16} />
+                {isFinalizingCancellation
+                  ? "Cancelling..."
+                  : "Confirm Cancellation"}
               </button>
             </div>
           </div>

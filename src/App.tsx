@@ -24,6 +24,9 @@ import DealersPage from "./features/dealers/pages/DealersPage";
 import ShowroomsPage from "./features/dealers/pages/ShowroomsPage";
 import ShowroomDetailsPage from "./features/dealers/pages/ShowroomDetailsPage";
 
+// Public Promotions
+import PromotionsPage from "./features/promotions/pages/PromotionsPage";
+
 // Wishlist and Comparison
 import WishlistPage from "./features/wishlist/pages/WishlistPage";
 import ComparisonPage from "./features/comparison/pages/ComparisonPage";
@@ -65,6 +68,9 @@ import DealerTestDrivesPage from "./features/dealer/dashboard/pages/DealerTestDr
 import DealerInquiriesPage from "./features/dealer/dashboard/pages/DealerInquiriesPage";
 import DealerProfilePage from "./features/dealer/dashboard/pages/DealerProfilePage";
 import ShowroomProfilePage from "./features/dealer/dashboard/pages/ShowroomProfilePage";
+
+// Car Offers Management
+import DealerOffersPage from "./features/offer/pages/DealerOffersPage";
 
 // Dealer Registration
 import DealerRegistrationCategoryPage from "./features/dealer/registration/pages/DealerRegistrationCategoryPage";
@@ -124,8 +130,9 @@ function App() {
             element={<Navigate to="/account" replace />}
           />
 
-          {/* Car Comparison and Wishlist */}
+          {/* Car Comparison */}
           <Route path="/compare" element={<ComparisonPage />} />
+
           {/* Customer Wishlist */}
           <Route
             path="/wishlist"
@@ -147,6 +154,9 @@ function App() {
           {/* Showroom Directory and Profiles */}
           <Route path="/showrooms" element={<ShowroomsPage />} />
           <Route path="/showrooms/:slug" element={<ShowroomDetailsPage />} />
+
+          {/* Public Promotions */}
+          <Route path="/promotions" element={<PromotionsPage />} />
 
           {/* Customer Authentication */}
           <Route path="/customer/login" element={<CustomerLoginPage />} />
@@ -182,6 +192,16 @@ function App() {
             element={
               <CustomerProtectedRoute>
                 <MyCarListingsPage />
+              </CustomerProtectedRoute>
+            }
+          />
+
+          {/* Individual Seller Car Offers */}
+          <Route
+            path="/seller/offers"
+            element={
+              <CustomerProtectedRoute>
+                <DealerOffersPage />
               </CustomerProtectedRoute>
             }
           />
@@ -267,6 +287,10 @@ function App() {
           <Route path="inventory" element={<DealerInventoryPage />} />
           <Route path="bookings" element={<DealerBookingsPage />} />
           <Route path="inquiries" element={<DealerInquiriesPage />} />
+
+          {/* Car Offers Management */}
+          <Route path="car-offers" element={<DealerOffersPage />} />
+
           <Route path="test-drives" element={<DealerTestDrivesPage />} />
 
           {/* Dealer Profile Settings */}
