@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import { useLocation, useNavigate, Navigate } from "react-router-dom";
 import {
   UserRound,
@@ -14,6 +15,7 @@ import {
   LogOut,
   ClipboardCheck,
   HandCoins,
+  Tag,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -25,6 +27,7 @@ import {
 import CustomerBookingsSection from "../components/CustomerBookingsSection";
 import CustomerInquiriesSection from "../components/CustomerInquiriesSection";
 import CustomerOffersSection from "../components/CustomerOffersSection";
+import DealerOffersPage from "../../../offer/pages/DealerOffersPage";
 import MyTestDrivesPage from "./MyTestDrivesPage";
 
 type AccountTab =
@@ -34,6 +37,7 @@ type AccountTab =
   | "listings"
   | "inquiries"
   | "offers"
+  | "seller-offers"
   | "saved-searches"
   | "password";
 
@@ -48,6 +52,11 @@ const tabs: {
   { id: "listings", label: "My Car Listings", icon: CarFront },
   { id: "inquiries", label: "My Inquiries", icon: MessageCircle },
   { id: "offers", label: "My Offers", icon: HandCoins },
+  {
+    id: "seller-offers",
+    label: "Manage Car Offers",
+    icon: Tag,
+  },
   { id: "saved-searches", label: "Saved Searches", icon: Bookmark },
   { id: "password", label: "Change Password", icon: LockKeyhole },
 ];
@@ -59,6 +68,7 @@ const accountTabPaths: Record<AccountTab, string> = {
   listings: "/account/my-listings",
   inquiries: "/account?tab=inquiries",
   offers: "/account?tab=offers",
+  "seller-offers": "/account?tab=seller-offers",
   "saved-searches": "/account/saved-searches",
   password: "/account?tab=password",
 };
@@ -81,6 +91,7 @@ function getActiveTab(pathname: string, search: string): AccountTab {
       tab === "test-drives" ||
       tab === "inquiries" ||
       tab === "offers" ||
+      tab === "seller-offers" ||
       tab === "password"
     ) {
       return tab;
@@ -147,6 +158,9 @@ function CustomerAccountPage() {
     confirmPassword: "",
   });
 
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+
   useEffect(() => {
     setActiveTab(getActiveTab(location.pathname, location.search));
   }, [location.pathname, location.search]);
@@ -197,11 +211,14 @@ function CustomerAccountPage() {
     navigate("/", { replace: true });
   };
 
-  const handleProfileSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleProfileSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
+    if (isSavingProfile) return;
 
     const fullName = profileData.fullName.trim();
     const phone = normalizeBangladeshPhone(profileData.phone);
+    const address = profileData.address.trim();
 
     if (fullName.length < 3 || fullName.length > 100) {
       toast.error("Name must be between 3 and 100 characters.");
@@ -213,45 +230,89 @@ function CustomerAccountPage() {
       return;
     }
 
-    const result = updateCustomerProfile({
-      fullName,
-      phone,
-      address: profileData.address.trim(),
-      contactPrivacy: privacyData,
-    });
-
-    if (!result.success) {
-      toast.error(result.message);
+    if (address.length > 300) {
+      toast.error("Address cannot exceed 300 characters.");
       return;
     }
 
-    setProfileData((previous) => ({
-      ...previous,
-      fullName,
-      phone,
-      address: previous.address.trim(),
-    }));
+    setIsSavingProfile(true);
 
-    toast.success(result.message);
+    try {
+      const result = updateCustomerProfile({
+        fullName,
+        phone,
+        address,
+        contactPrivacy: privacyData,
+      });
+
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
+
+      setProfileData({
+        fullName,
+        phone,
+        address,
+      });
+
+      toast.success(result.message);
+    } catch {
+      toast.error("Unable to update your profile. Please try again.");
+    } finally {
+      setIsSavingProfile(false);
+    }
   };
 
-  const handlePasswordSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handlePasswordSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    const result = changeCustomerPassword(passwordData);
+    if (isChangingPassword) return;
 
-    if (!result.success) {
-      toast.error(result.message);
+    const { currentPassword, newPassword, confirmPassword } = passwordData;
+
+    if (currentPassword.length === 0 || currentPassword.length > 128) {
+      toast.error("Enter your current password.");
       return;
     }
 
-    toast.success(result.message);
+    if (
+      newPassword.length < 8 ||
+      newPassword.length > 128 ||
+      confirmPassword.length < 8 ||
+      confirmPassword.length > 128
+    ) {
+      toast.error("New password must be between 8 and 128 characters.");
+      return;
+    }
 
-    setPasswordData({
-      currentPassword: "",
-      newPassword: "",
-      confirmPassword: "",
-    });
+    if (newPassword !== confirmPassword) {
+      toast.error("New password and confirmation do not match.");
+      return;
+    }
+
+    setIsChangingPassword(true);
+
+    try {
+      const result = changeCustomerPassword(passwordData);
+
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
+
+      toast.success(result.message);
+
+      setPasswordData({
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
+    } catch {
+      toast.error("Unable to change your password. Please try again.");
+    } finally {
+      setIsChangingPassword(false);
+    }
   };
 
   const inputClass =
@@ -574,9 +635,10 @@ function CustomerAccountPage() {
 
                   <button
                     type="submit"
-                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+                    disabled={isSavingProfile}
+                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    Save Changes
+                    {isSavingProfile ? "Saving..." : "Save Changes"}
                   </button>
                 </form>
 
@@ -612,6 +674,9 @@ function CustomerAccountPage() {
             {/* Offers */}
             {activeTab === "offers" && <CustomerOffersSection />}
 
+            {/* Individual Seller - Received Car Offers */}
+            {activeTab === "seller-offers" && <DealerOffersPage />}
+
             {/* Password */}
             {activeTab === "password" && (
               <section>
@@ -638,6 +703,7 @@ function CustomerAccountPage() {
                       id="current-password"
                       type="password"
                       autoComplete="current-password"
+                      maxLength={128}
                       required
                       value={passwordData.currentPassword}
                       onChange={(event) =>
@@ -675,7 +741,7 @@ function CustomerAccountPage() {
                     />
 
                     <p className="mt-1 text-xs text-[var(--muted)]">
-                      Password must be at least 8 characters.
+                      Password must be between 8 and 128 characters.
                     </p>
                   </div>
 
@@ -705,9 +771,10 @@ function CustomerAccountPage() {
 
                   <button
                     type="submit"
-                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
+                    disabled={isChangingPassword}
+                    className="rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    Update Password
+                    {isChangingPassword ? "Updating..." : "Update Password"}
                   </button>
                 </form>
               </section>

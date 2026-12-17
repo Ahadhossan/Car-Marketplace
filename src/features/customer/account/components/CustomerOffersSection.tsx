@@ -17,6 +17,10 @@ import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
 import { useOfferStore } from "../../../offer/store/offerStore";
 import type { CarOffer, OfferStatus } from "../../../offer/types/offer";
 
+// --------------------------------------------------
+// Helpers
+// --------------------------------------------------
+
 function formatPrice(price: number) {
   return new Intl.NumberFormat("en-BD", {
     style: "currency",
@@ -57,6 +61,10 @@ const statusLabels: Record<OfferStatus, string> = {
   expired: "Expired",
 };
 
+// --------------------------------------------------
+// Offer Card
+// --------------------------------------------------
+
 interface OfferCardProps {
   offer: CarOffer;
   onWithdraw: (offerId: string) => void;
@@ -70,11 +78,16 @@ function OfferCard({
   onAcceptCounter,
   onRejectCounter,
 }: OfferCardProps) {
-  const canWithdraw =
-    offer.status === "pending" || offer.status === "countered";
-
   const hasCounterOffer =
-    offer.status === "countered" && offer.counterOfferPrice !== undefined;
+    offer.counterOfferPrice !== undefined && offer.counterOfferPrice !== null;
+
+  const canRespondToCounter = offer.status === "countered" && hasCounterOffer;
+
+  const canWithdraw =
+    (offer.status === "pending" || offer.status === "countered") &&
+    new Date(offer.expiresAt).getTime() > Date.now();
+
+  const isAcceptedCounter = offer.status === "accepted" && hasCounterOffer;
 
   return (
     <article className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
@@ -100,6 +113,7 @@ function OfferCard({
 
         {/* Offer Details */}
         <div className="min-w-0 flex-1">
+          {/* Header */}
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <h3 className="font-semibold text-[var(--text)]">
@@ -124,6 +138,7 @@ function OfferCard({
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
               <p className="text-xs text-[var(--muted)]">Asking Price</p>
+
               <p className="mt-1 text-sm font-semibold text-[var(--text)]">
                 {formatPrice(offer.askingPrice)}
               </p>
@@ -131,20 +146,40 @@ function OfferCard({
 
             <div>
               <p className="text-xs text-[var(--muted)]">Your Offer</p>
+
               <p className="mt-1 text-sm font-bold text-[var(--accent)]">
                 {formatPrice(offer.offeredPrice)}
               </p>
             </div>
 
-            {offer.counterOfferPrice !== undefined && (
+            {hasCounterOffer && (
               <div>
-                <p className="text-xs text-[var(--muted)]">Seller's Counter</p>
+                <p className="text-xs text-[var(--muted)]">
+                  {isAcceptedCounter
+                    ? "Accepted Counter Price"
+                    : "Seller's Counter"}
+                </p>
+
                 <p className="mt-1 text-sm font-semibold text-blue-500">
-                  {formatPrice(offer.counterOfferPrice)}
+                  {formatPrice(offer.counterOfferPrice!)}
                 </p>
               </div>
             )}
           </div>
+
+          {/* Accepted Price Notice */}
+          {offer.status === "accepted" && (
+            <div className="mt-4 flex items-center gap-2 rounded-xl border border-green-500/20 bg-green-500/5 p-3">
+              <CheckCircle2 size={17} className="shrink-0 text-green-500" />
+
+              <p className="text-sm text-[var(--text)]">
+                Your offer has been accepted.
+                {isAcceptedCounter
+                  ? " The seller's counter price is accepted."
+                  : ""}
+              </p>
+            </div>
+          )}
 
           {/* Dates */}
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--muted)]">
@@ -164,20 +199,28 @@ function OfferCard({
                 Seller Response
               </p>
 
-              <p className="text-sm text-[var(--muted)]">
+              <p className="whitespace-pre-wrap break-words text-sm text-[var(--muted)]">
                 {offer.sellerMessage}
               </p>
             </div>
           )}
 
+          {/* Customer Message */}
           {offer.message && (
-            <p className="mt-3 text-xs text-[var(--muted)]">
-              Your message: {offer.message}
-            </p>
+            <div className="mt-3">
+              <p className="text-xs font-semibold text-[var(--text)]">
+                Your Message
+              </p>
+
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--muted)]">
+                {offer.message}
+              </p>
+            </div>
           )}
 
           {/* Actions */}
           <div className="mt-4 flex flex-wrap items-center gap-3">
+            {/* View Car */}
             <Link
               to={`/cars/${offer.carSlug}`}
               className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
@@ -187,7 +230,7 @@ function OfferCard({
             </Link>
 
             {/* Counter Offer Actions */}
-            {hasCounterOffer && (
+            {canRespondToCounter && (
               <>
                 <button
                   type="button"
@@ -209,6 +252,7 @@ function OfferCard({
               </>
             )}
 
+            {/* Withdraw */}
             {canWithdraw && (
               <button
                 type="button"
@@ -220,11 +264,24 @@ function OfferCard({
               </button>
             )}
           </div>
+
+          {/* Expired Notice */}
+          {(offer.status === "expired" ||
+            ((offer.status === "pending" || offer.status === "countered") &&
+              new Date(offer.expiresAt).getTime() <= Date.now())) && (
+            <p className="mt-3 text-xs text-red-500">
+              This offer has expired and can no longer be managed.
+            </p>
+          )}
         </div>
       </div>
     </article>
   );
 }
+
+// --------------------------------------------------
+// Customer Offers Section
+// --------------------------------------------------
 
 function CustomerOffersSection() {
   const currentCustomer = useCustomerAuthStore(
@@ -232,22 +289,30 @@ function CustomerOffersSection() {
   );
 
   const offers = useOfferStore((state) => state.offers);
+
   const getCustomerOffers = useOfferStore((state) => state.getCustomerOffers);
+
   const withdrawOffer = useOfferStore((state) => state.withdrawOffer);
+
   const acceptCounterOffer = useOfferStore((state) => state.acceptCounterOffer);
+
   const rejectCounterOffer = useOfferStore((state) => state.rejectCounterOffer);
+
   const updateExpiredOffers = useOfferStore(
     (state) => state.updateExpiredOffers,
   );
 
+  // Update expired offers.
   useEffect(() => {
     updateExpiredOffers();
   }, [updateExpiredOffers]);
 
+  // Customer-specific offers.
   const customerOffers = currentCustomer
     ? getCustomerOffers(currentCustomer.id)
     : [];
 
+  // Withdraw.
   const handleWithdraw = (offerId: string) => {
     const success = withdrawOffer(offerId);
 
@@ -260,6 +325,7 @@ function CustomerOffersSection() {
     }
   };
 
+  // Accept Counter.
   const handleAcceptCounter = (offerId: string) => {
     const success = acceptCounterOffer(offerId);
 
@@ -272,6 +338,7 @@ function CustomerOffersSection() {
     }
   };
 
+  // Reject Counter.
   const handleRejectCounter = (offerId: string) => {
     const success = rejectCounterOffer(offerId);
 
@@ -284,6 +351,7 @@ function CustomerOffersSection() {
     }
   };
 
+  // Summary.
   const pendingCount = customerOffers.filter(
     (offer) => offer.status === "pending",
   ).length;
@@ -296,12 +364,12 @@ function CustomerOffersSection() {
     (offer) => offer.status === "countered",
   ).length;
 
-  // Keep this selector dependency so the component updates
-  // whenever the persisted offer collection changes.
+  // Keep store subscription for reactive updates.
   void offers;
 
   return (
     <section>
+      {/* Header */}
       <div className="mb-7">
         <h2 className="text-xl font-bold text-[var(--text)]">My Offers</h2>
 
@@ -314,6 +382,7 @@ function CustomerOffersSection() {
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4">
           <p className="text-xs text-[var(--muted)]">Total Offers</p>
+
           <p className="mt-2 text-2xl font-bold text-[var(--text)]">
             {customerOffers.length}
           </p>
@@ -321,6 +390,7 @@ function CustomerOffersSection() {
 
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4">
           <p className="text-xs text-[var(--muted)]">Pending</p>
+
           <p className="mt-2 text-2xl font-bold text-amber-500">
             {pendingCount}
           </p>
@@ -328,15 +398,18 @@ function CustomerOffersSection() {
 
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4">
           <p className="text-xs text-[var(--muted)]">Accepted</p>
+
           <p className="mt-2 text-2xl font-bold text-green-500">
             {acceptedCount}
           </p>
         </div>
       </div>
 
+      {/* Counter Offer Notice */}
       {counteredCount > 0 && (
         <div className="mb-5 flex items-center gap-3 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
           <RefreshCw size={19} className="shrink-0 text-blue-500" />
+
           <p className="text-sm text-[var(--text)]">
             You have {counteredCount} counter offer
             {counteredCount > 1 ? "s" : ""} waiting for your review.

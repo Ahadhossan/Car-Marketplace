@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -29,6 +29,12 @@ interface EditForm {
   description: string;
   negotiable: boolean;
   status: UsedCar["status"];
+}
+
+interface ListingImageProps {
+  src?: string;
+  title: string;
+  deleted?: boolean;
 }
 
 const inputClass =
@@ -67,6 +73,41 @@ const getStatusStyle = (status: UsedCar["status"]) => {
   }
 };
 
+// --------------------------------------------------
+// LISTING IMAGE WITH FALLBACK
+// --------------------------------------------------
+
+function ListingImage({ src, title, deleted = false }: ListingImageProps) {
+  const [hasError, setHasError] = useState(false);
+
+  const showPlaceholder = !src || hasError;
+
+  return (
+    <div className="relative flex aspect-[16/10] items-center justify-center overflow-hidden bg-[var(--surface-secondary)]">
+      {showPlaceholder ? (
+        <div className="flex flex-col items-center gap-2 text-[var(--muted)]">
+          <CarFront size={42} />
+          <span className="text-xs">Image unavailable</span>
+        </div>
+      ) : (
+        <img
+          src={src}
+          alt={title}
+          className={`h-full w-full object-cover ${
+            deleted ? "opacity-70" : ""
+          }`}
+          loading="lazy"
+          onError={() => setHasError(true)}
+        />
+      )}
+    </div>
+  );
+}
+
+// --------------------------------------------------
+// PAGE
+// --------------------------------------------------
+
 export default function MyCarListingsPage() {
   const navigate = useNavigate();
 
@@ -95,6 +136,11 @@ export default function MyCarListingsPage() {
   const [editingCar, setEditingCar] = useState<UsedCar | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  const modalRef = useRef<HTMLDivElement>(null);
+  const isSavingRef = useRef(false);
+
+  isSavingRef.current = isSaving;
+
   const [editForm, setEditForm] = useState<EditForm>({
     price: "",
     mileage: "",
@@ -113,7 +159,10 @@ export default function MyCarListingsPage() {
     isCustomerAuthenticated &&
     !isDealerSession;
 
-  // Redirect unauthorized users
+  // --------------------------------------------------
+  // REDIRECT UNAUTHORIZED USERS
+  // --------------------------------------------------
+
   useEffect(() => {
     if (isDealerSession) {
       navigate("/dealer/dashboard", { replace: true });
@@ -131,21 +180,32 @@ export default function MyCarListingsPage() {
     }
   }, [isDealerSession, isCustomerSessionValid, navigate]);
 
-  // Filter only the current customer's active listings
+  // --------------------------------------------------
+  // CUSTOMER LISTINGS
+  // --------------------------------------------------
+
   const activeCars = useMemo(() => {
     if (!isCustomerSessionValid || !customerId) return [];
 
-    return allCars.filter((car) => car.sellerId === customerId);
+    return allCars.filter(
+      (car) => car.sellerId === customerId && car.sellerType === "individual",
+    );
   }, [allCars, customerId, isCustomerSessionValid]);
 
-  // Filter only the current customer's deleted listings
   const deletedCars = useMemo(() => {
     if (!isCustomerSessionValid || !customerId) return [];
 
-    return allDeletedCars.filter((item) => item.car.sellerId === customerId);
+    return allDeletedCars.filter(
+      (item) =>
+        item.car.sellerId === customerId &&
+        item.car.sellerType === "individual",
+    );
   }, [allDeletedCars, customerId, isCustomerSessionValid]);
 
-  // Statistics
+  // --------------------------------------------------
+  // STATISTICS
+  // --------------------------------------------------
+
   const stats = useMemo(
     () => ({
       total: activeCars.length,
@@ -156,13 +216,65 @@ export default function MyCarListingsPage() {
     [activeCars, deletedCars],
   );
 
-  // Close modal with Escape key
+  // --------------------------------------------------
+  // MODAL ACCESSIBILITY
+  // --------------------------------------------------
+
   useEffect(() => {
     if (!editingCar) return;
 
+    const previousActiveElement =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    const dialog = modalRef.current;
+
+    const getFocusableElements = () => {
+      if (!dialog) return [];
+
+      return Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          [
+            "button:not([disabled])",
+            "input:not([disabled])",
+            "select:not([disabled])",
+            "textarea:not([disabled])",
+            '[tabindex]:not([tabindex="-1"])',
+          ].join(","),
+        ),
+      ).filter((element) => element.offsetParent !== null);
+    };
+
+    getFocusableElements()[0]?.focus();
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isSaving) {
-        setEditingCar(null);
+      if (event.key === "Escape") {
+        if (!isSavingRef.current) {
+          setEditingCar(null);
+        }
+
+        return;
+      }
+
+      if (event.key !== "Tab") return;
+
+      const focusableElements = getFocusableElements();
+
+      if (focusableElements.length === 0) {
+        event.preventDefault();
+        return;
+      }
+
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements[focusableElements.length - 1];
+
+      if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
       }
     };
 
@@ -170,10 +282,14 @@ export default function MyCarListingsPage() {
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+      previousActiveElement?.focus();
     };
-  }, [editingCar, isSaving]);
+  }, [editingCar]);
 
-  // Recheck the current session before every mutation
+  // --------------------------------------------------
+  // SESSION VALIDATION
+  // --------------------------------------------------
+
   const validateCustomerSession = () => {
     const authState = useCustomerAuthStore.getState();
     const dealerState = useDealerAuthStore.getState();
@@ -193,19 +309,29 @@ export default function MyCarListingsPage() {
     return customer;
   };
 
-  // Open edit modal
+  // --------------------------------------------------
+  // OPEN EDIT MODAL
+  // --------------------------------------------------
+
   const openEditModal = (car: UsedCar) => {
     const customer = validateCustomerSession();
 
-    if (!customer || car.sellerId !== customer.id) {
+    if (
+      !customer ||
+      car.sellerId !== customer.id ||
+      car.sellerType !== "individual"
+    ) {
       toast.error("You are not allowed to edit this listing.");
       return;
     }
 
-    // Confirm the listing still exists and belongs to this customer.
     const latestCar = useUsedCarStore.getState().getCarById(car.id);
 
-    if (!latestCar || latestCar.sellerId !== customer.id) {
+    if (
+      !latestCar ||
+      latestCar.sellerId !== customer.id ||
+      latestCar.sellerType !== "individual"
+    ) {
       toast.error("This listing is no longer available.");
       return;
     }
@@ -222,29 +348,42 @@ export default function MyCarListingsPage() {
     });
   };
 
-  // Close edit modal
+  // --------------------------------------------------
+  // CLOSE EDIT MODAL
+  // --------------------------------------------------
+
   const closeEditModal = () => {
     if (isSaving) return;
     setEditingCar(null);
   };
 
-  // Update listing
+  // --------------------------------------------------
+  // UPDATE LISTING
+  // --------------------------------------------------
+
   const handleEditSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (!editingCar) return;
+    if (!editingCar || isSaving) return;
 
     const customer = validateCustomerSession();
 
-    if (!customer || editingCar.sellerId !== customer.id) {
+    if (
+      !customer ||
+      editingCar.sellerId !== customer.id ||
+      editingCar.sellerType !== "individual"
+    ) {
       toast.error("You are not allowed to update this listing.");
       return;
     }
 
-    // Recheck the latest listing before updating.
     const latestCar = useUsedCarStore.getState().getCarById(editingCar.id);
 
-    if (!latestCar || latestCar.sellerId !== customer.id) {
+    if (
+      !latestCar ||
+      latestCar.sellerId !== customer.id ||
+      latestCar.sellerType !== "individual"
+    ) {
       toast.error("This listing is no longer available.");
       setEditingCar(null);
       return;
@@ -272,7 +411,7 @@ export default function MyCarListingsPage() {
     setIsSaving(true);
 
     try {
-      updateCar(editingCar.id, {
+      const result = updateCar(editingCar.id, {
         price,
         mileage,
         condition: editForm.condition,
@@ -281,12 +420,17 @@ export default function MyCarListingsPage() {
         status: editForm.status,
       });
 
-      // Verify the mutation against the latest store state.
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
+
       const updatedCar = useUsedCarStore.getState().getCarById(editingCar.id);
 
       if (
         !updatedCar ||
         updatedCar.sellerId !== customer.id ||
+        updatedCar.sellerType !== "individual" ||
         updatedCar.price !== price ||
         updatedCar.mileage !== mileage ||
         updatedCar.condition !== editForm.condition ||
@@ -294,7 +438,7 @@ export default function MyCarListingsPage() {
         updatedCar.description !== description ||
         updatedCar.negotiable !== editForm.negotiable
       ) {
-        toast.error("Unable to update your listing. Please check the details.");
+        toast.error("Unable to verify the updated listing.");
         return;
       }
 
@@ -307,119 +451,166 @@ export default function MyCarListingsPage() {
     }
   };
 
-  // Delete listing
+  // --------------------------------------------------
+  // DELETE LISTING
+  // --------------------------------------------------
+
   const handleDelete = (car: UsedCar) => {
-    const customer = validateCustomerSession();
+    try {
+      const customer = validateCustomerSession();
 
-    if (!customer || car.sellerId !== customer.id) {
-      toast.error("You are not allowed to delete this listing.");
-      return;
-    }
+      if (
+        !customer ||
+        car.sellerId !== customer.id ||
+        car.sellerType !== "individual"
+      ) {
+        toast.error("You are not allowed to delete this listing.");
+        return;
+      }
 
-    // Recheck ownership from the latest store state.
-    const latestCar = useUsedCarStore.getState().getCarById(car.id);
+      const latestCar = useUsedCarStore.getState().getCarById(car.id);
 
-    if (!latestCar || latestCar.sellerId !== customer.id) {
-      toast.error("This listing is no longer available.");
-      return;
-    }
+      if (
+        !latestCar ||
+        latestCar.sellerId !== customer.id ||
+        latestCar.sellerType !== "individual"
+      ) {
+        toast.error("This listing is no longer available.");
+        return;
+      }
 
-    const confirmed = window.confirm(
-      `Are you sure you want to delete "${latestCar.title}"? You can restore it later.`,
-    );
-
-    if (!confirmed) return;
-
-    // Recheck session and ownership immediately before mutation.
-    const verifiedCustomer = validateCustomerSession();
-
-    const currentCar = useUsedCarStore.getState().getCarById(car.id);
-
-    if (
-      !verifiedCustomer ||
-      verifiedCustomer.id !== customer.id ||
-      !currentCar ||
-      currentCar.sellerId !== customer.id
-    ) {
-      toast.error("Unable to verify listing ownership.");
-      return;
-    }
-
-    deleteCar(car.id);
-
-    const latestState = useUsedCarStore.getState();
-
-    const stillExists = latestState.getCarById(car.id);
-
-    const movedToDeleted = latestState.deletedCars.some(
-      (item) => item.car.id === car.id && item.car.sellerId === customer.id,
-    );
-
-    if (stillExists || !movedToDeleted) {
-      toast.error("Unable to delete this listing.");
-      return;
-    }
-
-    toast.success("Your listing has been moved to deleted listings.");
-  };
-
-  // Restore listing
-  const handleRestore = (car: UsedCar) => {
-    const customer = validateCustomerSession();
-
-    if (!customer || car.sellerId !== customer.id) {
-      toast.error("You are not allowed to restore this listing.");
-      return;
-    }
-
-    // Find the latest deleted record and verify ownership.
-    const deletedItem = useUsedCarStore
-      .getState()
-      .deletedCars.find((item) => item.car.id === car.id);
-
-    if (!deletedItem || deletedItem.car.sellerId !== customer.id) {
-      toast.error("This deleted listing could not be found.");
-      return;
-    }
-
-    // Recheck session before mutation.
-    const verifiedCustomer = validateCustomerSession();
-
-    if (!verifiedCustomer || verifiedCustomer.id !== customer.id) {
-      return;
-    }
-
-    restoreCar(car.id);
-
-    const latestState = useUsedCarStore.getState();
-    const restoredCar = latestState.getCarById(car.id);
-
-    const stillDeleted = latestState.deletedCars.some(
-      (item) => item.car.id === car.id && item.car.sellerId === customer.id,
-    );
-
-    // The store restores the original car record and status.
-    // Do not force every restored listing to "available".
-    if (
-      !restoredCar ||
-      restoredCar.sellerId !== customer.id ||
-      restoredCar.status !== deletedItem.car.status ||
-      stillDeleted
-    ) {
-      toast.error(
-        "Unable to restore this listing. Please check for duplicate listing details.",
+      const confirmed = window.confirm(
+        `Are you sure you want to delete "${latestCar.title}"? You can restore it later.`,
       );
-      return;
-    }
 
-    toast.success("Your car listing has been restored.");
-    setActiveTab("active");
+      if (!confirmed) return;
+
+      const verifiedCustomer = validateCustomerSession();
+
+      const currentCar = useUsedCarStore.getState().getCarById(car.id);
+
+      if (
+        !verifiedCustomer ||
+        verifiedCustomer.id !== customer.id ||
+        !currentCar ||
+        currentCar.sellerId !== customer.id ||
+        currentCar.sellerType !== "individual"
+      ) {
+        toast.error("Unable to verify listing ownership.");
+        return;
+      }
+
+      const result = deleteCar(car.id);
+
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
+
+      const latestState = useUsedCarStore.getState();
+
+      const stillExists = latestState.getCarById(car.id);
+
+      const movedToDeleted = latestState.deletedCars.some(
+        (item) =>
+          item.car.id === car.id &&
+          item.car.sellerId === customer.id &&
+          item.car.sellerType === "individual",
+      );
+
+      if (stillExists || !movedToDeleted) {
+        toast.error("Unable to verify listing deletion.");
+        return;
+      }
+
+      toast.success("Your listing has been moved to deleted listings.");
+    } catch {
+      toast.error("Something went wrong while deleting your listing.");
+    }
   };
 
-  // Do not render private content before authentication is confirmed.
+  // --------------------------------------------------
+  // RESTORE LISTING
+  // --------------------------------------------------
+
+  const handleRestore = (car: UsedCar) => {
+    try {
+      const customer = validateCustomerSession();
+
+      if (
+        !customer ||
+        car.sellerId !== customer.id ||
+        car.sellerType !== "individual"
+      ) {
+        toast.error("You are not allowed to restore this listing.");
+        return;
+      }
+
+      const deletedItem = useUsedCarStore
+        .getState()
+        .deletedCars.find((item) => item.car.id === car.id);
+
+      if (
+        !deletedItem ||
+        deletedItem.car.sellerId !== customer.id ||
+        deletedItem.car.sellerType !== "individual"
+      ) {
+        toast.error("This deleted listing could not be found.");
+        return;
+      }
+
+      // Preserve the original status for verification.
+      const originalStatus = deletedItem.car.status;
+
+      const verifiedCustomer = validateCustomerSession();
+
+      if (!verifiedCustomer || verifiedCustomer.id !== customer.id) {
+        return;
+      }
+
+      const result = restoreCar(car.id);
+
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
+
+      const latestState = useUsedCarStore.getState();
+      const restoredCar = latestState.getCarById(car.id);
+
+      const stillDeleted = latestState.deletedCars.some(
+        (item) => item.car.id === car.id && item.car.sellerId === customer.id,
+      );
+
+      if (
+        !restoredCar ||
+        restoredCar.sellerId !== customer.id ||
+        restoredCar.sellerType !== "individual" ||
+        restoredCar.status !== originalStatus ||
+        stillDeleted
+      ) {
+        toast.error("Unable to verify the restored listing.");
+        return;
+      }
+
+      toast.success("Your car listing has been restored.");
+      setActiveTab("active");
+    } catch {
+      toast.error("Something went wrong while restoring your listing.");
+    }
+  };
+
+  // --------------------------------------------------
+  // AUTHENTICATION GUARD
+  // --------------------------------------------------
+
   if (!isCustomerSessionValid) {
     return null;
   }
+
+  // --------------------------------------------------
+  // UI
+  // --------------------------------------------------
 
   return (
     <div className="min-h-screen bg-[var(--background)] py-8 sm:py-10">
@@ -495,6 +686,7 @@ export default function MyCarListingsPage() {
           <button
             type="button"
             onClick={() => setActiveTab("active")}
+            aria-pressed={activeTab === "active"}
             className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
               activeTab === "active"
                 ? "border-[var(--accent)] text-[var(--accent)]"
@@ -507,6 +699,7 @@ export default function MyCarListingsPage() {
           <button
             type="button"
             onClick={() => setActiveTab("deleted")}
+            aria-pressed={activeTab === "deleted"}
             className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
               activeTab === "deleted"
                 ? "border-[var(--accent)] text-[var(--accent)]"
@@ -551,22 +744,8 @@ export default function MyCarListingsPage() {
                     key={car.id}
                     className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] transition hover:border-[var(--accent)]"
                   >
-                    <div className="relative aspect-[16/10] bg-[var(--surface-secondary)]">
-                      {car.images?.[0] ? (
-                        <img
-                          src={car.images[0]}
-                          alt={car.title}
-                          className="h-full w-full object-cover"
-                          loading="lazy"
-                          onError={(event) => {
-                            event.currentTarget.style.display = "none";
-                          }}
-                        />
-                      ) : (
-                        <div className="flex h-full items-center justify-center text-[var(--muted)]">
-                          <CarFront size={42} />
-                        </div>
-                      )}
+                    <div className="relative">
+                      <ListingImage src={car.images?.[0]} title={car.title} />
 
                       <span
                         className={`absolute right-3 top-3 rounded-full px-3 py-1 text-xs font-semibold capitalize ${getStatusStyle(car.status)}`}
@@ -672,22 +851,12 @@ export default function MyCarListingsPage() {
                     key={item.car.id}
                     className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]"
                   >
-                    <div className="relative aspect-[16/10] bg-[var(--surface-secondary)]">
-                      {item.car.images?.[0] ? (
-                        <img
-                          src={item.car.images[0]}
-                          alt={item.car.title}
-                          className="h-full w-full object-cover opacity-70"
-                          loading="lazy"
-                          onError={(event) => {
-                            event.currentTarget.style.display = "none";
-                          }}
-                        />
-                      ) : (
-                        <div className="flex h-full items-center justify-center text-[var(--muted)]">
-                          <CarFront size={42} />
-                        </div>
-                      )}
+                    <div className="relative">
+                      <ListingImage
+                        src={item.car.images?.[0]}
+                        title={item.car.title}
+                        deleted
+                      />
 
                       <span className="absolute right-3 top-3 rounded-full bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-500">
                         Deleted
@@ -735,9 +904,12 @@ export default function MyCarListingsPage() {
           }}
         >
           <div
+            ref={modalRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="edit-listing-title"
+            aria-describedby="edit-listing-description"
+            tabIndex={-1}
             className="my-auto w-full max-w-xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-[var(--border)] p-5">
@@ -749,7 +921,10 @@ export default function MyCarListingsPage() {
                   Edit Car Listing
                 </h2>
 
-                <p className="mt-1 text-xs text-[var(--muted)]">
+                <p
+                  id="edit-listing-description"
+                  className="mt-1 text-xs text-[var(--muted)]"
+                >
                   Update your listing information.
                 </p>
               </div>
@@ -768,6 +943,7 @@ export default function MyCarListingsPage() {
             <form onSubmit={handleEditSubmit} className="space-y-5 p-5">
               <div>
                 <label className={labelClass}>Car</label>
+
                 <p className="rounded-xl bg-[var(--surface-secondary)] px-4 py-3 text-sm font-semibold text-[var(--text)]">
                   {editingCar.title}
                 </p>
@@ -776,11 +952,13 @@ export default function MyCarListingsPage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className={labelClass}>Selling Price (BDT)</label>
+
                   <input
                     type="number"
                     min="1"
                     step="1"
                     required
+                    maxLength={15}
                     className={inputClass}
                     value={editForm.price}
                     onChange={(event) =>
@@ -794,6 +972,7 @@ export default function MyCarListingsPage() {
 
                 <div>
                   <label className={labelClass}>Mileage (KM)</label>
+
                   <input
                     type="number"
                     min="0"
@@ -812,6 +991,7 @@ export default function MyCarListingsPage() {
 
                 <div>
                   <label className={labelClass}>Condition</label>
+
                   <select
                     className={inputClass}
                     value={editForm.condition}
@@ -830,6 +1010,7 @@ export default function MyCarListingsPage() {
 
                 <div>
                   <label className={labelClass}>Listing Status</label>
+
                   <select
                     className={inputClass}
                     value={editForm.status}
@@ -849,6 +1030,7 @@ export default function MyCarListingsPage() {
 
               <div>
                 <label className={labelClass}>Description</label>
+
                 <textarea
                   rows={4}
                   maxLength={3000}
@@ -862,6 +1044,7 @@ export default function MyCarListingsPage() {
                   }
                   placeholder="Describe your car..."
                 />
+
                 <p className="mt-1 text-right text-xs text-[var(--muted)]">
                   {editForm.description.length}/3000
                 </p>

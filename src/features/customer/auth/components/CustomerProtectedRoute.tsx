@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 
 import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
+import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
 
 interface CustomerProtectedRouteProps {
   children: ReactNode;
@@ -14,12 +15,23 @@ const CustomerProtectedRoute = ({ children }: CustomerProtectedRouteProps) => {
     (state) => state.currentCustomer,
   );
 
-  const isAuthenticated = useCustomerAuthStore(
+  const isCustomerAuthenticated = useCustomerAuthStore(
     (state) => state.isAuthenticated,
   );
 
+  const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+
+  const isDealerAuthenticated = useDealerAuthStore(
+    (state) => state.isAuthenticated,
+  );
+
+  // Prevent dealer sessions from accessing customer-only pages.
+  if (currentDealer && isDealerAuthenticated()) {
+    return <Navigate to="/dealer/dashboard" replace />;
+  }
+
   // Require a valid active customer session.
-  if (!currentCustomer || !isAuthenticated()) {
+  if (!currentCustomer || !isCustomerAuthenticated()) {
     return (
       <Navigate
         to="/customer/login"

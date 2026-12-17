@@ -5,6 +5,7 @@ import {
   Bookmark,
   Search,
   CarFront,
+  Bike,
   Pencil,
   Trash2,
   X,
@@ -17,9 +18,12 @@ import toast from "react-hot-toast";
 
 import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
 import { useSavedSearchStore } from "../../../../store/savedSearchStore";
-import type { SavedSearch } from "../../../../types/savedSearch";
+import type {
+  SavedSearch,
+  SavedSearchMarketplace,
+} from "../../../../types/savedSearch";
 
-type MarketplaceFilter = "all" | "new" | "used";
+type MarketplaceFilter = "all" | SavedSearchMarketplace;
 
 const FILTER_LABELS: Record<string, string> = {
   search: "Keyword",
@@ -33,6 +37,8 @@ const FILTER_LABELS: Record<string, string> = {
   area: "Area",
   minPrice: "Minimum Price",
   maxPrice: "Maximum Price",
+  minEngineCC: "Minimum Engine CC",
+  maxEngineCC: "Maximum Engine CC",
   maxMileage: "Maximum Mileage",
   condition: "Condition",
   sort: "Sort By",
@@ -51,6 +57,41 @@ const FILTER_VALUE_LABELS: Record<string, string> = {
   "out-of-stock": "Out of Stock",
   all: "All",
   custom: "Custom",
+};
+
+const MARKETPLACE_DETAILS: Record<
+  SavedSearchMarketplace,
+  {
+    label: string;
+    shortLabel: string;
+    path: string;
+    icon: typeof CarFront;
+  }
+> = {
+  new: {
+    label: "New Cars",
+    shortLabel: "New Cars",
+    path: "/new-cars",
+    icon: CarFront,
+  },
+  used: {
+    label: "Used Cars",
+    shortLabel: "Used Cars",
+    path: "/cars",
+    icon: CarFront,
+  },
+  "new-motorcycle": {
+    label: "New Motorcycles",
+    shortLabel: "New Motorcycles",
+    path: "/new-motorcycles",
+    icon: Bike,
+  },
+  "used-motorcycle": {
+    label: "Used Motorcycles",
+    shortLabel: "Used Motorcycles",
+    path: "/motorcycles",
+    icon: Bike,
+  },
 };
 
 function formatDate(date: string) {
@@ -110,7 +151,7 @@ function buildSearchUrl(search: SavedSearch) {
     }
   });
 
-  const basePath = search.marketplace === "new" ? "/new-cars" : "/cars";
+  const basePath = MARKETPLACE_DETAILS[search.marketplace].path;
   const query = params.toString();
 
   return query ? `${basePath}?${query}` : basePath;
@@ -138,8 +179,11 @@ function SavedSearchesPage() {
   );
 
   const [activeFilter, setActiveFilter] = useState<MarketplaceFilter>("all");
+
   const [editingSearchId, setEditingSearchId] = useState<string | null>(null);
+
   const [editingName, setEditingName] = useState("");
+
   const [deletingSearchId, setDeletingSearchId] = useState<string | null>(null);
 
   const customerSearches = useMemo(() => {
@@ -165,6 +209,22 @@ function SavedSearchesPage() {
     () => customerSearches.find((search) => search.id === deletingSearchId),
     [customerSearches, deletingSearchId],
   );
+
+  const newCarCount = customerSearches.filter(
+    (search) => search.marketplace === "new",
+  ).length;
+
+  const usedCarCount = customerSearches.filter(
+    (search) => search.marketplace === "used",
+  ).length;
+
+  const newMotorcycleCount = customerSearches.filter(
+    (search) => search.marketplace === "new-motorcycle",
+  ).length;
+
+  const usedMotorcycleCount = customerSearches.filter(
+    (search) => search.marketplace === "used-motorcycle",
+  ).length;
 
   useEffect(() => {
     if (!deletingSearchId) return;
@@ -261,6 +321,8 @@ function SavedSearchesPage() {
     { id: "all", label: "All Searches" },
     { id: "new", label: "New Cars" },
     { id: "used", label: "Used Cars" },
+    { id: "new-motorcycle", label: "New Motorcycles" },
+    { id: "used-motorcycle", label: "Used Motorcycles" },
   ];
 
   return (
@@ -279,8 +341,8 @@ function SavedSearchesPage() {
               </h1>
 
               <p className="mt-2 text-sm text-[var(--muted)]">
-                Keep your favourite car searches organized and find matching
-                cars whenever you need them.
+                Keep your vehicle searches organized and quickly return to your
+                preferred filters.
               </p>
             </div>
 
@@ -291,7 +353,7 @@ function SavedSearchesPage() {
         </div>
 
         {/* Summary */}
-        <div className="mb-7 grid gap-4 sm:grid-cols-3">
+        <div className="mb-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface-secondary)] text-[var(--muted)]">
@@ -312,13 +374,31 @@ function SavedSearchesPage() {
                 <CarFront size={19} />
               </div>
               <div>
-                <p className="text-sm text-[var(--muted)]">New Car Searches</p>
+                <p className="text-sm text-[var(--muted)]">Car Searches</p>
                 <p className="text-2xl font-bold text-[var(--text)]">
-                  {
-                    customerSearches.filter(
-                      (search) => search.marketplace === "new",
-                    ).length
-                  }
+                  {newCarCount + usedCarCount}
+                </p>
+                <p className="text-xs text-[var(--muted)]">
+                  New: {newCarCount} · Used: {usedCarCount}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface-secondary)] text-[var(--muted)]">
+                <Bike size={19} />
+              </div>
+              <div>
+                <p className="text-sm text-[var(--muted)]">
+                  Motorcycle Searches
+                </p>
+                <p className="text-2xl font-bold text-[var(--text)]">
+                  {newMotorcycleCount + usedMotorcycleCount}
+                </p>
+                <p className="text-xs text-[var(--muted)]">
+                  New: {newMotorcycleCount} · Used: {usedMotorcycleCount}
                 </p>
               </div>
             </div>
@@ -330,13 +410,11 @@ function SavedSearchesPage() {
                 <Search size={19} />
               </div>
               <div>
-                <p className="text-sm text-[var(--muted)]">Used Car Searches</p>
+                <p className="text-sm text-[var(--muted)]">
+                  Active Category Filters
+                </p>
                 <p className="text-2xl font-bold text-[var(--text)]">
-                  {
-                    customerSearches.filter(
-                      (search) => search.marketplace === "used",
-                    ).length
-                  }
+                  {filteredSearches.length}
                 </p>
               </div>
             </div>
@@ -379,6 +457,9 @@ function SavedSearchesPage() {
             {filteredSearches.map((search) => {
               const filters = getActiveFilters(search);
               const isEditing = editingSearchId === search.id;
+              const marketplace = MARKETPLACE_DETAILS[search.marketplace];
+
+              const MarketplaceIcon = marketplace.icon;
 
               return (
                 <article
@@ -389,11 +470,7 @@ function SavedSearchesPage() {
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div className="flex min-w-0 items-start gap-3">
                         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-secondary)] text-[var(--muted)]">
-                          {search.marketplace === "new" ? (
-                            <CarFront size={21} />
-                          ) : (
-                            <Search size={21} />
-                          )}
+                          <MarketplaceIcon size={21} />
                         </div>
 
                         <div className="min-w-0 flex-1">
@@ -441,9 +518,7 @@ function SavedSearchesPage() {
 
                           <div className="mt-2 flex flex-wrap items-center gap-2">
                             <span className="rounded-full bg-[var(--surface-secondary)] px-3 py-1 text-xs font-semibold text-[var(--muted)]">
-                              {search.marketplace === "new"
-                                ? "New Cars"
-                                : "Used Cars"}
+                              {marketplace.label}
                             </span>
 
                             <span className="flex items-center gap-1 text-xs text-[var(--muted)]">
@@ -541,7 +616,7 @@ function SavedSearchesPage() {
 
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[var(--muted)]">
               {customerSearches.length === 0
-                ? "Save your favourite filters from the New Cars or Used Cars marketplace. You can quickly apply them whenever you return."
+                ? "Save your favourite filters from the vehicle marketplaces. You can quickly apply them whenever you return."
                 : "There are no saved searches in this category yet."}
             </p>
 
@@ -560,6 +635,22 @@ function SavedSearchesPage() {
                 className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
               >
                 Explore Used Cars
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate("/new-motorcycles")}
+                className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+              >
+                Explore New Motorcycles
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate("/motorcycles")}
+                className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+              >
+                Explore Used Motorcycles
               </button>
             </div>
           </div>

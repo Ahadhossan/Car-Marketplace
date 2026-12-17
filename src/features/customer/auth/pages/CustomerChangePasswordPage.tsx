@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
 import toast from "react-hot-toast";
 
 import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
@@ -13,6 +13,7 @@ const CustomerChangePasswordPage = () => {
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
   );
+
   const changeCustomerPassword = useCustomerAuthStore(
     (state) => state.changeCustomerPassword,
   );
@@ -28,21 +29,28 @@ const CustomerChangePasswordPage = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  if (!currentCustomer) {
-    navigate("/customer/login", { replace: true });
-    return null;
-  }
+  useEffect(() => {
+    if (!currentCustomer) {
+      navigate("/customer/login", { replace: true });
+      return;
+    }
 
-  if (!currentCustomer.mustChangePassword) {
-    navigate("/account", { replace: true });
+    if (!currentCustomer.mustChangePassword) {
+      navigate("/account", { replace: true });
+    }
+  }, [currentCustomer, navigate]);
+
+  if (!currentCustomer || !currentCustomer.mustChangePassword) {
     return null;
   }
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (newPassword.length < 8) {
-      toast.error("Password must be at least 8 characters long.");
+    if (isSubmitting) return;
+
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      toast.error("Password must contain 8 to 128 characters.");
       return;
     }
 
@@ -53,23 +61,31 @@ const CustomerChangePasswordPage = () => {
 
     setIsSubmitting(true);
 
-    const result = changeCustomerPassword({
-      currentPassword: "",
-      newPassword,
-      confirmPassword,
-    });
+    try {
+      const result = changeCustomerPassword({
+        currentPassword: "",
+        newPassword,
+        confirmPassword,
+      });
 
-    setIsSubmitting(false);
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
 
-    if (!result.success) {
-      toast.error(result.message);
-      return;
+      recordPasswordChanged(currentCustomer.id, "customer");
+
+      toast.success("Password changed successfully!");
+
+      setNewPassword("");
+      setConfirmPassword("");
+
+      navigate("/account", { replace: true });
+    } catch {
+      toast.error("Unable to change password. Please try again.");
+    } finally {
+      setIsSubmitting(false);
     }
-
-    recordPasswordChanged(currentCustomer.id, "customer");
-
-    toast.success("Password changed successfully!");
-    navigate("/account", { replace: true });
   };
 
   const inputClass =
@@ -96,13 +112,17 @@ const CustomerChangePasswordPage = () => {
           placeholder={placeholder}
           className={inputClass}
           autoComplete="new-password"
+          minLength={8}
+          maxLength={128}
           required
+          disabled={isSubmitting}
         />
 
         <button
           type="button"
           onClick={toggleVisibility}
-          className="absolute right-4 top-1/2 -translate-y-1/2 text-[var(--muted)] transition hover:text-[var(--text)]"
+          disabled={isSubmitting}
+          className="absolute right-4 top-1/2 -translate-y-1/2 text-[var(--muted)] transition hover:text-[var(--text)] disabled:opacity-50"
           aria-label={visible ? "Hide password" : "Show password"}
         >
           {visible ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -114,14 +134,11 @@ const CustomerChangePasswordPage = () => {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[var(--background)] px-4 py-10">
       <div className="w-full max-w-lg">
-        <button
-          type="button"
-          onClick={() => navigate("/account")}
-          className="mb-6 inline-flex items-center gap-2 text-sm font-medium text-[var(--muted)] transition hover:text-[var(--text)]"
-        >
-          <ArrowLeft size={17} />
-          Back to My Account
-        </button>
+        <div className="mb-6">
+          <p className="text-sm font-medium text-[var(--muted)]">
+            AutoNest Account Security
+          </p>
+        </div>
 
         <div className="overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-xl">
           <div className="border-b border-[var(--border)] px-6 py-8 text-center sm:px-8">
@@ -150,6 +167,7 @@ const CustomerChangePasswordPage = () => {
                 <p className="text-sm font-semibold text-[var(--text)]">
                   Password reset required
                 </p>
+
                 <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
                   You must change your temporary password before accessing your
                   account.
@@ -177,7 +195,7 @@ const CustomerChangePasswordPage = () => {
               )}
 
               <p className="text-xs text-[var(--muted)]">
-                Password must contain at least 8 characters.
+                Password must contain 8 to 128 characters.
               </p>
 
               <button
@@ -191,10 +209,6 @@ const CustomerChangePasswordPage = () => {
             </form>
           </div>
         </div>
-
-        <p className="mt-5 text-center text-xs text-[var(--muted)]">
-          AutoNest Account Security
-        </p>
       </div>
     </main>
   );
