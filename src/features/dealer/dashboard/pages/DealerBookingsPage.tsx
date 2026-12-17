@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   CalendarDays,
@@ -18,29 +18,61 @@ import {
   Mail,
   UserCheck,
   Store,
+  LoaderCircle,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
 import { useBookingStore } from "../../../../store/bookingStore";
-import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../../store/dealerAuthStore";
 
 type BookingTab = "active" | "history";
 type BookingView = "my-bookings" | "my-car-bookings";
+type ModalMode = "request" | "final" | null;
 
 function formatPrice(price: number) {
+  if (!Number.isFinite(price)) return "Price unavailable";
   return `৳${price.toLocaleString("en-BD")}`;
 }
 
 function formatDate(date?: string) {
   if (!date) return "Not available";
 
-  return new Date(date).toLocaleString("en-BD", {
+  // Date-only values must not shift to the previous day.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const [year, month, day] = date.split("-").map(Number);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+
+    if (
+      parsed.getUTCFullYear() !== year ||
+      parsed.getUTCMonth() !== month - 1 ||
+      parsed.getUTCDate() !== day
+    ) {
+      return "Not available";
+    }
+
+    return new Intl.DateTimeFormat("en-BD", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(parsed);
+  }
+
+  const parsed = new Date(date);
+
+  if (Number.isNaN(parsed.getTime())) return "Not available";
+
+  return new Intl.DateTimeFormat("en-BD", {
     day: "numeric",
     month: "short",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
-  });
+    timeZone: "Asia/Dhaka",
+  }).format(parsed);
 }
 
 function getStatusStyle(status: string) {
@@ -64,6 +96,8 @@ function getStatusStyle(status: string) {
 
 function DealerBookingsPage() {
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+  const dealers = useDealerAuthStore((state) => state.dealers);
+  const isAuthenticated = useDealerAuthStore((state) => state.isAuthenticated);
 
   const bookings = useBookingStore((state) => state.bookings);
   const expireBookings = useBookingStore((state) => state.expireBookings);
@@ -71,61 +105,93 @@ function DealerBookingsPage() {
   const getBookingsByActor = useBookingStore(
     (state) => state.getBookingsByActor,
   );
-
   const getBookingsByDealerId = useBookingStore(
     (state) => state.getBookingsByDealerId,
   );
-
   const requestCancellation = useBookingStore(
     (state) => state.requestCancellation,
   );
-
   const finalCancelBooking = useBookingStore(
     (state) => state.finalCancelBooking,
   );
 
   const [activeTab, setActiveTab] = useState<BookingTab>("active");
-
   const [bookingView, setBookingView] =
     useState<BookingView>("my-car-bookings");
 
-  const [bookingToCancel, setBookingToCancel] = useState<string | null>(null);
-
+  const [modalMode, setModalMode] = useState<ModalMode>(null);
+  const [bookingToAction, setBookingToAction] = useState<string | null>(null);
   const [cancellationReason, setCancellationReason] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const modalRef = useRef<HTMLDivElement>(null);
+  const modalTriggerRef = useRef<HTMLElement | null>(null);
+  const isSubmittingRef = useRef(false);
+
+  const latestDealer = useMemo(() => {
+    if (!currentDealer?.id) return null;
+
+    return dealers.find((dealer) => dealer.id === currentDealer.id) ?? null;
+  }, [currentDealer, dealers]);
+
+  const hasValidDealerSession = Boolean(
+    latestDealer &&
+    currentDealer &&
+    isAuthenticated() &&
+    isDealerEligibleForPublicListings(latestDealer),
+  );
 
   const isShowroom =
-    currentDealer?.registrationCategory === "registered-showroom";
+    latestDealer?.registrationCategory === "registered-showroom";
 
   const actorRole = isShowroom ? "showroom" : "dealer";
 
   useEffect(() => {
-    expireBookings();
-  }, [expireBookings]);
+    if (hasValidDealerSession) {
+      expireBookings();
+    }
+  }, [expireBookings, hasValidDealerSession]);
 
-  // Bookings created by this Dealer / Showroom account.
   const myBookings = useMemo(() => {
-    if (!currentDealer) return [];
+    if (!hasValidDealerSession || !latestDealer) return [];
 
-    return getBookingsByActor(currentDealer.id, actorRole);
-  }, [bookings, currentDealer, actorRole, getBookingsByActor]);
+    return getBookingsByActor(latestDealer.id, actorRole).filter(
+      (booking) =>
+        booking.bookedById === latestDealer.id &&
+        booking.bookedByRole === actorRole,
+    );
+  }, [
+    bookings,
+    latestDealer,
+    actorRole,
+    getBookingsByActor,
+    hasValidDealerSession,
+  ]);
 
-  // Bookings received for this Dealer / Showroom's vehicles.
-  // Exclude bookings created by the same account to prevent duplicates.
   const myCarBookings = useMemo(() => {
-    if (!currentDealer) return [];
+    if (!hasValidDealerSession || !latestDealer) return [];
 
-    return getBookingsByDealerId(currentDealer.id).filter(
+    return getBookingsByDealerId(latestDealer.id).filter(
+      (booking) =>
+        booking.dealerId === latestDealer.id ||
+        booking.sellerId === latestDealer.id,
+    );
+  }, [bookings, latestDealer, getBookingsByDealerId, hasValidDealerSession]);
+
+  const uniqueMyCarBookings = useMemo(() => {
+    if (!latestDealer) return [];
+
+    return myCarBookings.filter(
       (booking) =>
         !(
-          booking.bookedById === currentDealer.id &&
+          booking.bookedById === latestDealer.id &&
           booking.bookedByRole === actorRole
         ),
     );
-  }, [bookings, currentDealer, actorRole, getBookingsByDealerId]);
+  }, [myCarBookings, latestDealer, actorRole]);
 
-  // Current selected booking collection.
   const dealerBookings =
-    bookingView === "my-bookings" ? myBookings : myCarBookings;
+    bookingView === "my-bookings" ? myBookings : uniqueMyCarBookings;
 
   const activeBookings = dealerBookings.filter((booking) =>
     [
@@ -152,66 +218,350 @@ function DealerBookingsPage() {
     activeTab === "active" ? activeBookings : historyBookings;
 
   const selectedBooking = dealerBookings.find(
-    (booking) => booking.id === bookingToCancel,
+    (booking) => booking.id === bookingToAction,
   );
 
-  const handleRequestCancellation = () => {
-    if (!currentDealer || !selectedBooking) return;
+  const closeModal = useCallback(() => {
+    if (isSubmittingRef.current) return;
 
-    if (!cancellationReason.trim()) {
+    setModalMode(null);
+    setBookingToAction(null);
+    setCancellationReason("");
+
+    // Restore keyboard focus to the control that opened the dialog.
+    window.requestAnimationFrame(() => {
+      modalTriggerRef.current?.focus();
+      modalTriggerRef.current = null;
+    });
+  }, []);
+
+  const openRequestModal = (bookingId: string) => {
+    if (!hasValidDealerSession) {
+      toast.error("Your dealer account is not eligible to manage bookings.");
+      return;
+    }
+
+    modalTriggerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    setBookingToAction(bookingId);
+    setCancellationReason("");
+    setModalMode("request");
+  };
+
+  const openFinalCancelModal = (bookingId: string) => {
+    if (!hasValidDealerSession) {
+      toast.error("Your dealer account is not eligible to manage bookings.");
+      return;
+    }
+
+    modalTriggerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    setBookingToAction(bookingId);
+    setCancellationReason("");
+    setModalMode("final");
+  };
+
+  /**
+   * Resolve the latest booking and verify ownership using the latest
+   * dealer account and booking store state.
+   */
+  const getLatestOwnedBooking = (bookingId: string, view: BookingView) => {
+    const dealerState = useDealerAuthStore.getState();
+    const bookingState = useBookingStore.getState();
+
+    const sessionDealer = dealerState.currentDealer;
+
+    if (!sessionDealer || !dealerState.isAuthenticated()) {
+      return null;
+    }
+
+    const dealer = dealerState.dealers.find(
+      (item) => item.id === sessionDealer.id,
+    );
+
+    if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
+      return null;
+    }
+
+    const role =
+      dealer.registrationCategory === "registered-showroom"
+        ? "showroom"
+        : "dealer";
+
+    if (view === "my-bookings") {
+      return (
+        bookingState
+          .getBookingsByActor(dealer.id, role)
+          .find(
+            (booking) =>
+              booking.id === bookingId &&
+              booking.bookedById === dealer.id &&
+              booking.bookedByRole === role,
+          ) ?? null
+      );
+    }
+
+    return (
+      bookingState
+        .getBookingsByDealerId(dealer.id)
+        .find(
+          (booking) =>
+            booking.id === bookingId &&
+            (booking.dealerId === dealer.id || booking.sellerId === dealer.id),
+        ) ?? null
+    );
+  };
+
+  const getLatestAuthorizedDealer = () => {
+    const dealerState = useDealerAuthStore.getState();
+    const sessionDealer = dealerState.currentDealer;
+
+    if (!sessionDealer || !dealerState.isAuthenticated()) return null;
+
+    const dealer = dealerState.dealers.find(
+      (item) => item.id === sessionDealer.id,
+    );
+
+    if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
+      return null;
+    }
+
+    return dealer;
+  };
+
+  const handleRequestCancellation = () => {
+    if (isSubmittingRef.current) return;
+
+    const dealer = getLatestAuthorizedDealer();
+
+    if (!dealer) {
+      toast.error(
+        "Your dealer session is no longer eligible. Please log in again or contact Admin.",
+      );
+      closeModal();
+      return;
+    }
+
+    if (!bookingToAction || !selectedBooking) {
+      toast.error("Booking not found. Please refresh and try again.");
+      closeModal();
+      return;
+    }
+
+    const latestBooking = getLatestOwnedBooking(bookingToAction, bookingView);
+
+    if (!latestBooking) {
+      toast.error("You are not authorized to manage this booking.");
+      closeModal();
+      return;
+    }
+
+    if (
+      latestBooking.status !== "pending" &&
+      latestBooking.status !== "confirmed"
+    ) {
+      toast.error("Cancellation cannot be requested for this booking status.");
+      closeModal();
+      return;
+    }
+
+    const reason = cancellationReason.trim();
+
+    if (!reason) {
       toast.error("Please provide a cancellation reason.");
       return;
     }
 
-    const success = requestCancellation(
-      selectedBooking.id,
-      {
-        id: currentDealer.id,
-        name: currentDealer.businessName,
-        role: actorRole,
-      },
-      cancellationReason.trim(),
-    );
-
-    if (!success) {
-      toast.error(
-        "Unable to request cancellation. Please check the booking status and permissions.",
-      );
+    if (reason.length > 500) {
+      toast.error("Cancellation reason cannot exceed 500 characters.");
       return;
     }
 
-    setBookingToCancel(null);
-    setCancellationReason("");
+    const role =
+      dealer.registrationCategory === "registered-showroom"
+        ? "showroom"
+        : "dealer";
 
-    toast.success("Cancellation request sent to Admin.");
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+
+    try {
+      const success = requestCancellation(
+        latestBooking.id,
+        {
+          id: dealer.id,
+          name: dealer.businessName,
+          role,
+        },
+        reason,
+      );
+
+      if (!success) {
+        toast.error(
+          "Unable to request cancellation. Check the booking status and permissions.",
+        );
+        return;
+      }
+
+      setModalMode(null);
+      setBookingToAction(null);
+      setCancellationReason("");
+
+      toast.success("Cancellation request sent to Admin.");
+    } catch {
+      toast.error("Something went wrong. Please try again.");
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
-  const handleFinalCancellation = (bookingId: string) => {
-    if (!currentDealer) return;
+  const handleFinalCancellation = () => {
+    if (isSubmittingRef.current) return;
 
-    const success = finalCancelBooking(bookingId, {
-      id: currentDealer.id,
-      name: currentDealer.businessName,
-      role: actorRole,
-    });
+    const dealer = getLatestAuthorizedDealer();
 
-    if (!success) {
-      toast.error("Unable to cancel this booking.");
+    if (!dealer) {
+      toast.error(
+        "Your dealer session is no longer eligible. Please log in again or contact Admin.",
+      );
+      closeModal();
       return;
     }
 
-    toast.success("Booking cancelled successfully.");
-    setActiveTab("history");
+    if (!bookingToAction) {
+      toast.error("Booking not found.");
+      closeModal();
+      return;
+    }
+
+    const latestBooking = getLatestOwnedBooking(bookingToAction, bookingView);
+
+    if (!latestBooking) {
+      toast.error("You are not authorized to manage this booking.");
+      closeModal();
+      return;
+    }
+
+    const role =
+      dealer.registrationCategory === "registered-showroom"
+        ? "showroom"
+        : "dealer";
+
+    const cancellation = latestBooking.cancellationRequest;
+
+    /**
+     * The Store permits final cancellation only by the original requester.
+     * This applies to both bookings created by this account and bookings
+     * received for this dealer's own vehicles.
+     */
+    const canFinalize =
+      latestBooking.status === "cancellation-approved" &&
+      cancellation?.status === "approved" &&
+      cancellation.requestedById === dealer.id &&
+      cancellation.requestedByRole === role;
+
+    if (!canFinalize) {
+      toast.error(
+        "Only the original cancellation requester can complete this approved cancellation.",
+      );
+      closeModal();
+      return;
+    }
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+
+    try {
+      const success = finalCancelBooking(latestBooking.id, {
+        id: dealer.id,
+        name: dealer.businessName,
+        role,
+      });
+
+      if (!success) {
+        toast.error("Unable to cancel this booking.");
+        return;
+      }
+
+      setModalMode(null);
+      setBookingToAction(null);
+      setCancellationReason("");
+      setActiveTab("history");
+
+      toast.success("Booking cancelled successfully.");
+    } catch {
+      toast.error("Something went wrong. Please try again.");
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const handleChangeView = (view: BookingView) => {
+    if (isSubmittingRef.current) return;
+
     setBookingView(view);
     setActiveTab("active");
-    setBookingToCancel(null);
+    setBookingToAction(null);
     setCancellationReason("");
+    setModalMode(null);
   };
 
-  if (!currentDealer) return null;
+  // Modal keyboard handling: Escape, focus trap and focus restoration.
+  useEffect(() => {
+    if (!modalMode) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeModal();
+        return;
+      }
+
+      if (event.key !== "Tab" || !modalRef.current) return;
+
+      const focusableElements = modalRef.current.querySelectorAll<HTMLElement>(
+        "button:not(:disabled), textarea:not(:disabled), input:not(:disabled), a[href]",
+      );
+
+      if (!focusableElements.length) return;
+
+      const first = focusableElements[0];
+      const last = focusableElements[focusableElements.length - 1];
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+
+    const frameId = window.requestAnimationFrame(() => {
+      modalRef.current
+        ?.querySelector<HTMLElement>(
+          "textarea:not(:disabled), button:not(:disabled)",
+        )
+        ?.focus();
+    });
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [modalMode, closeModal]);
+
+  if (!hasValidDealerSession || !latestDealer) return null;
 
   return (
     <div className="space-y-8">
@@ -236,7 +586,6 @@ function DealerBookingsPage() {
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent)]/10">
             <ClipboardList size={23} className="text-[var(--accent)]" />
           </div>
-
           <div>
             <p className="text-2xl font-bold text-[var(--text)]">
               {dealerBookings.length}
@@ -249,7 +598,6 @@ function DealerBookingsPage() {
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/10">
             <Clock size={23} className="text-amber-500" />
           </div>
-
           <div>
             <p className="text-2xl font-bold text-[var(--text)]">
               {activeBookings.length}
@@ -262,7 +610,6 @@ function DealerBookingsPage() {
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-500/10">
             <XCircle size={23} className="text-red-500" />
           </div>
-
           <div>
             <p className="text-2xl font-bold text-[var(--text)]">
               {cancelledBookings.length}
@@ -275,7 +622,6 @@ function DealerBookingsPage() {
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-500/10">
             <Hourglass size={23} className="text-gray-500" />
           </div>
-
           <div>
             <p className="text-2xl font-bold text-[var(--text)]">
               {expiredBookings.length}
@@ -302,11 +648,9 @@ function DealerBookingsPage() {
 
           <div className="min-w-0 flex-1">
             <h2 className="font-bold text-[var(--text)]">My Bookings</h2>
-
             <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
               Vehicles booked by your own account.
             </p>
-
             <p className="mt-2 text-sm font-semibold text-[var(--accent)]">
               {myBookings.length} Bookings
             </p>
@@ -334,13 +678,11 @@ function DealerBookingsPage() {
             <h2 className="font-bold text-[var(--text)]">
               Bookings for My Cars
             </h2>
-
             <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
               Bookings made by customers and other accounts.
             </p>
-
             <p className="mt-2 text-sm font-semibold text-[var(--accent)]">
-              {myCarBookings.length} Bookings
+              {uniqueMyCarBookings.length} Bookings
             </p>
           </div>
 
@@ -437,7 +779,6 @@ function DealerBookingsPage() {
         <div className="space-y-5">
           {visibleBookings.map((booking) => {
             const cancellation = booking.cancellationRequest;
-
             const isOwnBooking = bookingView === "my-bookings";
 
             const bookingRole =
@@ -449,11 +790,11 @@ function DealerBookingsPage() {
                     ? "Customer"
                     : "Account";
 
-            // Only the original booking creator can finalize cancellation.
             const canFinalizeCancellation =
-              isOwnBooking &&
-              cancellation?.requestedById === currentDealer.id &&
-              cancellation?.requestedByRole === actorRole;
+              booking.status === "cancellation-approved" &&
+              cancellation?.status === "approved" &&
+              cancellation.requestedById === latestDealer.id &&
+              cancellation.requestedByRole === actorRole;
 
             const bookingAccountName =
               booking.bookedByName || booking.customerName;
@@ -469,11 +810,9 @@ function DealerBookingsPage() {
                     <p className="text-xs text-[var(--muted)]">
                       Booking Reference
                     </p>
-
                     <h2 className="mt-1 text-lg font-bold tracking-wide text-[var(--text)]">
                       {booking.reference}
                     </h2>
-
                     <span className="mt-2 inline-flex rounded-full bg-[var(--accent)]/10 px-3 py-1 text-xs font-semibold text-[var(--accent)]">
                       {isOwnBooking ? "Booked by Me" : "My Vehicle Booking"}
                     </span>
@@ -497,11 +836,9 @@ function DealerBookingsPage() {
                       <CarFront size={17} />
                       Vehicle
                     </div>
-
                     <p className="mt-2 font-semibold text-[var(--text)]">
                       {booking.carTitle}
                     </p>
-
                     <p className="mt-1 text-sm text-[var(--muted)]">
                       {booking.variant}
                     </p>
@@ -512,11 +849,9 @@ function DealerBookingsPage() {
                       <CalendarDays size={17} />
                       Preferred Date
                     </div>
-
                     <p className="mt-2 font-semibold text-[var(--text)]">
-                      {booking.preferredDate}
+                      {formatDate(booking.preferredDate)}
                     </p>
-
                     <p className="mt-1 flex items-center gap-1 text-sm text-[var(--muted)]">
                       <Clock size={14} />
                       {booking.preferredTime}
@@ -525,11 +860,9 @@ function DealerBookingsPage() {
 
                   <div>
                     <p className="text-sm text-[var(--muted)]">Vehicle Price</p>
-
                     <p className="mt-2 text-lg font-bold text-[var(--accent)]">
                       {formatPrice(booking.price)}
                     </p>
-
                     <p className="mt-1 flex items-center gap-1 text-sm text-[var(--muted)]">
                       <MapPin size={14} />
                       {booking.dealerName}
@@ -541,7 +874,6 @@ function DealerBookingsPage() {
                 <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4">
                   <div className="flex flex-wrap items-center gap-2 font-semibold text-[var(--text)]">
                     <UserRound size={18} className="text-[var(--accent)]" />
-
                     {isOwnBooking
                       ? "Your Booking Information"
                       : "Booking Account Information"}
@@ -556,7 +888,6 @@ function DealerBookingsPage() {
                   <div className="mt-4 grid gap-3 sm:grid-cols-2">
                     <div>
                       <p className="text-xs text-[var(--muted)]">Name</p>
-
                       <p className="mt-1 text-sm font-semibold text-[var(--text)]">
                         {bookingAccountName}
                       </p>
@@ -564,7 +895,6 @@ function DealerBookingsPage() {
 
                     <div>
                       <p className="text-xs text-[var(--muted)]">Phone</p>
-
                       <p className="mt-1 flex items-center gap-2 text-sm font-medium text-[var(--text)]">
                         <Phone size={14} className="text-[var(--muted)]" />
                         {booking.phone}
@@ -574,7 +904,6 @@ function DealerBookingsPage() {
                     {booking.email && (
                       <div className="sm:col-span-2">
                         <p className="text-xs text-[var(--muted)]">Email</p>
-
                         <p className="mt-1 flex items-center gap-2 break-all text-sm font-medium text-[var(--text)]">
                           <Mail
                             size={14}
@@ -591,7 +920,6 @@ function DealerBookingsPage() {
                       <p className="text-xs text-[var(--muted)]">
                         {isOwnBooking ? "Your Message" : "Booking Message"}
                       </p>
-
                       <p className="mt-1 text-sm leading-6 text-[var(--text)]">
                         {booking.message}
                       </p>
@@ -607,17 +935,17 @@ function DealerBookingsPage() {
                         <Hourglass size={17} />
                         Booking Expiry
                       </div>
-
                       <p className="mt-1 text-sm text-[var(--muted)]">
                         {formatDate(
                           booking.expiresAt ||
-                            new Date(
-                              new Date(booking.createdAt).getTime() +
-                                24 * 60 * 60 * 1000,
-                            ).toISOString(),
+                            (booking.createdAt
+                              ? new Date(
+                                  new Date(booking.createdAt).getTime() +
+                                    24 * 60 * 60 * 1000,
+                                ).toISOString()
+                              : undefined),
                         )}
                       </p>
-
                       <p className="mt-1 text-xs text-[var(--muted)]">
                         This booking is valid for 24 hours from its creation.
                       </p>
@@ -668,8 +996,8 @@ function DealerBookingsPage() {
 
                         {!canFinalizeCancellation && (
                           <p className="mt-2 text-xs text-[var(--muted)]">
-                            The original booking creator must complete the final
-                            cancellation.
+                            The original cancellation requester must complete
+                            the final cancellation.
                           </p>
                         )}
                       </div>
@@ -680,7 +1008,6 @@ function DealerBookingsPage() {
                         <p className="text-sm font-medium text-red-500">
                           Cancellation request was rejected.
                         </p>
-
                         {cancellation.reviewNote && (
                           <p className="mt-2 text-sm text-[var(--muted)]">
                             Admin Note: {cancellation.reviewNote}
@@ -717,29 +1044,26 @@ function DealerBookingsPage() {
                       booking.status === "confirmed") && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setBookingToCancel(booking.id);
-                          setCancellationReason("");
-                        }}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/10"
+                        onClick={() => openRequestModal(booking.id)}
+                        disabled={isSubmitting}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <XCircle size={16} />
                         Request Cancellation
                       </button>
                     )}
 
-                    {booking.status === "cancellation-approved" &&
-                      cancellation &&
-                      canFinalizeCancellation && (
-                        <button
-                          type="button"
-                          onClick={() => handleFinalCancellation(booking.id)}
-                          className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-600"
-                        >
-                          <CheckCircle2 size={16} />
-                          Final Cancel Booking
-                        </button>
-                      )}
+                    {canFinalizeCancellation && (
+                      <button
+                        type="button"
+                        onClick={() => openFinalCancelModal(booking.id)}
+                        disabled={isSubmitting}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <CheckCircle2 size={16} />
+                        Final Cancel Booking
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>
@@ -752,21 +1076,23 @@ function DealerBookingsPage() {
         Demo only. Booking history is stored in this browser's localStorage.
       </p>
 
-      {/* Cancellation Request Modal */}
-      {bookingToCancel && selectedBooking && (
+      {/* Cancellation Modal */}
+      {modalMode && selectedBooking && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => {
-            setBookingToCancel(null);
-            setCancellationReason("");
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeModal();
+            }
           }}
         >
           <div
+            ref={modalRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="dealer-cancel-booking-title"
+            aria-describedby="dealer-cancel-booking-description"
             className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
           >
             <div className="flex h-14 w-14 items-center justify-center rounded-full bg-red-500/10">
               <AlertTriangle size={27} className="text-red-500" />
@@ -776,26 +1102,28 @@ function DealerBookingsPage() {
               id="dealer-cancel-booking-title"
               className="mt-5 text-xl font-bold text-[var(--text)]"
             >
-              Request Booking Cancellation
+              {modalMode === "request"
+                ? "Request Booking Cancellation"
+                : "Confirm Final Cancellation"}
             </h2>
 
-            <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-              Your request will be sent to Admin. The booking will only be
-              cancelled after Admin approval and final confirmation by the
-              original booking creator.
+            <p
+              id="dealer-cancel-booking-description"
+              className="mt-2 text-sm leading-6 text-[var(--muted)]"
+            >
+              {modalMode === "request"
+                ? "Your request will be sent to Admin. The booking will only be cancelled after Admin approval and final confirmation by the original cancellation requester."
+                : "Admin has approved this cancellation request. Confirming will mark this booking as cancelled in this demo workflow."}
             </p>
 
             <div className="mt-4 rounded-xl bg-[var(--surface-secondary)] p-4">
               <p className="text-xs text-[var(--muted)]">Booking Reference</p>
-
               <p className="mt-1 font-semibold text-[var(--text)]">
                 {selectedBooking.reference}
               </p>
-
               <p className="mt-2 text-sm text-[var(--text)]">
                 {selectedBooking.carTitle}
               </p>
-
               <p className="mt-1 text-xs text-[var(--muted)]">
                 {bookingView === "my-bookings"
                   ? "Booked by you"
@@ -806,44 +1134,73 @@ function DealerBookingsPage() {
               </p>
             </div>
 
-            <div className="mt-5">
-              <label
-                htmlFor="dealer-cancellation-reason"
-                className="mb-2 block text-sm font-semibold text-[var(--text)]"
-              >
-                Cancellation Reason
-              </label>
+            {modalMode === "request" && (
+              <div className="mt-5">
+                <label
+                  htmlFor="dealer-cancellation-reason"
+                  className="mb-2 block text-sm font-semibold text-[var(--text)]"
+                >
+                  Cancellation Reason
+                </label>
 
-              <textarea
-                id="dealer-cancellation-reason"
-                rows={4}
-                value={cancellationReason}
-                onChange={(event) => setCancellationReason(event.target.value)}
-                placeholder="Please explain why you want to cancel this booking..."
-                className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
-              />
-            </div>
+                <textarea
+                  id="dealer-cancellation-reason"
+                  rows={4}
+                  maxLength={500}
+                  value={cancellationReason}
+                  disabled={isSubmitting}
+                  onChange={(event) =>
+                    setCancellationReason(event.target.value.slice(0, 500))
+                  }
+                  placeholder="Please explain why you want to cancel this booking..."
+                  className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
+                />
+
+                <p className="mt-1 text-right text-xs text-[var(--muted)]">
+                  {cancellationReason.length}/500
+                </p>
+              </div>
+            )}
 
             <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
               <button
                 type="button"
-                onClick={() => {
-                  setBookingToCancel(null);
-                  setCancellationReason("");
-                }}
-                className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+                onClick={closeModal}
+                disabled={isSubmitting}
+                className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Keep Booking
               </button>
 
               <button
                 type="button"
-                onClick={handleRequestCancellation}
-                disabled={!cancellationReason.trim()}
+                onClick={
+                  modalMode === "request"
+                    ? handleRequestCancellation
+                    : handleFinalCancellation
+                }
+                disabled={
+                  isSubmitting ||
+                  (modalMode === "request" && !cancellationReason.trim())
+                }
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Send size={16} />
-                Submit Request
+                {isSubmitting ? (
+                  <>
+                    <LoaderCircle size={16} className="animate-spin" />
+                    Processing...
+                  </>
+                ) : modalMode === "request" ? (
+                  <>
+                    <Send size={16} />
+                    Submit Request
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={16} />
+                    Confirm Cancellation
+                  </>
+                )}
               </button>
             </div>
           </div>

@@ -7,6 +7,7 @@ import { z } from "zod";
 import toast from "react-hot-toast";
 
 import { useCustomerAuthStore } from "../../../../store/customerAuthStore";
+import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
 
 const loginSchema = z.object({
   email: z
@@ -23,24 +24,49 @@ const loginSchema = z.object({
 type LoginFormData = z.infer<typeof loginSchema>;
 
 function getSafeRedirectPath(from: unknown): string {
-  if (typeof from === "string") {
-    return from.startsWith("/") && !from.startsWith("//") ? from : "/account";
-  }
+  let pathname: string | undefined;
 
-  if (
+  if (typeof from === "string") {
+    pathname = from;
+  } else if (
     typeof from === "object" &&
     from !== null &&
     "pathname" in from &&
     typeof from.pathname === "string"
   ) {
-    const pathname = from.pathname;
-
-    return pathname.startsWith("/") && !pathname.startsWith("//")
-      ? pathname
-      : "/account";
+    pathname = from.pathname;
   }
 
-  return "/account";
+  if (
+    !pathname ||
+    !pathname.startsWith("/") ||
+    pathname.startsWith("//") ||
+    pathname.includes("\\")
+  ) {
+    return "/account";
+  }
+
+  const normalizedPath = pathname.toLowerCase();
+
+  const restrictedRoutes = [
+    "/customer/login",
+    "/customer/register",
+    "/customer/change-password",
+    "/dealer/login",
+    "/dealer/register",
+    "/dealer/change-password",
+  ];
+
+  if (
+    restrictedRoutes.some(
+      (route) =>
+        normalizedPath === route || normalizedPath.startsWith(`${route}/`),
+    )
+  ) {
+    return "/account";
+  }
+
+  return pathname;
 }
 
 export default function CustomerLoginPage() {
@@ -50,6 +76,7 @@ export default function CustomerLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
 
   const loginCustomer = useCustomerAuthStore((state) => state.loginCustomer);
+  const logoutDealer = useDealerAuthStore((state) => state.logoutDealer);
 
   const {
     register,
@@ -73,6 +100,9 @@ export default function CustomerLoginPage() {
       toast.error(result.message);
       return;
     }
+
+    // Clear dealer session only after successful customer login.
+    logoutDealer();
 
     toast.success(result.message);
 

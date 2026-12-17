@@ -19,7 +19,6 @@ export default function DealerChangePasswordPage() {
   const navigate = useNavigate();
 
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
-
   const changeDealerPassword = useDealerAuthStore(
     (state) => state.changeDealerPassword,
   );
@@ -30,18 +29,14 @@ export default function DealerChangePasswordPage() {
 
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Redirect unauthenticated users to Dealer Login
   if (!currentDealer) {
     return <Navigate to="/dealer/login" replace />;
   }
 
-  // No forced password change required
   if (!currentDealer.mustChangePassword) {
     return <Navigate to="/dealer/dashboard" replace />;
   }
@@ -49,8 +44,10 @@ export default function DealerChangePasswordPage() {
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (newPassword.length < 8) {
-      toast.error("Password must be at least 8 characters long.");
+    if (isSubmitting) return;
+
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      toast.error("Password must be between 8 and 128 characters.");
       return;
     }
 
@@ -61,30 +58,32 @@ export default function DealerChangePasswordPage() {
 
     setIsSubmitting(true);
 
-    const result = changeDealerPassword({
-      currentPassword: "",
-      newPassword,
-      confirmPassword,
-    });
+    try {
+      const result = changeDealerPassword({
+        currentPassword: "",
+        newPassword,
+        confirmPassword,
+      });
 
-    setIsSubmitting(false);
+      if (!result.success) {
+        toast.error(result.message);
+        return;
+      }
 
-    if (!result.success) {
-      toast.error(result.message);
-      return;
+      const accountType =
+        currentDealer.registrationCategory === "authorized-dealer"
+          ? "authorized-dealer"
+          : "registered-showroom";
+
+      recordPasswordChanged(currentDealer.id, accountType);
+
+      toast.success(result.message);
+      navigate("/dealer/dashboard", { replace: true });
+    } catch {
+      toast.error("Something went wrong. Please try again.");
+    } finally {
+      setIsSubmitting(false);
     }
-
-    // Mark the latest pending admin password reset as completed
-    const accountType =
-      currentDealer.registrationCategory === "authorized-dealer"
-        ? "authorized-dealer"
-        : "registered-showroom";
-
-    recordPasswordChanged(currentDealer.id, accountType);
-
-    toast.success(result.message);
-
-    navigate("/dealer/dashboard", { replace: true });
   };
 
   const inputClass =
@@ -93,7 +92,6 @@ export default function DealerChangePasswordPage() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[var(--background)] px-5 py-12 text-[var(--text)] sm:px-8">
       <div className="w-full max-w-lg">
-        {/* Brand */}
         <Link to="/" className="mb-8 flex items-center justify-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)]">
             <CarFront size={27} />
@@ -104,7 +102,6 @@ export default function DealerChangePasswordPage() {
           </span>
         </Link>
 
-        {/* Card */}
         <div className="overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-xl">
           <div className="border-b border-[var(--border)] bg-[var(--surface-secondary)] px-7 py-7 text-center sm:px-10">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/10 text-[var(--accent)]">
@@ -120,7 +117,6 @@ export default function DealerChangePasswordPage() {
           </div>
 
           <div className="p-7 sm:p-10">
-            {/* Account Information */}
             <div className="mb-7 flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent)]/10 text-[var(--accent)]">
                 <ShieldCheck size={21} />
@@ -130,17 +126,14 @@ export default function DealerChangePasswordPage() {
                 <p className="truncate text-sm font-semibold">
                   {currentDealer.name}
                 </p>
-
                 <p className="truncate text-xs text-[var(--muted)]">
                   {currentDealer.email}
                 </p>
               </div>
             </div>
 
-            {/* Notice */}
             <div className="mb-7 flex gap-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
               <Lock className="mt-0.5 shrink-0 text-amber-500" size={18} />
-
               <p className="text-xs leading-5 text-[var(--muted)]">
                 For security reasons, you must change your temporary password
                 before accessing your Dealer Dashboard.
@@ -148,7 +141,6 @@ export default function DealerChangePasswordPage() {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-5">
-              {/* New Password */}
               <div>
                 <label className="mb-2 block text-sm font-medium">
                   New Password
@@ -169,6 +161,7 @@ export default function DealerChangePasswordPage() {
                     className={inputClass}
                     required
                     minLength={8}
+                    maxLength={128}
                   />
 
                   <button
@@ -184,11 +177,10 @@ export default function DealerChangePasswordPage() {
                 </div>
 
                 <p className="mt-2 text-xs text-[var(--muted)]">
-                  Password must contain at least 8 characters.
+                  Password must contain 8–128 characters.
                 </p>
               </div>
 
-              {/* Confirm Password */}
               <div>
                 <label className="mb-2 block text-sm font-medium">
                   Confirm New Password
@@ -209,6 +201,7 @@ export default function DealerChangePasswordPage() {
                     className={inputClass}
                     required
                     minLength={8}
+                    maxLength={128}
                   />
 
                   <button
@@ -243,14 +236,12 @@ export default function DealerChangePasswordPage() {
                   )}
               </div>
 
-              {/* Submit */}
               <button
                 type="submit"
                 disabled={isSubmitting}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3.5 font-semibold text-[var(--accent-foreground)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isSubmitting ? "Updating Password..." : "Update Password"}
-
                 <ArrowRight size={18} />
               </button>
             </form>
