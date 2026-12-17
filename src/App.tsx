@@ -18,6 +18,14 @@ import TestDrivePage from "./features/test-drive/pages/TestDrivePage";
 import UsedCarsPage from "./features/used-cars/pages/UsedCarsPage";
 import UsedCarDetailsPage from "./features/used-cars/pages/UsedCarDetailsPage";
 
+// Motorcycles
+import NewMotorcyclesPage from "./features/motorcycles/pages/NewMotorcyclesPage";
+import UsedMotorcyclesPage from "./features/motorcycles/pages/UsedMotorcyclesPage";
+import MotorcycleDetailsPage from "./features/motorcycles/pages/MotorcycleDetailsPage";
+import MotorcycleSellPage from "./features/motorcycles/pages/MotorcycleSellPage";
+import MotorcycleMyListingsPage from "./features/motorcycles/pages/MotorcycleMyListingsPage";
+import MotorcycleEditPage from "./features/motorcycles/pages/MotorcycleEditPage";
+
 // Dealer and Showroom Directory
 import DealerDetailsPage from "./features/dealers/pages/DealerDetailsPage";
 import DealersPage from "./features/dealers/pages/DealersPage";
@@ -114,6 +122,45 @@ function App() {
             element={<TestDrivePage />}
           />
 
+          {/* Used Cars Marketplace */}
+          <Route path="/cars" element={<UsedCarsPage />} />
+          <Route path="/cars/:slug" element={<UsedCarDetailsPage />} />
+
+          {/* New Motorcycles Marketplace */}
+          <Route path="/new-motorcycles" element={<NewMotorcyclesPage />} />
+
+          {/* Used Motorcycles Marketplace */}
+          <Route path="/motorcycles" element={<UsedMotorcyclesPage />} />
+
+          {/* Motorcycle Details */}
+          <Route
+            path="/new-motorcycles/:slug"
+            element={<MotorcycleDetailsPage />}
+          />
+          <Route
+            path="/motorcycles/:slug"
+            element={<MotorcycleDetailsPage />}
+          />
+
+          {/* Motorcycle Listing Edit */}
+          <Route
+            path="/new-motorcycles/:slug/edit"
+            element={<MotorcycleEditPage />}
+          />
+          <Route
+            path="/motorcycles/:slug/edit"
+            element={<MotorcycleEditPage />}
+          />
+
+          {/* Motorcycle Selling */}
+          <Route path="/sell-motorcycle" element={<MotorcycleSellPage />} />
+
+          {/* Motorcycle My Listings */}
+          <Route
+            path="/account/my-motorcycle-listings"
+            element={<MotorcycleMyListingsPage />}
+          />
+
           {/* Booking Confirmation */}
           <Route
             path="/booking/confirmation/:reference"
@@ -130,7 +177,7 @@ function App() {
             element={<Navigate to="/account" replace />}
           />
 
-          {/* Car Comparison */}
+          {/* Car and Motorcycle Comparison */}
           <Route path="/compare" element={<ComparisonPage />} />
 
           {/* Customer Wishlist */}
@@ -142,10 +189,6 @@ function App() {
               </CustomerProtectedRoute>
             }
           />
-
-          {/* Used Cars Marketplace */}
-          <Route path="/cars" element={<UsedCarsPage />} />
-          <Route path="/cars/:slug" element={<UsedCarDetailsPage />} />
 
           {/* Dealer Directory and Profiles */}
           <Route path="/dealers" element={<DealersPage />} />
@@ -273,7 +316,11 @@ function App() {
         <Route path="/dealer/dashboard" element={<DealerDashboardLayout />}>
           <Route index element={<DealerDashboardPage />} />
 
+          {/* Add New Car */}
           <Route path="add-new-car" element={<AddNewCarPage />} />
+
+          {/* Add New Motorcycle */}
+          <Route path="add-motorcycle" element={<MotorcycleSellPage />} />
 
           {/* Legacy Route */}
           <Route
@@ -281,12 +328,16 @@ function App() {
             element={<Navigate to="/dealer/dashboard/add-new-car" replace />}
           />
 
+          {/* Dealer Business Management */}
           <Route path="authorization" element={<BrandAuthorizationPage />} />
           <Route path="promotions" element={<OffersPromotionsPage />} />
           <Route path="documents" element={<BusinessDocumentsPage />} />
           <Route path="inventory" element={<DealerInventoryPage />} />
           <Route path="bookings" element={<DealerBookingsPage />} />
           <Route path="inquiries" element={<DealerInquiriesPage />} />
+
+          {/* Motorcycle Listings */}
+          <Route path="motorcycles" element={<MotorcycleMyListingsPage />} />
 
           {/* Car Offers Management */}
           <Route path="car-offers" element={<DealerOffersPage />} />

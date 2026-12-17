@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   CalendarDays,
@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   ShieldCheck,
   UserRound,
-  Store,
   Building2,
   Eye,
   X,
@@ -20,6 +19,8 @@ import {
   Check,
   Sparkles,
   RotateCcw,
+  Store,
+  LoaderCircle,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -37,26 +38,53 @@ type BookingFilter =
   | "cancelled";
 
 type ReviewDecision = "approved" | "rejected";
-
 type ConfirmationAction = "approve" | "cancel" | "reactivate";
+type ModalType = "details" | "review" | "confirmation" | null;
+
+const MAX_REVIEW_NOTE_LENGTH = 500;
+
+function safeText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
 
 function formatPrice(price: number) {
-  return `৳${price.toLocaleString("en-BD")}`;
+  return `৳${Number(price || 0).toLocaleString("en-BD")}`;
 }
 
 function formatDate(date?: string) {
   if (!date) return "N/A";
 
-  const parsedDate = new Date(date);
+  // Date-only values should not shift to the previous day.
+  const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date)
+    ? new Date(`${date}T00:00:00+06:00`)
+    : new Date(date);
 
   if (Number.isNaN(parsedDate.getTime())) return "N/A";
 
   return parsedDate.toLocaleString("en-BD", {
+    timeZone: "Asia/Dhaka",
     day: "2-digit",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+  });
+}
+
+function formatDateOnly(date?: string) {
+  if (!date) return "N/A";
+
+  const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date)
+    ? new Date(`${date}T00:00:00+06:00`)
+    : new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) return "N/A";
+
+  return parsedDate.toLocaleDateString("en-BD", {
+    timeZone: "Asia/Dhaka",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
   });
 }
 
@@ -70,7 +98,7 @@ function getStatusLabel(status: BookingStatus) {
     cancelled: "Cancelled",
   };
 
-  return labels[status];
+  return labels[status] ?? status;
 }
 
 function getStatusStyle(status: BookingStatus) {
@@ -83,58 +111,386 @@ function getStatusStyle(status: BookingStatus) {
     cancelled: "bg-red-500/10 text-red-500",
   };
 
-  return styles[status];
+  return styles[status] ?? "bg-gray-500/10 text-gray-400";
 }
 
 function getRequesterIcon(role?: string) {
   if (role === "customer") return UserRound;
   if (role === "showroom") return Store;
   if (role === "dealer") return Building2;
-
   return UserRound;
+}
+
+function getBookingSearchText(booking: CarBooking) {
+  return [
+    booking.reference,
+    booking.customerName,
+    booking.phone,
+    booking.carTitle,
+    booking.dealerName,
+    booking.email,
+    booking.variant,
+    booking.id,
+  ]
+    .map(safeText)
+    .join(" ")
+    .toLowerCase();
 }
 
 function AdminBookingManagementPage() {
   const bookings = useBookingStore((state) => state.bookings);
   const expireBookings = useBookingStore((state) => state.expireBookings);
-  const approveBooking = useBookingStore((state) => state.approveBooking);
-
-  const adminCancelBooking = useBookingStore(
-    (state) => state.adminCancelBooking,
-  );
-
-  const adminReactivateBooking = useBookingStore(
-    (state) => state.adminReactivateBooking,
-  );
-
-  const reviewCancellationRequest = useBookingStore(
-    (state) => state.reviewCancellationRequest,
-  );
-
-  const currentAdmin = useAdminAuthStore((state) => state.currentAdmin);
 
   const [activeFilter, setActiveFilter] = useState<BookingFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const [selectedBooking, setSelectedBooking] = useState<CarBooking | null>(
-    null,
-  );
-
-  const [confirmationTarget, setConfirmationTarget] =
-    useState<CarBooking | null>(null);
-
-  const [confirmationAction, setConfirmationAction] =
-    useState<ConfirmationAction | null>(null);
-
+  const [detailsBookingId, setDetailsBookingId] = useState<string | null>(null);
+  const [reviewBookingId, setReviewBookingId] = useState<string | null>(null);
   const [reviewDecision, setReviewDecision] = useState<ReviewDecision | null>(
     null,
   );
-
   const [reviewNote, setReviewNote] = useState("");
+
+  const [confirmationBookingId, setConfirmationBookingId] = useState<
+    string | null
+  >(null);
+  const [confirmationAction, setConfirmationAction] =
+    useState<ConfirmationAction | null>(null);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const actionLockRef = useRef(false);
+  const modalTriggerRef = useRef<HTMLElement | null>(null);
+  const modalPanelRef = useRef<HTMLDivElement | null>(null);
+
+  const currentAdmin = useAdminAuthStore((state) => state.currentAdmin);
+
+  const modalType: ModalType = reviewBookingId
+    ? "review"
+    : confirmationBookingId
+      ? "confirmation"
+      : detailsBookingId
+        ? "details"
+        : null;
+
+  // Always derive modal content from the latest Store data.
+  const detailsBooking =
+    bookings.find((booking) => booking.id === detailsBookingId) ?? null;
+
+  const reviewBooking =
+    bookings.find((booking) => booking.id === reviewBookingId) ?? null;
+
+  const confirmationBooking =
+    bookings.find((booking) => booking.id === confirmationBookingId) ?? null;
 
   useEffect(() => {
     expireBookings();
   }, [expireBookings]);
+
+  // Keyboard handling, focus trap and focus restoration for all modals.
+  useEffect(() => {
+    if (!modalType) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      const panel = modalPanelRef.current;
+      const firstFocusable = panel?.querySelector<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+
+      (firstFocusable ?? panel)?.focus();
+    });
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isSubmitting) {
+        event.preventDefault();
+        closeActiveModal();
+        return;
+      }
+
+      if (event.key !== "Tab") return;
+
+      const panel = modalPanelRef.current;
+      if (!panel) return;
+
+      const focusableElements = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+
+      if (!focusableElements.length) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+
+      const first = focusableElements[0];
+      const last = focusableElements[focusableElements.length - 1];
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener("keydown", handleKeyDown);
+      modalTriggerRef.current?.focus();
+    };
+    // closeActiveModal uses the current state setters and does not need to
+    // restart the keyboard listener on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modalType, isSubmitting]);
+
+  const closeActiveModal = useCallback(() => {
+    if (isSubmitting) return;
+
+    setDetailsBookingId(null);
+    setReviewBookingId(null);
+    setReviewDecision(null);
+    setReviewNote("");
+    setConfirmationBookingId(null);
+    setConfirmationAction(null);
+  }, [isSubmitting]);
+
+  const rememberTrigger = (event: React.MouseEvent<HTMLElement>) => {
+    modalTriggerRef.current = event.currentTarget;
+  };
+
+  const openDetails = (
+    booking: CarBooking,
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    rememberTrigger(event);
+    setDetailsBookingId(booking.id);
+    setReviewBookingId(null);
+    setReviewDecision(null);
+    setConfirmationBookingId(null);
+    setConfirmationAction(null);
+  };
+
+  const openReviewModal = (
+    booking: CarBooking,
+    decision: ReviewDecision,
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    rememberTrigger(event);
+    setDetailsBookingId(null);
+    setReviewBookingId(booking.id);
+    setReviewDecision(decision);
+    setReviewNote("");
+    setConfirmationBookingId(null);
+    setConfirmationAction(null);
+  };
+
+  const openConfirmation = (
+    booking: CarBooking,
+    action: ConfirmationAction,
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    rememberTrigger(event);
+    setDetailsBookingId(null);
+    setReviewBookingId(null);
+    setReviewDecision(null);
+    setConfirmationBookingId(booking.id);
+    setConfirmationAction(action);
+  };
+
+  const getLatestAdmin = () => {
+    const latestAdmin = useAdminAuthStore.getState().currentAdmin;
+
+    if (!latestAdmin?.id || !latestAdmin.name) return null;
+
+    // Prevent acting with a stale Admin snapshot.
+    if (currentAdmin?.id && latestAdmin.id !== currentAdmin.id) return null;
+
+    return {
+      id: latestAdmin.id,
+      name: latestAdmin.name,
+      role: "admin" as const,
+    };
+  };
+
+  const getLatestBooking = (bookingId: string) => {
+    return useBookingStore
+      .getState()
+      .bookings.find((booking) => booking.id === bookingId);
+  };
+
+  const closeConfirmation = () => {
+    if (isSubmitting) return;
+    setConfirmationBookingId(null);
+    setConfirmationAction(null);
+  };
+
+  const closeReviewModal = () => {
+    if (isSubmitting) return;
+    setReviewBookingId(null);
+    setReviewDecision(null);
+    setReviewNote("");
+  };
+
+  const handleConfirmation = () => {
+    if (actionLockRef.current) return;
+
+    if (!confirmationBookingId || !confirmationAction) {
+      toast.error("Booking information not found");
+      return;
+    }
+
+    const admin = getLatestAdmin();
+
+    if (!admin) {
+      toast.error("Your Admin session is unavailable. Please sign in again.");
+      return;
+    }
+
+    const latestBooking = getLatestBooking(confirmationBookingId);
+
+    if (!latestBooking) {
+      toast.error("This booking no longer exists");
+      closeConfirmation();
+      return;
+    }
+
+    const validStatus =
+      (confirmationAction === "approve" &&
+        latestBooking.status === "pending") ||
+      (confirmationAction === "cancel" && latestBooking.status === "pending") ||
+      (confirmationAction === "reactivate" &&
+        latestBooking.status === "cancelled");
+
+    if (!validStatus) {
+      toast.error("The booking status has changed. Refresh and try again.");
+      closeConfirmation();
+      return;
+    }
+
+    actionLockRef.current = true;
+    setIsSubmitting(true);
+
+    try {
+      const store = useBookingStore.getState();
+      let success = false;
+
+      if (confirmationAction === "approve") {
+        success = store.approveBooking(latestBooking.id, admin);
+      } else if (confirmationAction === "cancel") {
+        success = store.adminCancelBooking(latestBooking.id, admin);
+      } else {
+        success = store.adminReactivateBooking(latestBooking.id, admin);
+      }
+
+      if (!success) {
+        const errorMessage: Record<ConfirmationAction, string> = {
+          approve:
+            "Unable to approve. The booking may have expired or changed.",
+          cancel:
+            "Unable to cancel. Only pending bookings can be directly cancelled.",
+          reactivate:
+            "Unable to reactivate. The booking may no longer be eligible.",
+        };
+
+        toast.error(errorMessage[confirmationAction]);
+        return;
+      }
+
+      const successMessage: Record<ConfirmationAction, string> = {
+        approve: "Booking confirmed successfully",
+        cancel: "Booking cancelled successfully",
+        reactivate: "Booking reactivated. A new expiry period has started.",
+      };
+
+      toast.success(successMessage[confirmationAction]);
+      setConfirmationBookingId(null);
+      setConfirmationAction(null);
+    } finally {
+      actionLockRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleReview = () => {
+    if (actionLockRef.current) return;
+
+    if (!reviewBookingId || !reviewDecision) {
+      toast.error("Cancellation request information not found");
+      return;
+    }
+
+    const admin = getLatestAdmin();
+
+    if (!admin) {
+      toast.error("Your Admin session is unavailable. Please sign in again.");
+      return;
+    }
+
+    const latestBooking = getLatestBooking(reviewBookingId);
+
+    if (
+      !latestBooking ||
+      latestBooking.status !== "cancellation-requested" ||
+      !latestBooking.cancellationRequest ||
+      latestBooking.cancellationRequest.status !== "pending"
+    ) {
+      toast.error(
+        "This cancellation request has already changed or been reviewed.",
+      );
+      closeReviewModal();
+      return;
+    }
+
+    const trimmedNote = reviewNote.trim();
+
+    if (trimmedNote.length > MAX_REVIEW_NOTE_LENGTH) {
+      toast.error(
+        `Review note must be ${MAX_REVIEW_NOTE_LENGTH} characters or fewer.`,
+      );
+      return;
+    }
+
+    actionLockRef.current = true;
+    setIsSubmitting(true);
+
+    try {
+      const success = useBookingStore
+        .getState()
+        .reviewCancellationRequest(
+          latestBooking.id,
+          admin,
+          reviewDecision,
+          trimmedNote,
+        );
+
+      if (!success) {
+        toast.error("Unable to process this cancellation request");
+        return;
+      }
+
+      if (reviewDecision === "approved") {
+        toast.success(
+          "Cancellation request approved. The requester must complete the final cancellation.",
+        );
+      } else {
+        toast.success(
+          "Cancellation request rejected. The booking has returned to its previous eligible status.",
+        );
+      }
+
+      setReviewBookingId(null);
+      setReviewDecision(null);
+      setReviewNote("");
+    } finally {
+      actionLockRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
 
   const stats = useMemo(() => {
     return {
@@ -145,6 +501,9 @@ function AdminBookingManagementPage() {
         .length,
       requests: bookings.filter(
         (booking) => booking.status === "cancellation-requested",
+      ).length,
+      approved: bookings.filter(
+        (booking) => booking.status === "cancellation-approved",
       ).length,
       expired: bookings.filter((booking) => booking.status === "expired")
         .length,
@@ -161,119 +520,11 @@ function AdminBookingManagementPage() {
         activeFilter === "all" || booking.status === activeFilter;
 
       const matchesSearch =
-        !query ||
-        booking.reference.toLowerCase().includes(query) ||
-        booking.customerName.toLowerCase().includes(query) ||
-        booking.phone.toLowerCase().includes(query) ||
-        booking.carTitle.toLowerCase().includes(query) ||
-        booking.dealerName.toLowerCase().includes(query) ||
-        booking.email.toLowerCase().includes(query);
+        !query || getBookingSearchText(booking).includes(query);
 
       return matchesFilter && matchesSearch;
     });
   }, [bookings, activeFilter, searchQuery]);
-
-  const openConfirmation = (
-    booking: CarBooking,
-    action: ConfirmationAction,
-  ) => {
-    setConfirmationTarget(booking);
-    setConfirmationAction(action);
-  };
-
-  const closeConfirmation = () => {
-    setConfirmationTarget(null);
-    setConfirmationAction(null);
-  };
-
-  const handleConfirmation = () => {
-    if (!confirmationTarget || !confirmationAction || !currentAdmin) {
-      toast.error("Admin information not found");
-      return;
-    }
-
-    const admin = {
-      id: currentAdmin.id,
-      name: currentAdmin.name,
-      role: "admin" as const,
-    };
-
-    let success = false;
-
-    if (confirmationAction === "approve") {
-      success = approveBooking(confirmationTarget.id, admin);
-    } else if (confirmationAction === "cancel") {
-      success = adminCancelBooking(confirmationTarget.id, admin);
-    } else {
-      success = adminReactivateBooking(confirmationTarget.id, admin);
-    }
-
-    if (!success) {
-      const errorMessage: Record<ConfirmationAction, string> = {
-        approve: "Unable to approve. The booking may have expired or changed.",
-        cancel:
-          "Unable to cancel. Only pending bookings can be directly cancelled.",
-        reactivate:
-          "Unable to reactivate. Only cancelled bookings can be reactivated.",
-      };
-
-      toast.error(errorMessage[confirmationAction]);
-      closeConfirmation();
-      return;
-    }
-
-    const successMessage: Record<ConfirmationAction, string> = {
-      approve: "Booking approved successfully",
-      cancel: "Booking cancelled successfully",
-      reactivate: "Booking reactivated successfully",
-    };
-
-    toast.success(successMessage[confirmationAction]);
-    closeConfirmation();
-  };
-
-  const openReviewModal = (booking: CarBooking, decision: ReviewDecision) => {
-    setSelectedBooking(booking);
-    setReviewDecision(decision);
-    setReviewNote("");
-  };
-
-  const closeReviewModal = () => {
-    setSelectedBooking(null);
-    setReviewDecision(null);
-    setReviewNote("");
-  };
-
-  const handleReview = () => {
-    if (!selectedBooking || !reviewDecision || !currentAdmin) {
-      toast.error("Admin information not found");
-      return;
-    }
-
-    const success = reviewCancellationRequest(
-      selectedBooking.id,
-      {
-        id: currentAdmin.id,
-        name: currentAdmin.name,
-        role: "admin",
-      },
-      reviewDecision,
-      reviewNote.trim(),
-    );
-
-    if (!success) {
-      toast.error("Unable to process this cancellation request");
-      return;
-    }
-
-    toast.success(
-      reviewDecision === "approved"
-        ? "Booking cancelled successfully"
-        : "Cancellation request rejected",
-    );
-
-    closeReviewModal();
-  };
 
   const tabs: {
     label: string;
@@ -288,7 +539,11 @@ function AdminBookingManagementPage() {
       value: "cancellation-requested",
       count: stats.requests,
     },
-    { label: "Approved", value: "cancellation-approved" },
+    {
+      label: "Approved",
+      value: "cancellation-approved",
+      count: stats.approved,
+    },
     { label: "Expired", value: "expired", count: stats.expired },
     { label: "Cancelled", value: "cancelled", count: stats.cancelled },
   ];
@@ -400,7 +655,6 @@ function AdminBookingManagementPage() {
             <div className="rounded-xl bg-orange-500/10 p-2 text-orange-500">
               <AlertTriangle size={20} />
             </div>
-
             <div>
               <p className="font-semibold">
                 {stats.requests} Cancellation Request
@@ -419,6 +673,30 @@ function AdminBookingManagementPage() {
           >
             Review Requests
           </button>
+        </div>
+      )}
+
+      {/* Approved Cancellation Information */}
+      {stats.approved > 0 && (
+        <div className="flex items-start gap-3 rounded-2xl border border-purple-500/20 bg-purple-500/5 p-4">
+          <ShieldCheck size={20} className="mt-0.5 shrink-0 text-purple-500" />
+          <div>
+            <p className="font-semibold">
+              {stats.approved} cancellation approval
+              {stats.approved > 1 ? "s" : ""} awaiting final action
+            </p>
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              Admin approval does not complete cancellation. The original
+              requester must perform the final cancellation.
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveFilter("cancellation-approved")}
+              className="mt-2 text-sm font-semibold text-purple-500"
+            >
+              View approved requests
+            </button>
+          </div>
         </div>
       )}
 
@@ -444,6 +722,7 @@ function AdminBookingManagementPage() {
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Search reference, customer, car..."
+                aria-label="Search bookings"
                 className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] py-3 pl-10 pr-4 text-sm outline-none transition focus:border-[var(--accent)]"
               />
             </div>
@@ -455,6 +734,7 @@ function AdminBookingManagementPage() {
                 key={tab.value}
                 type="button"
                 onClick={() => setActiveFilter(tab.value)}
+                aria-pressed={activeFilter === tab.value}
                 className={`flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
                   activeFilter === tab.value
                     ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
@@ -521,7 +801,7 @@ function AdminBookingManagementPage() {
                     <div className="min-w-0 flex-1">
                       <div className="mb-3 flex flex-wrap items-center gap-2">
                         <span className="font-mono text-sm font-bold">
-                          {booking.reference}
+                          {safeText(booking.reference) || "No reference"}
                         </span>
 
                         <span
@@ -544,10 +824,10 @@ function AdminBookingManagementPage() {
 
                         <div className="min-w-0">
                           <h3 className="truncate font-semibold">
-                            {booking.carTitle}
+                            {safeText(booking.carTitle) || "Untitled vehicle"}
                           </h3>
                           <p className="mt-1 text-sm text-[var(--muted)]">
-                            {booking.variant}
+                            {safeText(booking.variant) || "N/A"}
                           </p>
                           <p className="mt-2 font-bold text-[var(--accent)]">
                             {formatPrice(booking.price)}
@@ -559,14 +839,15 @@ function AdminBookingManagementPage() {
                         <div className="flex items-center gap-2">
                           <UserRound size={15} />
                           <span className="truncate">
-                            {booking.customerName}
+                            {safeText(booking.customerName) || "N/A"}
                           </span>
                         </div>
 
                         <div className="flex items-center gap-2">
                           <Building2 size={15} />
                           <span className="truncate">
-                            {booking.dealerName || "Individual Seller"}
+                            {safeText(booking.dealerName) ||
+                              "Individual Seller"}
                           </span>
                         </div>
 
@@ -581,7 +862,7 @@ function AdminBookingManagementPage() {
                     <div className="flex flex-wrap items-center gap-2 xl:justify-end">
                       <button
                         type="button"
-                        onClick={() => setSelectedBooking(booking)}
+                        onClick={(event) => openDetails(booking, event)}
                         className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] px-4 py-2.5 text-xs font-semibold transition hover:bg-[var(--surface-secondary)]"
                       >
                         <Eye size={15} />
@@ -592,7 +873,9 @@ function AdminBookingManagementPage() {
                         <>
                           <button
                             type="button"
-                            onClick={() => openConfirmation(booking, "approve")}
+                            onClick={(event) =>
+                              openConfirmation(booking, "approve", event)
+                            }
                             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-600"
                           >
                             <CheckCircle2 size={15} />
@@ -601,7 +884,9 @@ function AdminBookingManagementPage() {
 
                           <button
                             type="button"
-                            onClick={() => openConfirmation(booking, "cancel")}
+                            onClick={(event) =>
+                              openConfirmation(booking, "cancel", event)
+                            }
                             className="inline-flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-red-600"
                           >
                             <Ban size={15} />
@@ -613,8 +898,8 @@ function AdminBookingManagementPage() {
                       {booking.status === "cancelled" && (
                         <button
                           type="button"
-                          onClick={() =>
-                            openConfirmation(booking, "reactivate")
+                          onClick={(event) =>
+                            openConfirmation(booking, "reactivate", event)
                           }
                           className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
                         >
@@ -623,13 +908,13 @@ function AdminBookingManagementPage() {
                         </button>
                       )}
 
-                      {/* Confirmed bookings cannot be directly cancelled. */}
-
                       {booking.status === "cancellation-requested" && (
                         <>
                           <button
                             type="button"
-                            onClick={() => openReviewModal(booking, "approved")}
+                            onClick={(event) =>
+                              openReviewModal(booking, "approved", event)
+                            }
                             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-600"
                           >
                             <Check size={15} />
@@ -638,7 +923,9 @@ function AdminBookingManagementPage() {
 
                           <button
                             type="button"
-                            onClick={() => openReviewModal(booking, "rejected")}
+                            onClick={(event) =>
+                              openReviewModal(booking, "rejected", event)
+                            }
                             className="inline-flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-red-600"
                           >
                             <X size={15} />
@@ -667,7 +954,7 @@ function AdminBookingManagementPage() {
                       </div>
 
                       <p className="mt-2 text-sm text-[var(--muted)]">
-                        {request.reason}
+                        {safeText(request.reason) || "No reason provided."}
                       </p>
 
                       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
@@ -675,12 +962,12 @@ function AdminBookingManagementPage() {
                         <span>
                           Requested by:{" "}
                           <strong className="text-[var(--text)]">
-                            {request.requestedByName}
+                            {safeText(request.requestedByName) || "Unknown"}
                           </strong>
                         </span>
 
                         <span className="rounded-md bg-[var(--surface-secondary)] px-2 py-1 capitalize">
-                          {request.requestedByRole}
+                          {safeText(request.requestedByRole) || "Unknown"}
                         </span>
                       </div>
 
@@ -714,8 +1001,8 @@ function AdminBookingManagementPage() {
                     <div className="mt-3 flex items-start gap-2 rounded-xl bg-purple-500/5 p-3 text-xs text-purple-500">
                       <ShieldCheck size={16} className="shrink-0" />
                       <p>
-                        Cancellation approved. This booking is awaiting final
-                        cancellation.
+                        Cancellation approved. The original requester must
+                        complete the final cancellation.
                       </p>
                     </div>
                   )}
@@ -731,26 +1018,34 @@ function AdminBookingManagementPage() {
       </div>
 
       {/* Booking Details Modal */}
-      {selectedBooking && !reviewDecision && (
+      {detailsBooking && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => setSelectedBooking(null)}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeActiveModal();
+          }}
         >
           <div
-            className="my-auto w-full max-w-2xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
+            ref={modalPanelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="booking-details-title"
+            tabIndex={-1}
+            className="my-auto w-full max-w-2xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl outline-none"
           >
             <div className="flex items-center justify-between border-b border-[var(--border)] p-5">
               <div>
-                <h2 className="text-lg font-bold">Booking Details</h2>
+                <h2 id="booking-details-title" className="text-lg font-bold">
+                  Booking Details
+                </h2>
                 <p className="mt-1 text-xs text-[var(--muted)]">
-                  {selectedBooking.reference}
+                  {detailsBooking.reference}
                 </p>
               </div>
 
               <button
                 type="button"
-                onClick={() => setSelectedBooking(null)}
+                onClick={closeActiveModal}
                 className="rounded-lg p-2 hover:bg-[var(--surface-secondary)]"
                 aria-label="Close details"
               >
@@ -764,33 +1059,36 @@ function AdminBookingManagementPage() {
                   <p className="text-xs text-[var(--muted)]">Booking Status</p>
                   <span
                     className={`mt-2 inline-flex rounded-full px-3 py-1.5 text-xs font-bold ${getStatusStyle(
-                      selectedBooking.status,
+                      detailsBooking.status,
                     )}`}
                   >
-                    {getStatusLabel(selectedBooking.status)}
+                    {getStatusLabel(detailsBooking.status)}
                   </span>
                 </div>
 
                 <div className="text-right">
                   <p className="text-xs text-[var(--muted)]">Booking Amount</p>
                   <p className="mt-1 text-xl font-bold text-[var(--accent)]">
-                    {formatPrice(selectedBooking.price)}
+                    {formatPrice(detailsBooking.price)}
                   </p>
                 </div>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 {[
-                  ["Car", selectedBooking.carTitle],
-                  ["Variant", selectedBooking.variant],
-                  ["Customer", selectedBooking.customerName],
-                  ["Phone", selectedBooking.phone],
-                  ["Email", selectedBooking.email],
-                  ["Dealer / Seller", selectedBooking.dealerName],
-                  ["Preferred Date", selectedBooking.preferredDate],
-                  ["Preferred Time", selectedBooking.preferredTime],
-                  ["Created At", formatDate(selectedBooking.createdAt)],
-                  ["Expires At", formatDate(selectedBooking.expiresAt)],
+                  ["Vehicle", detailsBooking.carTitle],
+                  ["Variant", detailsBooking.variant],
+                  ["Customer", detailsBooking.customerName],
+                  ["Phone", detailsBooking.phone],
+                  ["Email", detailsBooking.email],
+                  ["Dealer / Seller", detailsBooking.dealerName],
+                  [
+                    "Preferred Date",
+                    formatDateOnly(detailsBooking.preferredDate),
+                  ],
+                  ["Preferred Time", detailsBooking.preferredTime],
+                  ["Created At", formatDate(detailsBooking.createdAt)],
+                  ["Expires At", formatDate(detailsBooking.expiresAt)],
                 ].map(([label, value]) => (
                   <div
                     key={label}
@@ -800,55 +1098,70 @@ function AdminBookingManagementPage() {
                       {label}
                     </p>
                     <p className="mt-1 break-words text-sm font-medium">
-                      {value || "N/A"}
+                      {safeText(value) || "N/A"}
                     </p>
                   </div>
                 ))}
               </div>
 
-              {selectedBooking.message && (
+              {detailsBooking.message && (
                 <div className="rounded-xl bg-[var(--surface-secondary)] p-4">
                   <p className="text-xs font-semibold text-[var(--muted)]">
                     Customer Message
                   </p>
-                  <p className="mt-2 text-sm">{selectedBooking.message}</p>
+                  <p className="mt-2 whitespace-pre-wrap text-sm">
+                    {detailsBooking.message}
+                  </p>
                 </div>
               )}
 
-              {selectedBooking.cancellationRequest && (
+              {detailsBooking.cancellationRequest && (
                 <div className="rounded-xl border border-orange-500/20 bg-orange-500/5 p-4">
                   <h3 className="flex items-center gap-2 font-semibold">
                     <AlertTriangle size={17} className="text-orange-500" />
                     Cancellation Information
                   </h3>
 
-                  <p className="mt-3 text-sm">
-                    {selectedBooking.cancellationRequest.reason}
+                  <p className="mt-3 whitespace-pre-wrap text-sm">
+                    {detailsBooking.cancellationRequest.reason}
                   </p>
 
                   <div className="mt-3 space-y-1 text-xs text-[var(--muted)]">
                     <p>
                       Requester:{" "}
-                      {selectedBooking.cancellationRequest.requestedByName}
+                      {detailsBooking.cancellationRequest.requestedByName}
                     </p>
                     <p>
-                      Role:{" "}
-                      {selectedBooking.cancellationRequest.requestedByRole}
+                      Role: {detailsBooking.cancellationRequest.requestedByRole}
                     </p>
                     <p>
                       Requested:{" "}
                       {formatDate(
-                        selectedBooking.cancellationRequest.requestedAt,
+                        detailsBooking.cancellationRequest.requestedAt,
                       )}
                     </p>
                     <p>
                       Request Status:{" "}
-                      {selectedBooking.cancellationRequest.status}
+                      {detailsBooking.cancellationRequest.status}
                     </p>
-                    {selectedBooking.cancellationRequest.reviewNote && (
+                    {detailsBooking.cancellationRequest.reviewedByName && (
+                      <p>
+                        Reviewed by:{" "}
+                        {detailsBooking.cancellationRequest.reviewedByName}
+                      </p>
+                    )}
+                    {detailsBooking.cancellationRequest.reviewNote && (
                       <p>
                         Admin Note:{" "}
-                        {selectedBooking.cancellationRequest.reviewNote}
+                        {detailsBooking.cancellationRequest.reviewNote}
+                      </p>
+                    )}
+                    {detailsBooking.cancellationRequest.finalCancelledAt && (
+                      <p className="text-emerald-500">
+                        Final cancellation:{" "}
+                        {formatDate(
+                          detailsBooking.cancellationRequest.finalCancelledAt,
+                        )}
                       </p>
                     )}
                   </div>
@@ -859,7 +1172,7 @@ function AdminBookingManagementPage() {
             <div className="border-t border-[var(--border)] p-4">
               <button
                 type="button"
-                onClick={() => setSelectedBooking(null)}
+                onClick={closeActiveModal}
                 className="w-full rounded-xl bg-[var(--surface-secondary)] px-4 py-3 text-sm font-semibold transition hover:opacity-80"
               >
                 Close Details
@@ -870,31 +1183,38 @@ function AdminBookingManagementPage() {
       )}
 
       {/* Cancellation Review Modal */}
-      {selectedBooking && reviewDecision && (
+      {reviewBooking && reviewDecision && (
         <div
           className="fixed inset-0 z-[110] flex items-center justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm"
-          onClick={closeReviewModal}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeReviewModal();
+          }}
         >
           <div
-            className="my-auto w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
+            ref={modalPanelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-modal-title"
+            tabIndex={-1}
+            className="my-auto w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl outline-none"
           >
             <div className="flex items-center justify-between border-b border-[var(--border)] p-5">
               <div>
-                <h2 className="text-lg font-bold">
+                <h2 id="review-modal-title" className="text-lg font-bold">
                   {reviewDecision === "approved"
                     ? "Approve Cancellation"
                     : "Reject Cancellation"}
                 </h2>
                 <p className="mt-1 text-xs text-[var(--muted)]">
-                  {selectedBooking.reference}
+                  {reviewBooking.reference}
                 </p>
               </div>
 
               <button
                 type="button"
                 onClick={closeReviewModal}
-                className="rounded-lg p-2 hover:bg-[var(--surface-secondary)]"
+                disabled={isSubmitting}
+                className="rounded-lg p-2 hover:bg-[var(--surface-secondary)] disabled:opacity-50"
                 aria-label="Close review modal"
               >
                 <X size={20} />
@@ -928,8 +1248,8 @@ function AdminBookingManagementPage() {
 
                     <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
                       {reviewDecision === "approved"
-                        ? "Once confirmed, this booking will be permanently marked as Cancelled."
-                        : "The booking will return to its previous Pending or Confirmed status."}
+                        ? "The booking will move to Cancellation Approved. The original requester must complete the final cancellation."
+                        : "The booking will return to its previous Pending or Confirmed status, if it remains eligible."}
                     </p>
                   </div>
                 </div>
@@ -938,7 +1258,7 @@ function AdminBookingManagementPage() {
               <div>
                 <p className="text-sm font-semibold">Cancellation Reason</p>
                 <div className="mt-2 rounded-xl bg-[var(--surface-secondary)] p-3 text-sm text-[var(--muted)]">
-                  {selectedBooking.cancellationRequest?.reason || "N/A"}
+                  {reviewBooking.cancellationRequest?.reason || "N/A"}
                 </div>
               </div>
 
@@ -956,11 +1276,17 @@ function AdminBookingManagementPage() {
                 <textarea
                   id="admin-review-note"
                   rows={4}
+                  maxLength={MAX_REVIEW_NOTE_LENGTH}
                   value={reviewNote}
+                  disabled={isSubmitting}
                   onChange={(event) => setReviewNote(event.target.value)}
                   placeholder="Write a note for this decision..."
-                  className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 text-sm outline-none transition focus:border-[var(--accent)]"
+                  className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 text-sm outline-none transition focus:border-[var(--accent)] disabled:opacity-60"
                 />
+
+                <p className="mt-1 text-right text-xs text-[var(--muted)]">
+                  {reviewNote.length}/{MAX_REVIEW_NOTE_LENGTH}
+                </p>
               </div>
             </div>
 
@@ -968,7 +1294,8 @@ function AdminBookingManagementPage() {
               <button
                 type="button"
                 onClick={closeReviewModal}
-                className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold transition hover:bg-[var(--surface-secondary)]"
+                disabled={isSubmitting}
+                className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold transition hover:bg-[var(--surface-secondary)] disabled:opacity-50"
               >
                 Go Back
               </button>
@@ -976,19 +1303,25 @@ function AdminBookingManagementPage() {
               <button
                 type="button"
                 onClick={handleReview}
-                className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white transition ${
+                disabled={isSubmitting}
+                className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
                   reviewDecision === "approved"
                     ? "bg-emerald-500 hover:bg-emerald-600"
                     : "bg-red-500 hover:bg-red-600"
                 }`}
               >
-                {reviewDecision === "approved" ? (
+                {isSubmitting ? (
+                  <LoaderCircle size={17} className="animate-spin" />
+                ) : reviewDecision === "approved" ? (
                   <CheckCircle2 size={17} />
                 ) : (
                   <XCircle size={17} />
                 )}
-                Confirm{" "}
-                {reviewDecision === "approved" ? "Cancellation" : "Rejection"}
+                {isSubmitting
+                  ? "Processing..."
+                  : reviewDecision === "approved"
+                    ? "Approve Request"
+                    : "Confirm Rejection"}
               </button>
             </div>
           </div>
@@ -996,14 +1329,20 @@ function AdminBookingManagementPage() {
       )}
 
       {/* Approve / Cancel / Reactivate Confirmation Modal */}
-      {confirmationTarget && confirmationAction && (
+      {confirmationBooking && confirmationAction && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm"
-          onClick={closeConfirmation}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeConfirmation();
+          }}
         >
           <div
-            className="my-auto w-full max-w-md overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
+            ref={modalPanelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="booking-confirmation-title"
+            tabIndex={-1}
+            className="my-auto w-full max-w-md overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl outline-none"
           >
             <div
               className={`relative overflow-hidden px-6 pb-6 pt-7 ${
@@ -1017,7 +1356,8 @@ function AdminBookingManagementPage() {
               <button
                 type="button"
                 onClick={closeConfirmation}
-                className="absolute right-4 top-4 rounded-xl p-2 text-[var(--muted)] transition hover:bg-[var(--surface-secondary)]"
+                disabled={isSubmitting}
+                className="absolute right-4 top-4 rounded-xl p-2 text-[var(--muted)] transition hover:bg-[var(--surface-secondary)] disabled:opacity-50"
                 aria-label="Close confirmation"
               >
                 <X size={19} />
@@ -1045,7 +1385,7 @@ function AdminBookingManagementPage() {
                 Admin Confirmation
               </p>
 
-              <h2 className="text-xl font-bold">
+              <h2 id="booking-confirmation-title" className="text-xl font-bold">
                 {confirmationAction === "approve"
                   ? "Approve this booking?"
                   : confirmationAction === "reactivate"
@@ -1055,10 +1395,10 @@ function AdminBookingManagementPage() {
 
               <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
                 {confirmationAction === "approve"
-                  ? "Please review the booking information before confirming. The booking status will change to Confirmed."
+                  ? "The booking status will change to Confirmed after approval."
                   : confirmationAction === "reactivate"
-                    ? "This cancelled booking will return to Pending status. A fresh 24-hour expiry period will start, and the customer or seller can request cancellation again."
-                    : "This will directly cancel this pending booking. The customer and seller will no longer be able to proceed with it."}
+                    ? "This cancelled booking will return to Pending. A fresh 24-hour expiry period will start, subject to current inventory and slot availability."
+                    : "This action directly cancels this pending booking. Confirmed bookings must follow the cancellation request workflow."}
               </p>
             </div>
 
@@ -1070,37 +1410,36 @@ function AdminBookingManagementPage() {
                       Booking Reference
                     </p>
                     <p className="mt-1 font-mono text-sm font-bold">
-                      {confirmationTarget.reference}
+                      {confirmationBooking.reference}
                     </p>
                   </div>
-
                   <span
                     className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${getStatusStyle(
-                      confirmationTarget.status,
+                      confirmationBooking.status,
                     )}`}
                   >
-                    {getStatusLabel(confirmationTarget.status)}
+                    {getStatusLabel(confirmationBooking.status)}
                   </span>
                 </div>
 
                 <div className="my-3 border-t border-[var(--border)]" />
 
-                <p className="font-semibold">{confirmationTarget.carTitle}</p>
+                <p className="font-semibold">{confirmationBooking.carTitle}</p>
                 <p className="mt-1 text-xs text-[var(--muted)]">
-                  {confirmationTarget.variant}
+                  {confirmationBooking.variant}
                 </p>
 
                 <div className="mt-3 flex items-center justify-between text-sm">
                   <span className="text-[var(--muted)]">Customer</span>
                   <span className="font-medium">
-                    {confirmationTarget.customerName}
+                    {confirmationBooking.customerName}
                   </span>
                 </div>
 
                 <div className="mt-2 flex items-center justify-between text-sm">
                   <span className="text-[var(--muted)]">Booking Amount</span>
                   <span className="font-bold text-[var(--accent)]">
-                    {formatPrice(confirmationTarget.price)}
+                    {formatPrice(confirmationBooking.price)}
                   </span>
                 </div>
               </div>
@@ -1109,7 +1448,8 @@ function AdminBookingManagementPage() {
                 <button
                   type="button"
                   onClick={closeConfirmation}
-                  className="flex-1 rounded-xl border border-[var(--border)] px-4 py-3 text-sm font-semibold transition hover:bg-[var(--surface-secondary)]"
+                  disabled={isSubmitting}
+                  className="flex-1 rounded-xl border border-[var(--border)] px-4 py-3 text-sm font-semibold transition hover:bg-[var(--surface-secondary)] disabled:opacity-50"
                 >
                   Go Back
                 </button>
@@ -1117,7 +1457,8 @@ function AdminBookingManagementPage() {
                 <button
                   type="button"
                   onClick={handleConfirmation}
-                  className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white transition ${
+                  disabled={isSubmitting}
+                  className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
                     confirmationAction === "approve"
                       ? "bg-emerald-500 hover:bg-emerald-600"
                       : confirmationAction === "reactivate"
@@ -1125,7 +1466,9 @@ function AdminBookingManagementPage() {
                         : "bg-red-500 hover:bg-red-600"
                   }`}
                 >
-                  {confirmationAction === "approve" ? (
+                  {isSubmitting ? (
+                    <LoaderCircle size={17} className="animate-spin" />
+                  ) : confirmationAction === "approve" ? (
                     <CheckCircle2 size={17} />
                   ) : confirmationAction === "reactivate" ? (
                     <RotateCcw size={17} />
@@ -1133,17 +1476,19 @@ function AdminBookingManagementPage() {
                     <Ban size={17} />
                   )}
 
-                  {confirmationAction === "approve"
-                    ? "Yes, Approve"
-                    : confirmationAction === "reactivate"
-                      ? "Yes, Re-activate"
-                      : "Yes, Cancel"}
+                  {isSubmitting
+                    ? "Processing..."
+                    : confirmationAction === "approve"
+                      ? "Yes, Approve"
+                      : confirmationAction === "reactivate"
+                        ? "Yes, Re-activate"
+                        : "Yes, Cancel"}
                 </button>
               </div>
 
               <p className="flex items-center justify-center gap-1.5 text-[10px] text-[var(--muted)]">
                 <Sparkles size={12} />
-                This action will update the booking status immediately.
+                The latest booking status is checked before this action.
               </p>
             </div>
           </div>

@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   CarFront,
+  Bike,
   Menu,
   X,
   Heart,
@@ -23,6 +24,8 @@ import {
   Phone,
   Languages,
   Tag,
+  Check,
+  Compass,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -77,22 +80,43 @@ const navItems: NavItem[] = [
     ],
   },
   {
-    name: "Dealers",
-    translationKey: "nav.dealers",
-    path: "/dealers",
-    icon: Store,
+    name: "Motorcycles",
+    translationKey: "nav.motorcycles",
+    icon: Bike,
+    children: [
+      {
+        name: "New Motorcycles",
+        translationKey: "nav.newMotorcycles",
+        path: "/new-motorcycles",
+      },
+      {
+        name: "Used Motorcycles",
+        translationKey: "nav.usedMotorcycles",
+        path: "/motorcycles",
+      },
+    ],
   },
   {
-    name: "Showrooms & Shops",
-    translationKey: "nav.showroomsShops",
-    path: "/showrooms",
-    icon: Building2,
-  },
-  {
-    name: "Promotions",
-    translationKey: "nav.promotions",
-    path: "/promotions",
-    icon: Tag,
+    name: "More",
+    translationKey: "nav.more",
+    icon: Compass,
+    children: [
+      {
+        name: "Dealers",
+        translationKey: "nav.dealers",
+        path: "/dealers",
+      },
+      {
+        name: "Showrooms & Shops",
+        translationKey: "nav.showroomsShops",
+        path: "/showrooms",
+      },
+      {
+        name: "Promotions",
+        translationKey: "nav.promotions",
+        path: "/promotions",
+      },
+    ],
   },
   {
     name: "Compare",
@@ -112,64 +136,24 @@ const dropdownVariants = {
   hidden: {
     opacity: 0,
     y: -8,
-    scale: 0.97,
+    scale: 0.98,
   },
   visible: {
     opacity: 1,
     y: 0,
     scale: 1,
     transition: {
-      duration: 0.18,
+      duration: 0.16,
       ease: "easeOut" as const,
     },
   },
   exit: {
     opacity: 0,
     y: -6,
-    scale: 0.97,
+    scale: 0.98,
     transition: {
-      duration: 0.14,
+      duration: 0.12,
       ease: "easeIn" as const,
-    },
-  },
-};
-
-const mobileMenuVariants = {
-  hidden: {
-    opacity: 0,
-    height: 0,
-    y: -10,
-  },
-  visible: {
-    opacity: 1,
-    height: "auto",
-    y: 0,
-    transition: {
-      height: {
-        duration: 0.3,
-        ease: "easeOut" as const,
-      },
-      opacity: {
-        duration: 0.22,
-        delay: 0.05,
-      },
-      y: {
-        duration: 0.25,
-      },
-    },
-  },
-  exit: {
-    opacity: 0,
-    height: 0,
-    y: -8,
-    transition: {
-      height: {
-        duration: 0.24,
-        ease: "easeIn" as const,
-      },
-      opacity: {
-        duration: 0.12,
-      },
     },
   },
 };
@@ -179,7 +163,7 @@ function Navbar() {
   const isBangla = language === "bn";
   const shouldReduceMotion = useReducedMotion();
 
-  const [isOpen, setIsOpen] = useState(false);
+  const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [openDesktopDropdown, setOpenDesktopDropdown] = useState<string | null>(
@@ -215,7 +199,7 @@ function Navbar() {
   const newCars = useNewCarStore((state) => state.cars);
   const usedCars = useUsedCarStore((state) => state.cars);
 
-  // Validate active customer account
+  // Validate customer account
   const currentCustomerId = useMemo(() => {
     if (!isCustomerAuthenticated || !currentCustomer) {
       return null;
@@ -226,10 +210,8 @@ function Navbar() {
     return customer?.accountStatus === "active" ? currentCustomer.id : null;
   }, [isCustomerAuthenticated, currentCustomer, customers]);
 
-  // Validate active dealer session
   const isDealer = Boolean(currentDealer && isDealerAuthenticated);
 
-  // Dealer session takes priority if both sessions exist
   const isCustomer = Boolean(
     !isDealer &&
     currentCustomer &&
@@ -239,7 +221,6 @@ function Navbar() {
 
   const isLoggedIn = isDealer || isCustomer;
 
-  // Dealer category
   const isRegisteredShowroom =
     currentDealer?.registrationCategory === "registered-showroom";
 
@@ -249,9 +230,7 @@ function Navbar() {
 
   // Wishlist count
   const wishlistCount = useMemo(() => {
-    if (!currentCustomerId) {
-      return 0;
-    }
+    if (!currentCustomerId) return 0;
 
     return wishlistItems.filter((item) => {
       if ((item.customerId ?? null) !== currentCustomerId) {
@@ -259,19 +238,16 @@ function Navbar() {
       }
 
       if (item.type === "new") {
-        const car = newCars.find((car) => car.id === item.carId);
+        const car = newCars.find((itemCar) => itemCar.id === item.carId);
 
         if (!car) return false;
 
-        const isActiveListing =
-          !car.listingStatus || car.listingStatus === "active";
+        const active = !car.listingStatus || car.listingStatus === "active";
 
-        const hasStock = Number.isInteger(car.stock) && car.stock > 0;
-
-        return isActiveListing && hasStock;
+        return active && Number.isInteger(car.stock) && car.stock > 0;
       }
 
-      const car = usedCars.find((car) => car.id === item.carId);
+      const car = usedCars.find((itemCar) => itemCar.id === item.carId);
 
       return Boolean(car && car.status === "available");
     }).length;
@@ -279,33 +255,50 @@ function Navbar() {
 
   const currentPath = location.pathname;
 
-  const isDealerRoute =
-    currentPath === "/dealers" || currentPath.startsWith("/dealers/");
-
-  const isShowroomRoute =
-    currentPath === "/showrooms" || currentPath.startsWith("/showrooms/");
-
   const isCarsRoute =
     currentPath === "/new-cars" ||
     currentPath.startsWith("/new-cars/") ||
     currentPath === "/cars" ||
     currentPath.startsWith("/cars/");
 
-  // Close all navigation menus
+  const isMotorcyclesRoute =
+    currentPath === "/new-motorcycles" ||
+    currentPath.startsWith("/new-motorcycles/") ||
+    currentPath === "/motorcycles" ||
+    currentPath.startsWith("/motorcycles/");
+
+  const isDealersRoute =
+    currentPath === "/dealers" || currentPath.startsWith("/dealers/");
+
+  const isShowroomsRoute =
+    currentPath === "/showrooms" || currentPath.startsWith("/showrooms/");
+
+  const isPromotionsRoute =
+    currentPath === "/promotions" || currentPath.startsWith("/promotions/");
+
+  const isCompareRoute =
+    currentPath === "/compare" || currentPath.startsWith("/compare/");
+
+  const isContactRoute =
+    currentPath === "/contact" || currentPath.startsWith("/contact/");
+
+  const isMoreRoute = isDealersRoute || isShowroomsRoute || isPromotionsRoute;
+
+  // Close menus
   const closeMenu = () => {
-    setIsOpen(false);
+    setIsMobileOpen(false);
     setIsProfileOpen(false);
     setIsLoginOpen(false);
     setOpenDesktopDropdown(null);
+    setOpenMobileDropdown(null);
   };
 
   useEffect(() => {
     closeMenu();
-    setOpenMobileDropdown(null);
   }, [location.pathname]);
 
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleOutsideClick = (event: MouseEvent) => {
       if (
         navbarRef.current &&
         !navbarRef.current.contains(event.target as Node)
@@ -320,14 +313,47 @@ function Navbar() {
       }
     };
 
-    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("mousedown", handleOutsideClick);
     document.addEventListener("keydown", handleEscape);
 
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("mousedown", handleOutsideClick);
       document.removeEventListener("keydown", handleEscape);
     };
   }, []);
+
+  const translated = (key: string) => {
+    const customTranslations: Record<string, { en: string; bn: string }> = {
+      "nav.motorcycles": {
+        en: "Motorcycles",
+        bn: "মোটরসাইকেল",
+      },
+      "nav.newMotorcycles": {
+        en: "New Motorcycles",
+        bn: "নতুন মোটরসাইকেল",
+      },
+      "nav.usedMotorcycles": {
+        en: "Used Motorcycles",
+        bn: "ব্যবহৃত মোটরসাইকেল",
+      },
+      "nav.more": {
+        en: "More",
+        bn: "আরও",
+      },
+      "nav.promotions": {
+        en: "Promotions",
+        bn: "প্রমোশন",
+      },
+    };
+
+    const custom = customTranslations[key];
+
+    if (custom) {
+      return isBangla ? custom.bn : custom.en;
+    }
+
+    return t(key as Parameters<typeof t>[0]);
+  };
 
   const handleLanguageChange = (nextLanguage: Language) => {
     setLanguage(nextLanguage);
@@ -339,7 +365,7 @@ function Navbar() {
     navigate(accountType === "customer" ? "/customer/login" : "/dealer/login");
   };
 
-  // Role-based vehicle listing navigation
+  // Car selling action
   const handleSellYourCar = () => {
     closeMenu();
 
@@ -376,29 +402,19 @@ function Navbar() {
   };
 
   const isItemActive = (item: NavItem) => {
-    if (item.name === "Dealers") return isDealerRoute;
-    if (item.name === "Showrooms & Shops") return isShowroomRoute;
     if (item.name === "Cars") return isCarsRoute;
+    if (item.name === "Motorcycles") return isMotorcyclesRoute;
+    if (item.name === "More") return isMoreRoute;
 
-    if (item.path === "/") {
-      return currentPath === "/";
-    }
+    if (item.path === "/") return currentPath === "/";
 
-    if (item.path) {
-      return (
-        currentPath === item.path || currentPath.startsWith(`${item.path}/`)
-      );
-    }
+    if (item.path === "/compare") return isCompareRoute;
+    if (item.path === "/contact") return isContactRoute;
 
-    return false;
-  };
-
-  const translated = (key: string) => {
-    if (key === "nav.promotions") {
-      return isBangla ? "প্রমোশন" : "Promotions";
-    }
-
-    return t(key as Parameters<typeof t>[0]);
+    return Boolean(
+      item.path &&
+      (currentPath === item.path || currentPath.startsWith(`${item.path}/`)),
+    );
   };
 
   const animationProps = shouldReduceMotion
@@ -409,53 +425,116 @@ function Navbar() {
       }
     : {};
 
-  // Language Switcher
-  const LanguageSwitcher = ({ mobile = false }: { mobile?: boolean }) => (
-    <div
-      className={`flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 ${
-        mobile ? "w-full justify-between" : "shrink-0"
-      }`}
-      aria-label={isBangla ? "ভাষা নির্বাচন" : "Language selection"}
-    >
-      <span className="flex shrink-0 items-center gap-1.5 px-1.5 text-[var(--muted)]">
-        <Languages size={17} />
+  // Language switcher
 
-        {mobile && (
-          <span className="text-sm font-medium">
-            {isBangla ? "ভাষা" : "Language"}
+  const LanguageSwitcher = ({ mobile = false }: { mobile?: boolean }) => {
+    const [isLanguageOpen, setIsLanguageOpen] = useState(false);
+    const languageRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+      const handleOutsideClick = (event: MouseEvent) => {
+        if (
+          languageRef.current &&
+          !languageRef.current.contains(event.target as Node)
+        ) {
+          setIsLanguageOpen(false);
+        }
+      };
+
+      const handleEscape = (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
+          setIsLanguageOpen(false);
+        }
+      };
+
+      document.addEventListener("mousedown", handleOutsideClick);
+      document.addEventListener("keydown", handleEscape);
+
+      return () => {
+        document.removeEventListener("mousedown", handleOutsideClick);
+        document.removeEventListener("keydown", handleEscape);
+      };
+    }, []);
+
+    return (
+      <div
+        ref={languageRef}
+        className={`relative ${mobile ? "w-full" : "shrink-0"}`}
+      >
+        <button
+          type="button"
+          onClick={() => setIsLanguageOpen((previous) => !previous)}
+          aria-expanded={isLanguageOpen}
+          aria-haspopup="true"
+          aria-label={isBangla ? "ভাষা নির্বাচন" : "Select language"}
+          className={`flex h-10 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)]/50 hover:bg-[var(--surface-secondary)] ${
+            mobile ? "w-full justify-between" : ""
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Languages size={17} />
+            {language === "bn" ? "বাংলা" : "English"}
           </span>
-        )}
-      </span>
 
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          onClick={() => handleLanguageChange("en")}
-          aria-pressed={language === "en"}
-          className={`rounded-lg px-3 py-2 text-xs font-bold transition-all duration-200 ${
-            language === "en"
-              ? "bg-[var(--accent)] text-[var(--accent-foreground)] shadow-sm"
-              : "text-[var(--muted)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text)]"
-          }`}
-        >
-          {mobile ? "EN" : "English"}
+          <ChevronDown
+            size={15}
+            className={`transition-transform ${
+              isLanguageOpen ? "rotate-180" : ""
+            }`}
+          />
         </button>
 
-        <button
-          type="button"
-          onClick={() => handleLanguageChange("bn")}
-          aria-pressed={language === "bn"}
-          className={`rounded-lg px-3 py-2 text-xs font-bold transition-all duration-200 ${
-            language === "bn"
-              ? "bg-[var(--accent)] text-[var(--accent-foreground)] shadow-sm"
-              : "text-[var(--muted)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text)]"
-          }`}
-        >
-          বাংলা
-        </button>
+        <AnimatePresence>
+          {isLanguageOpen && (
+            <motion.div
+              {...animationProps}
+              variants={dropdownVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              className={`absolute top-full z-[80] mt-2 w-44 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl ${
+                mobile ? "left-0" : "right-0"
+              }`}
+            >
+              <p className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                {isBangla ? "ভাষা নির্বাচন" : "Choose Language"}
+              </p>
+
+              {(
+                [
+                  { value: "en", label: "English" },
+                  { value: "bn", label: "বাংলা" },
+                ] as const
+              ).map((item) => {
+                const active = language === item.value;
+
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => {
+                      handleLanguageChange(item.value);
+                      setIsLanguageOpen(false);
+                    }}
+                    aria-pressed={active}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+                      active
+                        ? "bg-[var(--accent)]/10 text-[var(--accent)]"
+                        : "text-[var(--text)] hover:bg-[var(--surface-secondary)]"
+                    }`}
+                  >
+                    {item.label}
+
+                    {active && <Check size={16} />}
+                  </button>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
-    </div>
-  );
+    );
+  };
 
   // Wishlist
   const WishlistLink = ({ mobile = false }: { mobile?: boolean }) => (
@@ -464,44 +543,28 @@ function Navbar() {
       onClick={closeMenu}
       aria-label={isBangla ? "পছন্দের তালিকা" : "Wishlist"}
       className={({ isActive }) =>
-        `relative flex items-center gap-2 rounded-xl text-sm font-semibold transition-all duration-200 ${
+        `relative flex items-center gap-2 rounded-xl text-sm font-semibold transition ${
           isActive
             ? "text-[var(--accent)]"
             : "text-[var(--muted)] hover:text-[var(--text)]"
-        } ${
-          mobile
-            ? "w-fit px-1 py-2"
-            : "shrink-0 px-2 py-2 hover:bg-[var(--surface-secondary)]"
-        }`
+        } ${mobile ? "w-fit px-2 py-2" : "shrink-0 px-2 py-2"}`
       }
     >
       <span className="relative">
-        <Heart
-          size={19}
-          strokeWidth={1.9}
-          fill={wishlistCount > 0 ? "currentColor" : "none"}
-        />
+        <Heart size={19} fill={wishlistCount > 0 ? "currentColor" : "none"} />
 
-        <AnimatePresence>
-          {wishlistCount > 0 && (
-            <motion.span
-              key={wishlistCount}
-              initial={shouldReduceMotion ? false : { scale: 0.5, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.5, opacity: 0 }}
-              className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white"
-            >
-              {wishlistCount > 99 ? "99+" : wishlistCount}
-            </motion.span>
-          )}
-        </AnimatePresence>
+        {wishlistCount > 0 && (
+          <span className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
+            {wishlistCount > 99 ? "99+" : wishlistCount}
+          </span>
+        )}
       </span>
 
       <span>{translated("nav.wishlist")}</span>
     </NavLink>
   );
 
-  // Login Dropdown
+  // Login dropdown
   const LoginMenu = ({ mobile = false }: { mobile?: boolean }) => (
     <div className={`relative ${mobile ? "w-full" : "shrink-0"}`}>
       <button
@@ -512,7 +575,7 @@ function Navbar() {
         }}
         aria-expanded={isLoginOpen}
         aria-haspopup="true"
-        className={`flex items-center gap-2 rounded-xl text-sm font-semibold text-[var(--text)] transition-all hover:bg-[var(--surface-secondary)] hover:text-[var(--accent)] ${
+        className={`flex items-center gap-2 rounded-xl text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)] ${
           mobile
             ? "w-full justify-between border border-[var(--border)] p-3.5"
             : "whitespace-nowrap px-3 py-2.5"
@@ -525,9 +588,7 @@ function Navbar() {
 
         <ChevronDown
           size={16}
-          className={`transition-transform duration-200 ${
-            isLoginOpen ? "rotate-180" : ""
-          }`}
+          className={`transition-transform ${isLoginOpen ? "rotate-180" : ""}`}
         />
       </button>
 
@@ -539,7 +600,7 @@ function Navbar() {
             initial="hidden"
             animate="visible"
             exit="exit"
-            className={`z-[60] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl ${
+            className={`z-[70] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl ${
               mobile
                 ? "relative mt-2 w-full"
                 : "absolute right-0 top-full mt-3 w-72"
@@ -560,9 +621,9 @@ function Navbar() {
             <button
               type="button"
               onClick={() => handleLogin("customer")}
-              className="group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-[var(--surface-secondary)]"
+              className="group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-[var(--surface-secondary)]"
             >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-500 transition group-hover:bg-blue-500 group-hover:text-white">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-500">
                 <UserRound size={21} />
               </span>
 
@@ -570,26 +631,22 @@ function Navbar() {
                 <span className="block text-sm font-semibold text-[var(--text)]">
                   {isBangla ? "কাস্টমার লগইন" : "Customer Login"}
                 </span>
-
                 <span className="mt-0.5 block text-xs text-[var(--muted)]">
                   {isBangla
                     ? "গাড়ি খুঁজুন এবং বুক করুন"
-                    : "Explore and book your favorite vehicles"}
+                    : "Explore and book vehicles"}
                 </span>
               </span>
 
-              <ArrowUpRight
-                size={16}
-                className="shrink-0 text-[var(--muted)] transition group-hover:text-[var(--accent)]"
-              />
+              <ArrowUpRight size={16} />
             </button>
 
             <button
               type="button"
               onClick={() => handleLogin("dealer")}
-              className="group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-[var(--surface-secondary)]"
+              className="group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-[var(--surface-secondary)]"
             >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-purple-500/10 text-purple-500 transition group-hover:bg-purple-500 group-hover:text-white">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-purple-500/10 text-purple-500">
                 <Store size={21} />
               </span>
 
@@ -597,18 +654,14 @@ function Navbar() {
                 <span className="block text-sm font-semibold text-[var(--text)]">
                   {isBangla ? "ডিলার / শোরুম" : "Dealer / Showroom"}
                 </span>
-
                 <span className="mt-0.5 block text-xs text-[var(--muted)]">
                   {isBangla
                     ? "আপনার ব্যবসা পরিচালনা করুন"
-                    : "Manage your dealership"}
+                    : "Manage your business"}
                 </span>
               </span>
 
-              <ArrowUpRight
-                size={16}
-                className="shrink-0 text-[var(--muted)] transition group-hover:text-[var(--accent)]"
-              />
+              <ArrowUpRight size={16} />
             </button>
           </motion.div>
         )}
@@ -616,7 +669,7 @@ function Navbar() {
     </div>
   );
 
-  // Profile Dropdown
+  // Profile dropdown
   const ProfileMenu = ({ mobile = false }: { mobile?: boolean }) => {
     const profileName = isDealer
       ? currentDealer?.businessName
@@ -637,23 +690,19 @@ function Navbar() {
           aria-label={isBangla ? "প্রোফাইল মেনু" : "Profile menu"}
           aria-expanded={isProfileOpen}
           aria-haspopup="true"
-          className={`flex items-center gap-2 rounded-xl border border-[var(--border)] p-2 text-[var(--text)] transition-all hover:border-[var(--accent)]/50 hover:bg-[var(--surface-secondary)] ${
-            mobile ? "w-full justify-between p-3" : "max-w-56"
+          className={`flex items-center gap-2 rounded-xl border border-[var(--border)] p-2 text-[var(--text)] transition hover:border-[var(--accent)]/50 hover:bg-[var(--surface-secondary)] ${
+            mobile ? "w-full justify-between p-3" : "max-w-48"
           }`}
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-foreground)]">
-              {isDealer ? <Store size={19} /> : <UserRound size={19} />}
-            </span>
-
-            <span className="truncate text-sm font-semibold">
-              {profileName || translated("nav.myAccount")}
+          <span className="flex items-center gap-2">
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-foreground)]">
+              {isDealer ? <Store size={20} /> : <UserRound size={20} />}
             </span>
           </span>
 
           <ChevronDown
             size={16}
-            className={`shrink-0 transition-transform duration-200 ${
+            className={`shrink-0 transition-transform ${
               isProfileOpen ? "rotate-180" : ""
             }`}
           />
@@ -667,7 +716,7 @@ function Navbar() {
               initial="hidden"
               animate="visible"
               exit="exit"
-              className={`z-[60] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl ${
+              className={`z-[70] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl ${
                 mobile
                   ? "relative mt-2 w-full"
                   : "absolute right-0 top-full mt-3 w-64"
@@ -712,6 +761,34 @@ function Navbar() {
                     >
                       <ClipboardList size={18} />
                       {isBangla ? "আমার বুকিং" : "My Bookings"}
+                    </NavLink>
+
+                    <NavLink
+                      to="/account/my-listings"
+                      onClick={closeMenu}
+                      className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+                    >
+                      <CarFront size={18} />
+                      {isBangla ? "আমার গাড়ির লিস্টিং" : "My Car Listings"}
+                    </NavLink>
+
+                    <NavLink
+                      to="/account/my-motorcycle-listings"
+                      onClick={closeMenu}
+                      className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+                    >
+                      <Bike size={18} />
+                      {isBangla
+                        ? "আমার মোটরসাইকেল লিস্টিং"
+                        : "My Motorcycle Listings"}
+                    </NavLink>
+                    <NavLink
+                      to="/account?tab=test-drives"
+                      onClick={closeMenu}
+                      className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
+                    >
+                      <ClipboardList size={18} />
+                      {isBangla ? "আমার টেস্ট ড্রাইভ" : "My Test Drives"}
                     </NavLink>
                   </>
                 )}
@@ -762,7 +839,7 @@ function Navbar() {
                   className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
                 >
                   <GitCompareArrows size={18} />
-                  {isBangla ? "গাড়ি তুলনা করুন" : "Compare Cars"}
+                  {isBangla ? "তুলনা করুন" : "Compare"}
                 </NavLink>
               </div>
 
@@ -783,7 +860,7 @@ function Navbar() {
     );
   };
 
-  // Desktop Navigation Item
+  // Desktop navigation item
   const DesktopNavItem = ({ item }: { item: NavItem }) => {
     const active = isItemActive(item);
     const hasChildren = Boolean(item.children?.length);
@@ -795,14 +872,16 @@ function Navbar() {
         <div className="relative shrink-0">
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
               setOpenDesktopDropdown((previous) =>
                 previous === item.name ? null : item.name,
-              )
-            }
+              );
+              setIsProfileOpen(false);
+              setIsLoginOpen(false);
+            }}
             aria-expanded={isDropdownOpen}
             aria-haspopup="true"
-            className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-3 text-sm font-semibold transition-colors ${
+            className={`relative flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-3 text-[13px] font-semibold transition-colors ${
               active
                 ? "text-[var(--accent)]"
                 : "text-[var(--muted)] hover:text-[var(--text)]"
@@ -812,13 +891,13 @@ function Navbar() {
 
             <ChevronDown
               size={14}
-              className={`transition-transform duration-200 ${
+              className={`transition-transform ${
                 isDropdownOpen ? "rotate-180" : ""
               }`}
             />
 
             <span
-              className={`absolute bottom-1 left-2 right-2 h-0.5 rounded-full bg-[var(--accent)] transition-transform duration-300 ${
+              className={`absolute bottom-1 left-2.5 right-2.5 h-0.5 rounded-full bg-[var(--accent)] transition-transform ${
                 active ? "scale-x-100" : "scale-x-0"
               }`}
             />
@@ -832,7 +911,7 @@ function Navbar() {
                 initial="hidden"
                 animate="visible"
                 exit="exit"
-                className="absolute left-0 top-full z-[60] mt-2 w-56 origin-top-left rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl"
+                className="absolute left-0 top-full z-[70] mt-2 w-60 origin-top-left rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-2xl"
               >
                 {item.children?.map((child) => (
                   <NavLink
@@ -864,7 +943,7 @@ function Navbar() {
         end={item.path === "/"}
         onClick={closeMenu}
         className={() =>
-          `relative flex shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-3 text-sm font-semibold transition-colors ${
+          `relative flex shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-3 text-[13px] font-semibold transition-colors ${
             active
               ? "text-[var(--accent)]"
               : "text-[var(--muted)] hover:text-[var(--text)]"
@@ -874,7 +953,7 @@ function Navbar() {
         {translated(item.translationKey)}
 
         <span
-          className={`absolute bottom-1 left-2 right-2 h-0.5 rounded-full bg-[var(--accent)] transition-transform duration-300 ${
+          className={`absolute bottom-1 left-2.5 right-2.5 h-0.5 rounded-full bg-[var(--accent)] transition-transform ${
             active ? "scale-x-100" : "scale-x-0"
           }`}
         />
@@ -885,10 +964,10 @@ function Navbar() {
   return (
     <header
       ref={navbarRef}
-      className="sticky top-0 z-50 w-full border-b border-[var(--border)] bg-[var(--background)]/90 shadow-sm backdrop-blur-2xl"
+      className="sticky top-0 z-50 w-full border-b border-[var(--border)] bg-[var(--background)]/95 shadow-sm backdrop-blur-2xl"
     >
       <nav
-        className="mx-auto flex w-full max-w-[1920px] items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-5 lg:px-6 2xl:gap-4 2xl:px-8"
+        className="mx-auto flex min-h-[68px] w-full max-w-[1920px] items-center justify-between gap-3 px-3 py-2 sm:px-5 lg:px-6 2xl:px-8"
         aria-label={isBangla ? "প্রধান নেভিগেশন" : "Main navigation"}
       >
         {/* Logo */}
@@ -900,14 +979,9 @@ function Navbar() {
         >
           <motion.div
             whileHover={
-              shouldReduceMotion
-                ? undefined
-                : {
-                    rotate: -5,
-                    scale: 1.06,
-                  }
+              shouldReduceMotion ? undefined : { rotate: -5, scale: 1.05 }
             }
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] shadow-sm sm:h-11 sm:w-11 sm:rounded-2xl"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] shadow-sm sm:h-11 sm:w-11"
           >
             <CarFront size={24} strokeWidth={2.5} />
           </motion.div>
@@ -917,20 +991,22 @@ function Navbar() {
           </span>
         </Link>
 
-        {/* Desktop Navigation */}
-        <div className="hidden min-w-0 flex-1 items-center justify-center gap-1.5 2xl:flex 2xl:gap-2">
+        {/* Desktop navigation */}
+        <div className="hidden min-w-0 flex-1 items-center justify-center gap-0 xl:flex 2xl:gap-1">
           {navItems.map((item) => (
             <DesktopNavItem key={item.name} item={item} />
           ))}
         </div>
 
-        {/* Desktop Actions */}
-        <div className="hidden shrink-0 items-center gap-2 2xl:flex">
+        {/* Desktop actions */}
+        <div className="hidden shrink-0 items-center gap-1.5 xl:flex 2xl:gap-2">
           <WishlistLink />
 
-          <div className="mx-1 h-7 w-px bg-[var(--border)]" />
+          <div className="mx-1 h-7 w-px shrink-0 bg-[var(--border)]" />
 
-          <LanguageSwitcher />
+          <div className="hidden 2xl:block">
+            <LanguageSwitcher />
+          </div>
 
           <ThemeToggle />
 
@@ -939,36 +1015,28 @@ function Navbar() {
           <motion.button
             type="button"
             onClick={handleSellYourCar}
-            whileHover={
-              shouldReduceMotion
-                ? undefined
-                : {
-                    y: -2,
-                  }
-            }
-            whileTap={
-              shouldReduceMotion
-                ? undefined
-                : {
-                    scale: 0.97,
-                  }
-            }
-            className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[var(--accent-foreground)] shadow-sm transition-shadow hover:shadow-lg hover:shadow-[var(--accent)]/20"
+            whileHover={shouldReduceMotion ? undefined : { y: -2 }}
+            whileTap={shouldReduceMotion ? undefined : { scale: 0.97 }}
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[var(--accent)] px-3 py-3 text-sm font-bold text-[var(--accent-foreground)] shadow-sm transition-shadow hover:shadow-lg hover:shadow-[var(--accent)]/20 2xl:px-4"
           >
             <PlusCircle size={17} />
 
-            {isBangla
-              ? isDealer
-                ? "নতুন গাড়ি যোগ করুন"
-                : "গাড়ি বিক্রি করুন"
-              : isDealer
-                ? "Add New Car"
-                : "Sell Vehicle"}
+            <span className="hidden 2xl:inline">
+              {isBangla
+                ? isDealer
+                  ? "নতুন গাড়ি যোগ করুন"
+                  : "গাড়ি বিক্রি করুন"
+                : isDealer
+                  ? "Add New Car"
+                  : "Sell Vehicle"}
+            </span>
+
+            <span className="2xl:hidden">{isBangla ? "বিক্রি" : "Sell"}</span>
           </motion.button>
         </div>
 
-        {/* Tablet / Mobile Actions */}
-        <div className="flex shrink-0 items-center gap-2 2xl:hidden">
+        {/* Tablet and mobile actions */}
+        <div className="flex shrink-0 items-center gap-2 xl:hidden">
           <div className="hidden sm:block">
             <LanguageSwitcher />
           </div>
@@ -976,14 +1044,14 @@ function Navbar() {
           <button
             type="button"
             onClick={() => {
-              setIsOpen((previous) => !previous);
+              setIsMobileOpen((previous) => !previous);
               setIsLoginOpen(false);
               setIsProfileOpen(false);
               setOpenDesktopDropdown(null);
             }}
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] transition-all duration-200 hover:border-[var(--accent)]/50 hover:bg-[var(--surface-secondary)] active:scale-95"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] transition hover:border-[var(--accent)]/50 hover:bg-[var(--surface-secondary)]"
             aria-label={
-              isOpen
+              isMobileOpen
                 ? isBangla
                   ? "মেনু বন্ধ করুন"
                   : "Close menu"
@@ -991,68 +1059,55 @@ function Navbar() {
                   ? "মেনু খুলুন"
                   : "Open menu"
             }
-            aria-expanded={isOpen}
+            aria-expanded={isMobileOpen}
             aria-controls="mobile-navigation"
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
-                key={isOpen ? "close" : "open"}
+                key={isMobileOpen ? "close" : "open"}
                 initial={
                   shouldReduceMotion
                     ? false
-                    : {
-                        opacity: 0,
-                        rotate: -45,
-                        scale: 0.7,
-                      }
+                    : { opacity: 0, rotate: -45, scale: 0.7 }
                 }
-                animate={{
-                  opacity: 1,
-                  rotate: 0,
-                  scale: 1,
-                }}
+                animate={{ opacity: 1, rotate: 0, scale: 1 }}
                 exit={
                   shouldReduceMotion
                     ? undefined
-                    : {
-                        opacity: 0,
-                        rotate: 45,
-                        scale: 0.7,
-                      }
+                    : { opacity: 0, rotate: 45, scale: 0.7 }
                 }
-                transition={{ duration: 0.16 }}
+                transition={{ duration: 0.15 }}
               >
-                {isOpen ? <X size={22} /> : <Menu size={22} />}
+                {isMobileOpen ? <X size={22} /> : <Menu size={22} />}
               </motion.span>
             </AnimatePresence>
           </button>
         </div>
       </nav>
 
-      {/* Mobile / Tablet Navigation */}
+      {/* Mobile / Tablet navigation */}
       <AnimatePresence initial={false}>
-        {isOpen && (
+        {isMobileOpen && (
           <motion.div
-            {...animationProps}
-            variants={mobileMenuVariants}
-            initial="hidden"
-            animate="visible"
-            exit="exit"
-            className="overflow-hidden border-t border-[var(--border)] bg-[var(--surface)] shadow-xl 2xl:hidden"
+            initial={shouldReduceMotion ? false : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.22 }}
+            className="overflow-hidden border-t border-[var(--border)] bg-[var(--surface)] shadow-xl xl:hidden"
           >
             <div
               id="mobile-navigation"
               className="max-h-[calc(100dvh-68px)] overflow-y-auto px-4 py-5 sm:px-6"
             >
               <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
-                {/* Mobile Language */}
+                {/* Mobile language */}
                 <div className="sm:hidden">
                   <LanguageSwitcher mobile />
                 </div>
 
-                {/* Main Navigation */}
+                {/* Main navigation */}
                 <div className="flex flex-col gap-1">
-                  {navItems.map((item, index) => {
+                  {navItems.map((item) => {
                     const active = isItemActive(item);
                     const hasChildren = Boolean(item.children?.length);
                     const Icon = item.icon;
@@ -1061,22 +1116,7 @@ function Navbar() {
                       const expanded = openMobileDropdown === item.name;
 
                       return (
-                        <motion.div
-                          key={item.name}
-                          initial={
-                            shouldReduceMotion
-                              ? false
-                              : {
-                                  opacity: 0,
-                                  x: -8,
-                                }
-                          }
-                          animate={{ opacity: 1, x: 0 }}
-                          transition={{
-                            duration: 0.2,
-                            delay: index * 0.025,
-                          }}
-                        >
+                        <div key={item.name}>
                           <button
                             type="button"
                             onClick={() =>
@@ -1098,7 +1138,7 @@ function Navbar() {
 
                             <ChevronDown
                               size={17}
-                              className={`transition-transform duration-200 ${
+                              className={`transition-transform ${
                                 expanded ? "rotate-180" : ""
                               }`}
                             />
@@ -1107,30 +1147,10 @@ function Navbar() {
                           <AnimatePresence>
                             {expanded && (
                               <motion.div
-                                {...animationProps}
-                                initial="hidden"
-                                animate="visible"
-                                exit="exit"
-                                variants={{
-                                  hidden: {
-                                    opacity: 0,
-                                    height: 0,
-                                  },
-                                  visible: {
-                                    opacity: 1,
-                                    height: "auto",
-                                    transition: {
-                                      duration: 0.22,
-                                    },
-                                  },
-                                  exit: {
-                                    opacity: 0,
-                                    height: 0,
-                                    transition: {
-                                      duration: 0.16,
-                                    },
-                                  },
-                                }}
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: "auto" }}
+                                exit={{ opacity: 0, height: 0 }}
+                                transition={{ duration: 0.2 }}
                                 className="overflow-hidden"
                               >
                                 <div className="ml-5 mt-1 flex flex-col gap-1 border-l-2 border-[var(--border)] py-1 pl-3">
@@ -1154,92 +1174,68 @@ function Navbar() {
                               </motion.div>
                             )}
                           </AnimatePresence>
-                        </motion.div>
+                        </div>
                       );
                     }
 
                     return (
-                      <motion.div
+                      <NavLink
                         key={item.path}
-                        initial={
-                          shouldReduceMotion
-                            ? false
-                            : {
-                                opacity: 0,
-                                x: -8,
-                              }
+                        to={item.path!}
+                        end={item.path === "/"}
+                        onClick={closeMenu}
+                        className={() =>
+                          `flex items-center justify-between rounded-xl px-4 py-3.5 text-sm font-semibold transition-colors ${
+                            active
+                              ? "bg-[var(--accent)]/10 text-[var(--accent)]"
+                              : "text-[var(--muted)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text)]"
+                          }`
                         }
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{
-                          duration: 0.2,
-                          delay: index * 0.025,
-                        }}
                       >
-                        <NavLink
-                          to={item.path!}
-                          end={item.path === "/"}
-                          onClick={closeMenu}
-                          className={() =>
-                            `flex items-center justify-between rounded-xl px-4 py-3.5 text-sm font-semibold transition-colors ${
-                              active
-                                ? "bg-[var(--accent)]/10 text-[var(--accent)]"
-                                : "text-[var(--muted)] hover:bg-[var(--surface-secondary)] hover:text-[var(--text)]"
-                            }`
-                          }
-                        >
-                          <span className="flex items-center gap-3">
-                            {Icon && <Icon size={19} />}
-                            {translated(item.translationKey)}
-                          </span>
+                        <span className="flex items-center gap-3">
+                          {Icon && <Icon size={19} />}
+                          {translated(item.translationKey)}
+                        </span>
 
-                          {active && (
-                            <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-                          )}
-                        </NavLink>
-                      </motion.div>
+                        {active && (
+                          <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                        )}
+                      </NavLink>
                     );
                   })}
                 </div>
 
-                {/* Quick Actions */}
-                <div className="flex flex-col gap-4 border-t border-[var(--border)] pt-4">
+                {/* Quick actions */}
+                <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4">
                   <WishlistLink mobile />
 
                   {isCustomer && (
                     <NavLink
                       to="/my-bookings"
                       onClick={closeMenu}
-                      className="flex w-fit items-center gap-2 text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--accent)]"
+                      className="flex w-fit items-center gap-2 rounded-xl px-2 py-2 text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--accent)]"
                     >
                       <ClipboardList size={18} />
                       {isBangla ? "আমার বুকিং" : "My Bookings"}
                     </NavLink>
                   )}
 
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] px-3 py-3">
                     <span className="text-sm font-medium text-[var(--muted)]">
                       {isBangla ? "থিম" : "Appearance"}
                     </span>
-
                     <ThemeToggle />
                   </div>
                 </div>
 
-                {/* Account Actions */}
+                {/* Account actions */}
                 <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4">
                   {!isLoggedIn ? <LoginMenu mobile /> : <ProfileMenu mobile />}
 
-                  <motion.button
+                  <button
                     type="button"
                     onClick={handleSellYourCar}
-                    whileTap={
-                      shouldReduceMotion
-                        ? undefined
-                        : {
-                            scale: 0.98,
-                          }
-                    }
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 text-sm font-bold text-[var(--accent-foreground)] shadow-sm transition-shadow hover:shadow-lg hover:shadow-[var(--accent)]/20"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 text-sm font-bold text-[var(--accent-foreground)] shadow-sm transition hover:shadow-lg hover:shadow-[var(--accent)]/20"
                   >
                     <PlusCircle size={18} />
 
@@ -1250,7 +1246,7 @@ function Navbar() {
                       : isDealer
                         ? "Add New Car"
                         : "Sell Your Vehicle"}
-                  </motion.button>
+                  </button>
                 </div>
               </div>
             </div>
