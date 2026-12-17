@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
 import {
   ArrowUpRight,
   Ban,
@@ -10,7 +11,6 @@ import {
   RefreshCw,
   Search,
   X,
-  XCircle,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -70,8 +70,14 @@ function formatDate(date: string) {
 }
 
 function isExpired(offer: CarOffer) {
-  return new Date(offer.expiresAt).getTime() <= Date.now();
+  const expiryTime = new Date(offer.expiresAt).getTime();
+
+  return !Number.isFinite(expiryTime) || expiryTime <= Date.now();
 }
+
+// --------------------------------------------------
+// Offer Card
+// --------------------------------------------------
 
 function OfferCard({
   offer,
@@ -122,7 +128,9 @@ function OfferCard({
             </div>
 
             <span
-              className={`rounded-full border px-3 py-1 text-xs font-semibold ${statusStyles[offer.status]}`}
+              className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                statusStyles[offer.status]
+              }`}
             >
               {statusLabels[offer.status]}
             </span>
@@ -166,25 +174,28 @@ function OfferCard({
             )}
           </div>
 
-          {/* Messages */}
+          {/* Customer Message */}
           {offer.message && (
             <div className="mt-4">
               <p className="text-xs font-semibold text-[var(--text)]">
                 Customer Message
               </p>
-              <p className="mt-1 text-sm text-[var(--muted)]">
+
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--muted)]">
                 {offer.message}
               </p>
             </div>
           )}
 
+          {/* Seller Response */}
           {offer.sellerMessage && (
             <div className="mt-3 rounded-xl border border-[var(--border)] p-3">
               <p className="mb-1 flex items-center gap-2 text-xs font-semibold text-[var(--text)]">
                 <MessageCircle size={14} />
                 Your Response
               </p>
-              <p className="text-sm text-[var(--muted)]">
+
+              <p className="whitespace-pre-wrap break-words text-sm text-[var(--muted)]">
                 {offer.sellerMessage}
               </p>
             </div>
@@ -196,6 +207,7 @@ function OfferCard({
               <Clock size={14} />
               Submitted: {formatDate(offer.createdAt)}
             </span>
+
             <span>Expires: {formatDate(offer.expiresAt)}</span>
           </div>
 
@@ -231,26 +243,32 @@ function OfferCard({
             </div>
           )}
 
-          {offer.status === "pending" && isExpired(offer) && (
+          {/* Expired Notice */}
+          {offer.status === "expired" && (
             <p className="mt-4 text-xs text-red-500">
-              This offer has expired and can no longer be accepted.
+              This offer has expired and can no longer be managed.
             </p>
           )}
 
+          {/* View Car */}
           <div className="mt-4">
-            <a
-              href={`/cars/${offer.carSlug}`}
+            <Link
+              to={`/cars/${offer.carSlug}`}
               className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text)] hover:text-[var(--accent)]"
             >
               View Car
               <ArrowUpRight size={14} />
-            </a>
+            </Link>
           </div>
         </div>
       </div>
     </article>
   );
 }
+
+// --------------------------------------------------
+// Counter Offer Modal
+// --------------------------------------------------
 
 function CounterOfferModal({
   offer,
@@ -284,10 +302,26 @@ function CounterOfferModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="counter-offer-title"
+        className="my-auto w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl"
+      >
         <div className="flex items-center justify-between gap-3">
-          <h3 className="text-lg font-bold text-[var(--text)]">
+          <h3
+            id="counter-offer-title"
+            className="text-lg font-bold text-[var(--text)]"
+          >
             Send Counter Offer
           </h3>
 
@@ -308,6 +342,7 @@ function CounterOfferModal({
         <div className="mt-4 rounded-xl bg-[var(--surface-secondary)] p-3 text-sm">
           <div className="flex justify-between gap-3">
             <span className="text-[var(--muted)]">Customer Offer</span>
+
             <strong className="text-[var(--text)]">
               {formatPrice(offer.offeredPrice)}
             </strong>
@@ -315,6 +350,7 @@ function CounterOfferModal({
 
           <div className="mt-2 flex justify-between gap-3">
             <span className="text-[var(--muted)]">Asking Price</span>
+
             <strong className="text-[var(--text)]">
               {formatPrice(offer.askingPrice)}
             </strong>
@@ -385,12 +421,19 @@ function CounterOfferModal({
   );
 }
 
+// --------------------------------------------------
+// Offers Management Page
+// --------------------------------------------------
+
 function DealerOffersPage() {
   const offers = useOfferStore((state) => state.offers);
+
   const getSellerOffers = useOfferStore((state) => state.getSellerOffers);
+
   const acceptOffer = useOfferStore((state) => state.acceptOffer);
   const rejectOffer = useOfferStore((state) => state.rejectOffer);
   const counterOffer = useOfferStore((state) => state.counterOffer);
+
   const updateExpiredOffers = useOfferStore(
     (state) => state.updateExpiredOffers,
   );
@@ -399,12 +442,18 @@ function DealerOffersPage() {
   const [search, setSearch] = useState("");
   const [selectedOffer, setSelectedOffer] = useState<CarOffer | null>(null);
 
+  // Update expired offers.
   useEffect(() => {
     updateExpiredOffers();
   }, [updateExpiredOffers]);
 
-  const sellerOffers = getSellerOffers();
+  // Store ownership validation decides which seller can see offers.
+  const sellerOffers = useMemo(
+    () => getSellerOffers(),
+    [offers, getSellerOffers],
+  );
 
+  // Search and filter.
   const filteredOffers = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
 
@@ -422,6 +471,7 @@ function DealerOffersPage() {
     });
   }, [sellerOffers, activeFilter, search]);
 
+  // Summary.
   const pendingCount = sellerOffers.filter(
     (offer) => offer.status === "pending",
   ).length;
@@ -434,6 +484,7 @@ function DealerOffersPage() {
     (offer) => offer.status === "countered",
   ).length;
 
+  // Accept.
   const handleAccept = (offerId: string) => {
     const success = acceptOffer(offerId);
 
@@ -446,6 +497,7 @@ function DealerOffersPage() {
     }
   };
 
+  // Reject.
   const handleReject = (offerId: string) => {
     const success = rejectOffer(offerId);
 
@@ -458,8 +510,11 @@ function DealerOffersPage() {
     }
   };
 
+  // Counter offer.
   const handleCounterSubmit = (price: number, message: string) => {
-    if (!selectedOffer) return;
+    if (!selectedOffer) {
+      return;
+    }
 
     const success = counterOffer(selectedOffer.id, price, message);
 
@@ -472,9 +527,6 @@ function DealerOffersPage() {
       );
     }
   };
-
-  // Keep the component reactive to persisted offer changes.
-  void offers;
 
   return (
     <section className="space-y-6">
@@ -493,6 +545,7 @@ function DealerOffersPage() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
           <p className="text-sm text-[var(--muted)]">Total Offers</p>
+
           <p className="mt-2 text-2xl font-bold text-[var(--text)]">
             {sellerOffers.length}
           </p>
@@ -500,6 +553,7 @@ function DealerOffersPage() {
 
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
           <p className="text-sm text-[var(--muted)]">Pending</p>
+
           <p className="mt-2 text-2xl font-bold text-amber-500">
             {pendingCount}
           </p>
@@ -507,6 +561,7 @@ function DealerOffersPage() {
 
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
           <p className="text-sm text-[var(--muted)]">Accepted</p>
+
           <p className="mt-2 text-2xl font-bold text-green-500">
             {acceptedCount}
           </p>
@@ -514,6 +569,7 @@ function DealerOffersPage() {
 
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
           <p className="text-sm text-[var(--muted)]">Countered</p>
+
           <p className="mt-2 text-2xl font-bold text-blue-500">
             {counteredCount}
           </p>
@@ -558,7 +614,7 @@ function DealerOffersPage() {
         })}
       </div>
 
-      {/* Offers */}
+      {/* Offers List */}
       {filteredOffers.length > 0 ? (
         <div className="space-y-4">
           {filteredOffers.map((offer) => (

@@ -22,6 +22,10 @@ import toast from "react-hot-toast";
 import { usedCars } from "../../../data/usedCars";
 import { useUsedCarStore } from "../../../store/usedCarStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
+import {
+  useDealerAuthStore,
+  isDealerEligibleForPublicListings,
+} from "../../../store/dealerAuthStore";
 import { useSavedSearchStore } from "../../../store/savedSearchStore";
 
 import UsedCarCard from "../components/UsedCarCard";
@@ -150,9 +154,17 @@ function UsedCarsPage() {
   const customerCars = useUsedCarStore((state) => state.cars);
   const deletedCars = useUsedCarStore((state) => state.deletedCars);
 
+  const customers = useCustomerAuthStore((state) => state.customers);
+
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
   );
+
+  const isCustomerAuthenticated = useCustomerAuthStore(
+    (state) => state.isAuthenticated,
+  );
+
+  const dealers = useDealerAuthStore((state) => state.dealers);
 
   const addSavedSearch = useSavedSearchStore((state) => state.addSavedSearch);
 
@@ -275,13 +287,24 @@ function UsedCarsPage() {
     );
   };
 
-  // Combine demo cars and customer listings.
-  // Customer listings override demo entries with the same slug.
+  // Combine demo cars and persisted customer/dealer listings.
+  // Persisted listings override demo entries with the same slug.
+  //
+  // Public eligibility:
+  // 1. Individual customer account must be active.
+  // 2. Dealer must be an authorized dealer.
+  // 3. Dealer registration must be approved and completed.
+  // 4. Dealer account must be active.
+  // 5. Only available, non-deleted listings are public.
   const availableCars = useMemo(() => {
     const deletedIds = new Set((deletedCars ?? []).map((item) => item.car.id));
 
     const deletedSlugs = new Set(
       (deletedCars ?? []).map((item) => item.car.slug),
+    );
+
+    const persistedCarsBySlug = new Map(
+      customerCars.map((car) => [car.slug, car]),
     );
 
     const carMap = new Map<string, UsedCar>();
@@ -294,13 +317,46 @@ function UsedCarsPage() {
       carMap.set(car.slug, car);
     });
 
-    return Array.from(carMap.values()).filter(
-      (car) =>
-        car.status === "available" &&
-        !deletedIds.has(car.id) &&
-        !deletedSlugs.has(car.slug),
-    );
-  }, [customerCars, deletedCars]);
+    return Array.from(carMap.values()).filter((car) => {
+      if (car.status !== "available") return false;
+
+      if (deletedIds.has(car.id) || deletedSlugs.has(car.slug)) {
+        return false;
+      }
+
+      // Demo listings are not tied to a persisted seller account.
+      const persistedCar = persistedCarsBySlug.get(car.slug);
+
+      if (!persistedCar) {
+        return true;
+      }
+
+      // Individual customer listing eligibility.
+      if (persistedCar.sellerType === "individual") {
+        const customer = customers.find(
+          (item) => item.id === persistedCar.sellerId,
+        );
+
+        return customer?.accountStatus === "active";
+      }
+
+      // Authorized dealer listing eligibility.
+      if (persistedCar.sellerType === "dealer") {
+        const dealer = dealers.find(
+          (item) => item.id === persistedCar.sellerId,
+        );
+
+        return Boolean(
+          dealer &&
+          dealer.registrationCategory === "authorized-dealer" &&
+          isDealerEligibleForPublicListings(dealer),
+        );
+      }
+
+      // Unknown seller types must not publish persisted listings.
+      return false;
+    });
+  }, [customerCars, deletedCars, customers, dealers]);
 
   // Dynamic filter options.
   const brands = useMemo(
@@ -557,8 +613,8 @@ function UsedCarsPage() {
 
   // Save Search handlers.
   const handleSaveSearch = () => {
-    if (!currentCustomer) {
-      toast.error("Please login as a customer to save your search.");
+    if (!currentCustomer || !isCustomerAuthenticated()) {
+      toast.error("Please login as an active customer to save your search.");
       return;
     }
 
@@ -577,8 +633,8 @@ function UsedCarsPage() {
   };
 
   const handleConfirmSaveSearch = () => {
-    if (!currentCustomer) {
-      toast.error("Please login as a customer to save your search.");
+    if (!currentCustomer || !isCustomerAuthenticated()) {
+      toast.error("Please login as an active customer to save your search.");
       setShowSaveSearch(false);
       return;
     }

@@ -60,6 +60,14 @@ const DEALER_ROLES: TestDriveActorRole[] = ["dealer", "showroom"];
 
 const ACTIVE_STATUSES: TestDriveStatus[] = ["pending", "confirmed"];
 
+const VALID_STATUSES: TestDriveStatus[] = [
+  "pending",
+  "confirmed",
+  "completed",
+  "rejected",
+  "cancelled",
+];
+
 const ALLOWED_TIME_SLOTS = [
   "10:00",
   "11:00",
@@ -69,6 +77,17 @@ const ALLOWED_TIME_SLOTS = [
   "16:00",
   "17:00",
 ];
+
+const VALID_ACTOR_ROLES: TestDriveActorRole[] = [
+  "customer",
+  "dealer",
+  "showroom",
+  "admin",
+];
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
 
 function isAllowedTime(value: string): boolean {
   return ALLOWED_TIME_SLOTS.includes(value);
@@ -80,6 +99,7 @@ function isValidDate(value: string): boolean {
   }
 
   const [year, month, day] = value.split("-").map(Number);
+
   const date = new Date(Date.UTC(year, month - 1, day));
 
   return (
@@ -89,25 +109,62 @@ function isValidDate(value: string): boolean {
   );
 }
 
-function getDhakaToday(): string {
-  return new Intl.DateTimeFormat("en-CA", {
+function getDhakaDateTime(): {
+  date: string;
+  time: string;
+} {
+  const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Dhaka",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+
+  return {
+    date: `${values.year}-${values.month}-${values.day}`,
+    time: `${values.hour}:${values.minute}`,
+  };
 }
 
 function isTodayOrFuture(value: string): boolean {
-  return isValidDate(value) && value >= getDhakaToday();
+  if (!isValidDate(value)) {
+    return false;
+  }
+
+  return value >= getDhakaDateTime().date;
+}
+
+function isFutureDhakaSlot(date: string, time: string): boolean {
+  if (!isValidDate(date) || !isAllowedTime(time)) {
+    return false;
+  }
+
+  const current = getDhakaDateTime();
+
+  if (date < current.date) {
+    return false;
+  }
+
+  if (date > current.date) {
+    return true;
+  }
+
+  return time > current.time;
 }
 
 function isValidActor(actor: TestDriveActor): boolean {
   return Boolean(
     actor &&
-    actor.id?.trim() &&
-    actor.name?.trim() &&
-    ["customer", "dealer", "showroom", "admin"].includes(actor.role),
+    isNonEmptyString(actor.id) &&
+    isNonEmptyString(actor.name) &&
+    VALID_ACTOR_ROLES.includes(actor.role),
   );
 }
 
@@ -119,14 +176,14 @@ function isOwningDealer(
   testDrive: CarTestDrive,
   actor: TestDriveActor,
 ): boolean {
-  return isDealerActor(actor) && testDrive.dealerId === actor.id;
+  return isDealerActor(actor) && testDrive.dealerId === actor.id.trim();
 }
 
 function isOwningCustomer(
   testDrive: CarTestDrive,
   actor: TestDriveActor,
 ): boolean {
-  return actor.role === "customer" && testDrive.customerId === actor.id;
+  return actor.role === "customer" && testDrive.customerId === actor.id.trim();
 }
 
 function createDealerResponse(
@@ -136,7 +193,7 @@ function createDealerResponse(
 ): TestDriveDealerResponse {
   return {
     message: message.trim(),
-    respondedById: actor.id,
+    respondedById: actor.id.trim(),
     respondedByName: actor.name.trim(),
     respondedByRole: actor.role,
     respondedAt,
@@ -160,35 +217,144 @@ function hasDealerSlotConflict(
   );
 }
 
+function isValidTimestamp(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    !Number.isNaN(new Date(value).getTime())
+  );
+}
+
+function normalizePersistedTestDrive(value: unknown): CarTestDrive | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const item = value as Partial<CarTestDrive>;
+
+  const requiredFields = [
+    item.id,
+    item.referenceNumber,
+    item.carId,
+    item.carSlug,
+    item.carTitle,
+    item.customerId,
+    item.customerName,
+    item.customerEmail,
+    item.customerPhone,
+    item.dealerId,
+    item.dealerName,
+    item.preferredDate,
+    item.preferredTime,
+  ];
+
+  if (!requiredFields.every(isNonEmptyString)) {
+    return null;
+  }
+
+  if (
+    !VALID_STATUSES.includes(item.status as TestDriveStatus) ||
+    !isValidDate(item.preferredDate!) ||
+    !isAllowedTime(item.preferredTime!) ||
+    !Number.isFinite(item.carPrice) ||
+    (item.carPrice as number) < 0
+  ) {
+    return null;
+  }
+
+  const createdAt = isValidTimestamp(item.createdAt)
+    ? item.createdAt
+    : new Date().toISOString();
+
+  const updatedAt = isValidTimestamp(item.updatedAt)
+    ? item.updatedAt
+    : createdAt;
+
+  return {
+    ...(item as CarTestDrive),
+    id: item.id!.trim(),
+    referenceNumber: item.referenceNumber!.trim(),
+    carId: item.carId!.trim(),
+    carSlug: item.carSlug!.trim(),
+    carTitle: item.carTitle!.trim(),
+    customerId: item.customerId!.trim(),
+    customerName: item.customerName!.trim(),
+    customerEmail: item.customerEmail!.trim().toLowerCase(),
+    customerPhone: item.customerPhone!.trim(),
+    dealerId: item.dealerId!.trim(),
+    dealerName: item.dealerName!.trim(),
+    preferredDate: item.preferredDate!.trim(),
+    preferredTime: item.preferredTime!.trim(),
+    message:
+      typeof item.message === "string"
+        ? item.message.trim().slice(0, MAX_MESSAGE_LENGTH) || undefined
+        : undefined,
+    createdAt,
+    updatedAt,
+  };
+}
+
+function normalizePersistedList(value: unknown): CarTestDrive[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const normalized: CarTestDrive[] = [];
+  const usedIds = new Set<string>();
+  const usedReferences = new Set<string>();
+
+  for (const item of value) {
+    const record = normalizePersistedTestDrive(item);
+
+    if (!record) {
+      continue;
+    }
+
+    if (usedIds.has(record.id) || usedReferences.has(record.referenceNumber)) {
+      continue;
+    }
+
+    usedIds.add(record.id);
+    usedReferences.add(record.referenceNumber);
+
+    normalized.push(record);
+  }
+
+  return normalized;
+}
+
 export const useTestDriveStore = create<TestDriveState>()(
   persist(
     (set, get) => ({
       testDrives: [],
 
-      // Only customer accounts can create test drive requests.
+      // Only customer accounts should create test drive requests.
       addTestDrive: (testDrive) => {
         if (
           !testDrive ||
-          !testDrive.id?.trim() ||
-          !testDrive.referenceNumber?.trim() ||
-          !testDrive.carId?.trim() ||
-          !testDrive.carSlug?.trim() ||
-          !testDrive.carTitle?.trim() ||
-          !testDrive.customerId?.trim() ||
-          !testDrive.customerName?.trim() ||
-          !testDrive.customerEmail?.trim() ||
-          !testDrive.customerPhone?.trim() ||
-          !testDrive.dealerId?.trim() ||
-          !testDrive.dealerName?.trim() ||
-          !testDrive.preferredDate?.trim() ||
-          !testDrive.preferredTime?.trim()
+          !isNonEmptyString(testDrive.id) ||
+          !isNonEmptyString(testDrive.referenceNumber) ||
+          !isNonEmptyString(testDrive.carId) ||
+          !isNonEmptyString(testDrive.carSlug) ||
+          !isNonEmptyString(testDrive.carTitle) ||
+          !isNonEmptyString(testDrive.customerId) ||
+          !isNonEmptyString(testDrive.customerName) ||
+          !isNonEmptyString(testDrive.customerEmail) ||
+          !isNonEmptyString(testDrive.customerPhone) ||
+          !isNonEmptyString(testDrive.dealerId) ||
+          !isNonEmptyString(testDrive.dealerName) ||
+          !isNonEmptyString(testDrive.preferredDate) ||
+          !isNonEmptyString(testDrive.preferredTime)
         ) {
           return false;
         }
 
         if (
-          !isTodayOrFuture(testDrive.preferredDate) ||
-          !isAllowedTime(testDrive.preferredTime)
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testDrive.customerEmail.trim()) ||
+          !isFutureDhakaSlot(
+            testDrive.preferredDate.trim(),
+            testDrive.preferredTime.trim(),
+          )
         ) {
           return false;
         }
@@ -198,7 +364,7 @@ export const useTestDriveStore = create<TestDriveState>()(
         }
 
         if (
-          testDrive.message &&
+          typeof testDrive.message === "string" &&
           testDrive.message.trim().length > MAX_MESSAGE_LENGTH
         ) {
           return false;
@@ -216,7 +382,7 @@ export const useTestDriveStore = create<TestDriveState>()(
 
         const createdAt = testDrive.createdAt || new Date().toISOString();
 
-        if (Number.isNaN(new Date(createdAt).getTime())) {
+        if (!isValidTimestamp(createdAt)) {
           return false;
         }
 
@@ -274,7 +440,7 @@ export const useTestDriveStore = create<TestDriveState>()(
         return success;
       },
 
-      // Only the owning dealer/showroom can confirm a request.
+      // Only the owning dealer/showroom can confirm a pending request.
       confirmTestDrive: (
         testDriveId,
         actor,
@@ -283,16 +449,17 @@ export const useTestDriveStore = create<TestDriveState>()(
         message,
       ) => {
         const trimmedMessage =
-          message?.trim() || "Your test drive request has been confirmed.";
+          typeof message === "string" && message.trim()
+            ? message.trim()
+            : "Your test drive request has been confirmed.";
 
         if (
           !isValidActor(actor) ||
           !isDealerActor(actor) ||
-          !testDriveId?.trim() ||
-          !scheduledDate?.trim() ||
-          !scheduledTime?.trim() ||
-          !isTodayOrFuture(scheduledDate) ||
-          !isAllowedTime(scheduledTime) ||
+          !isNonEmptyString(testDriveId) ||
+          !isNonEmptyString(scheduledDate) ||
+          !isNonEmptyString(scheduledTime) ||
+          !isFutureDhakaSlot(scheduledDate.trim(), scheduledTime.trim()) ||
           trimmedMessage.length > MAX_MESSAGE_LENGTH
         ) {
           return false;
@@ -302,7 +469,7 @@ export const useTestDriveStore = create<TestDriveState>()(
 
         set((state) => {
           const target = state.testDrives.find(
-            (testDrive) => testDrive.id === testDriveId,
+            (item) => item.id === testDriveId.trim(),
           );
 
           if (
@@ -313,11 +480,14 @@ export const useTestDriveStore = create<TestDriveState>()(
             return state;
           }
 
+          const normalizedDate = scheduledDate.trim();
+          const normalizedTime = scheduledTime.trim();
+
           const conflict = hasDealerSlotConflict(
             state.testDrives,
             target.dealerId,
-            scheduledDate,
-            scheduledTime,
+            normalizedDate,
+            normalizedTime,
             target.id,
           );
 
@@ -330,24 +500,25 @@ export const useTestDriveStore = create<TestDriveState>()(
           success = true;
 
           return {
-            testDrives: state.testDrives.map((testDrive) =>
-              testDrive.id === testDriveId
+            testDrives: state.testDrives.map((item) =>
+              item.id === target.id
                 ? {
-                    ...testDrive,
+                    ...item,
                     status: "confirmed",
-                    scheduledDate: scheduledDate.trim(),
-                    scheduledTime: scheduledTime.trim(),
+                    scheduledDate: normalizedDate,
+                    scheduledTime: normalizedTime,
                     dealerResponse: createDealerResponse(
                       actor,
                       trimmedMessage,
                       now,
                     ),
                     confirmedAt: now,
-                    updatedAt: now,
                     rejectedAt: undefined,
                     completedAt: undefined,
+                    cancellation: undefined,
+                    updatedAt: now,
                   }
-                : testDrive,
+                : item,
             ),
           };
         });
@@ -357,12 +528,12 @@ export const useTestDriveStore = create<TestDriveState>()(
 
       // Only the owning dealer/showroom can reject a pending request.
       rejectTestDrive: (testDriveId, actor, reason) => {
-        const trimmedReason = reason.trim();
+        const trimmedReason = typeof reason === "string" ? reason.trim() : "";
 
         if (
           !isValidActor(actor) ||
           !isDealerActor(actor) ||
-          !testDriveId?.trim() ||
+          !isNonEmptyString(testDriveId) ||
           !trimmedReason ||
           trimmedReason.length > MAX_REASON_LENGTH
         ) {
@@ -373,7 +544,7 @@ export const useTestDriveStore = create<TestDriveState>()(
 
         set((state) => {
           const target = state.testDrives.find(
-            (testDrive) => testDrive.id === testDriveId,
+            (item) => item.id === testDriveId.trim(),
           );
 
           if (
@@ -389,10 +560,10 @@ export const useTestDriveStore = create<TestDriveState>()(
           success = true;
 
           return {
-            testDrives: state.testDrives.map((testDrive) =>
-              testDrive.id === testDriveId
+            testDrives: state.testDrives.map((item) =>
+              item.id === target.id
                 ? {
-                    ...testDrive,
+                    ...item,
                     status: "rejected",
                     dealerResponse: createDealerResponse(
                       actor,
@@ -400,12 +571,14 @@ export const useTestDriveStore = create<TestDriveState>()(
                       now,
                     ),
                     rejectedAt: now,
-                    updatedAt: now,
                     confirmedAt: undefined,
+                    completedAt: undefined,
+                    cancellation: undefined,
                     scheduledDate: undefined,
                     scheduledTime: undefined,
+                    updatedAt: now,
                   }
-                : testDrive,
+                : item,
             ),
           };
         });
@@ -416,12 +589,13 @@ export const useTestDriveStore = create<TestDriveState>()(
       // Customer can cancel their own pending/confirmed request.
       // The owning dealer/showroom can also cancel their request.
       cancelTestDrive: (testDriveId, actor, reason) => {
-        const trimmedReason = reason?.trim() || undefined;
+        const trimmedReason =
+          typeof reason === "string" ? reason.trim() || undefined : undefined;
 
         if (
           !isValidActor(actor) ||
           actor.role === "admin" ||
-          !testDriveId?.trim() ||
+          !isNonEmptyString(testDriveId) ||
           (trimmedReason && trimmedReason.length > MAX_REASON_LENGTH)
         ) {
           return false;
@@ -431,7 +605,7 @@ export const useTestDriveStore = create<TestDriveState>()(
 
         set((state) => {
           const target = state.testDrives.find(
-            (testDrive) => testDrive.id === testDriveId,
+            (item) => item.id === testDriveId.trim(),
           );
 
           const hasAccess =
@@ -449,7 +623,7 @@ export const useTestDriveStore = create<TestDriveState>()(
           const now = new Date().toISOString();
 
           const cancellation: TestDriveCancellation = {
-            cancelledById: actor.id,
+            cancelledById: actor.id.trim(),
             cancelledByName: actor.name.trim(),
             cancelledByRole: actor.role,
             reason: trimmedReason,
@@ -459,15 +633,15 @@ export const useTestDriveStore = create<TestDriveState>()(
           success = true;
 
           return {
-            testDrives: state.testDrives.map((testDrive) =>
-              testDrive.id === testDriveId
+            testDrives: state.testDrives.map((item) =>
+              item.id === target.id
                 ? {
-                    ...testDrive,
+                    ...item,
                     status: "cancelled",
                     cancellation,
                     updatedAt: now,
                   }
-                : testDrive,
+                : item,
             ),
           };
         });
@@ -475,12 +649,12 @@ export const useTestDriveStore = create<TestDriveState>()(
         return success;
       },
 
-      // Only the owning dealer/showroom can mark a confirmed test drive complete.
+      // Only the owning dealer/showroom can complete a confirmed test drive.
       completeTestDrive: (testDriveId, actor) => {
         if (
           !isValidActor(actor) ||
           !isDealerActor(actor) ||
-          !testDriveId?.trim()
+          !isNonEmptyString(testDriveId)
         ) {
           return false;
         }
@@ -489,7 +663,7 @@ export const useTestDriveStore = create<TestDriveState>()(
 
         set((state) => {
           const target = state.testDrives.find(
-            (testDrive) => testDrive.id === testDriveId,
+            (item) => item.id === testDriveId.trim(),
           );
 
           if (
@@ -505,15 +679,15 @@ export const useTestDriveStore = create<TestDriveState>()(
           success = true;
 
           return {
-            testDrives: state.testDrives.map((testDrive) =>
-              testDrive.id === testDriveId
+            testDrives: state.testDrives.map((item) =>
+              item.id === target.id
                 ? {
-                    ...testDrive,
+                    ...item,
                     status: "completed",
                     completedAt: now,
                     updatedAt: now,
                   }
-                : testDrive,
+                : item,
             ),
           };
         });
@@ -522,26 +696,40 @@ export const useTestDriveStore = create<TestDriveState>()(
       },
 
       getTestDriveById: (testDriveId) =>
-        get().testDrives.find((testDrive) => testDrive.id === testDriveId),
+        get().testDrives.find((item) => item.id === testDriveId),
 
       getTestDriveByReference: (reference) =>
-        get().testDrives.find(
-          (testDrive) => testDrive.referenceNumber === reference,
-        ),
+        get().testDrives.find((item) => item.referenceNumber === reference),
 
       getTestDrivesByCustomerId: (customerId) =>
-        get().testDrives.filter(
-          (testDrive) => testDrive.customerId === customerId,
-        ),
+        get().testDrives.filter((item) => item.customerId === customerId),
 
       getTestDrivesByDealerId: (dealerId) =>
-        get().testDrives.filter((testDrive) => testDrive.dealerId === dealerId),
+        get().testDrives.filter((item) => item.dealerId === dealerId),
 
       getTestDrivesByStatus: (status) =>
-        get().testDrives.filter((testDrive) => testDrive.status === status),
+        get().testDrives.filter((item) => item.status === status),
     }),
     {
       name: "autonest-test-drives",
+      version: 2,
+
+      migrate: (persistedState) => {
+        const persisted = persistedState as Partial<TestDriveState> | undefined;
+
+        return {
+          testDrives: normalizePersistedList(persisted?.testDrives),
+        };
+      },
+
+      merge: (persistedState, currentState) => {
+        const persisted = persistedState as Partial<TestDriveState> | undefined;
+
+        return {
+          ...currentState,
+          testDrives: normalizePersistedList(persisted?.testDrives),
+        };
+      },
     },
   ),
 );

@@ -37,6 +37,32 @@ interface AdminPasswordResetHistoryState {
   clearHistory: () => void;
 }
 
+const isValidAccountType = (
+  value: unknown,
+): value is PasswordResetAccountType =>
+  value === "customer" ||
+  value === "authorized-dealer" ||
+  value === "registered-showroom";
+
+const normalizeHistory = (value: unknown): PasswordResetHistory[] => {
+  if (!Array.isArray(value)) return [];
+
+  return value.filter(
+    (item): item is PasswordResetHistory =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof item.id === "string" &&
+      typeof item.accountId === "string" &&
+      typeof item.accountName === "string" &&
+      typeof item.accountEmail === "string" &&
+      isValidAccountType(item.accountType) &&
+      typeof item.resetAt === "string" &&
+      (item.passwordChangedAt === null ||
+        typeof item.passwordChangedAt === "string") &&
+      (item.status === "pending" || item.status === "completed"),
+  );
+};
+
 export const useAdminPasswordResetHistoryStore =
   create<AdminPasswordResetHistoryState>()(
     persist(
@@ -59,24 +85,26 @@ export const useAdminPasswordResetHistoryStore =
 
         recordPasswordChanged: (accountId, accountType) =>
           set((state) => {
-            const latestPendingIndex = state.history.findIndex(
+            const latestPendingReset = state.history.find(
               (item) =>
                 item.accountId === accountId &&
                 item.accountType === accountType &&
                 item.status === "pending",
             );
 
-            if (latestPendingIndex === -1) {
+            if (!latestPendingReset) {
               return state;
             }
 
+            const completedAt = new Date().toISOString();
+
             return {
-              history: state.history.map((item, index) =>
-                index === latestPendingIndex
+              history: state.history.map((item) =>
+                item.id === latestPendingReset.id
                   ? {
                       ...item,
                       status: "completed",
-                      passwordChangedAt: new Date().toISOString(),
+                      passwordChangedAt: completedAt,
                     }
                   : item,
               ),
@@ -88,6 +116,17 @@ export const useAdminPasswordResetHistoryStore =
       {
         name: "autonest-admin-password-reset-history",
         storage: createJSONStorage(() => localStorage),
+
+        merge: (persistedState, currentState) => {
+          const persisted = persistedState as
+            | Partial<AdminPasswordResetHistoryState>
+            | undefined;
+
+          return {
+            ...currentState,
+            history: normalizeHistory(persisted?.history),
+          };
+        },
       },
     ),
   );

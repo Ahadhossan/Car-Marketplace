@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -42,6 +49,10 @@ const ALLOWED_TIME_SLOTS = [
   "17:00",
 ];
 
+const MAX_NAME_LENGTH = 100;
+const MAX_EMAIL_LENGTH = 254;
+const MAX_MESSAGE_LENGTH = 2000;
+
 function createUniqueId(): string {
   if (
     typeof crypto !== "undefined" &&
@@ -60,23 +71,98 @@ function createTestDriveReference(): string {
   return `TD-${timestamp}-${suffix}`;
 }
 
-function getDhakaToday(): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+function getDhakaDateTime(): {
+  date: string;
+  time: string;
+} {
+  const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Dhaka",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
   }).formatToParts(new Date());
 
-  const year = parts.find((part) => part.type === "year")?.value ?? "";
-  const month = parts.find((part) => part.type === "month")?.value ?? "";
-  const day = parts.find((part) => part.type === "day")?.value ?? "";
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
 
-  return `${year}-${month}-${day}`;
+  return {
+    date: `${values.year}-${values.month}-${values.day}`,
+    time: `${values.hour}:${values.minute}`,
+  };
+}
+
+function getDhakaToday(): string {
+  return getDhakaDateTime().date;
+}
+
+function isValidDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function isFutureDhakaSlot(date: string, time: string): boolean {
+  if (!isValidDate(date) || !ALLOWED_TIME_SLOTS.includes(time)) {
+    return false;
+  }
+
+  const current = getDhakaDateTime();
+
+  if (date < current.date) {
+    return false;
+  }
+
+  if (date > current.date) {
+    return true;
+  }
+
+  return time > current.time;
 }
 
 function formatPrice(price: number): string {
   return `৳${price.toLocaleString("en-BD")}`;
+}
+
+function isEligibleDealerCategory(category: string | undefined): boolean {
+  return category === "authorized-dealer" || category === "registered-showroom";
+}
+
+function isActiveCustomer(
+  customer: ReturnType<typeof useCustomerAuthStore.getState>["currentCustomer"],
+): boolean {
+  return Boolean(
+    customer && customer.id && customer.accountStatus === "active",
+  );
+}
+
+function isEligibleManagedCar(
+  car: NewCar,
+  dealers: ReturnType<typeof useDealerAuthStore.getState>["dealers"],
+): boolean {
+  if (car.listingStatus !== "active") {
+    return false;
+  }
+
+  const dealer = dealers.find((item) => item.id === car.dealerId);
+
+  return Boolean(
+    dealer &&
+    isDealerEligibleForPublicListings(dealer) &&
+    isEligibleDealerCategory(dealer.registrationCategory),
+  );
 }
 
 function TestDrivePage() {
@@ -89,18 +175,25 @@ function TestDrivePage() {
 
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
 
+  const dealers = useDealerAuthStore((state) => state.dealers);
+
   const dealerCars = useNewCarStore((state) => state.cars);
   const deletedCars = useNewCarStore((state) => state.deletedCars);
 
   const addTestDrive = useTestDriveStore((state) => state.addTestDrive);
 
   const isDealerAccount = Boolean(currentDealer);
-  const isCustomerLoggedIn = Boolean(currentCustomer) && !isDealerAccount;
 
-  // Resolve managed dealer inventory before demo inventory.
+  const isCustomerLoggedIn = Boolean(
+    currentCustomer &&
+    currentCustomer.accountStatus === "active" &&
+    !isDealerAccount,
+  );
+
+  // Managed inventory takes priority over demo inventory.
   const dealerCar = dealerCars.find((item) => item.slug === slug);
 
-  // A deleted dealer listing must never fall back to a demo listing.
+  // Deleted managed inventory must never fall back to demo inventory.
   const isDeletedCar = deletedCars.some((item) => item.car.slug === slug);
 
   const demoCar = isDeletedCar
@@ -109,11 +202,18 @@ function TestDrivePage() {
 
   const car: NewCar | undefined = dealerCar ?? demoCar;
 
+  const isManagedListing = Boolean(dealerCar);
+
+  const isManagedCarEligible = Boolean(
+    dealerCar && isEligibleManagedCar(dealerCar, dealers),
+  );
+
   const isCarAvailable = Boolean(
     car &&
     car.status === "available" &&
     Number.isInteger(car.stock) &&
-    car.stock > 0,
+    car.stock > 0 &&
+    (!isManagedListing || isManagedCarEligible),
   );
 
   const submitLock = useRef(false);
@@ -121,6 +221,7 @@ function TestDrivePage() {
   const [today, setToday] = useState(getDhakaToday);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successReference, setSuccessReference] = useState("");
+  const [imageFailed, setImageFailed] = useState(false);
 
   const [formData, setFormData] = useState({
     customerName: currentCustomer?.fullName ?? "",
@@ -142,17 +243,33 @@ function TestDrivePage() {
     message: `${idPrefix}-message`,
   };
 
+  const carImage = car?.images?.[0];
+
+  const availableTimeSlots = ALLOWED_TIME_SLOTS.filter((slot) => {
+    if (!formData.preferredDate) {
+      return true;
+    }
+
+    return isFutureDhakaSlot(formData.preferredDate, slot);
+  });
+
   useEffect(() => {
-    const refreshToday = () => setToday(getDhakaToday());
+    const refreshToday = () => {
+      setToday(getDhakaToday());
+    };
 
     refreshToday();
 
-    const intervalId = window.setInterval(refreshToday, 60_000);
+    const intervalId = window.setInterval(refreshToday, 30_000);
 
     return () => window.clearInterval(intervalId);
   }, []);
 
-  // Keep customer information synchronized with the active customer account.
+  useEffect(() => {
+    setImageFailed(false);
+  }, [slug, carImage]);
+
+  // Synchronize contact details with the active customer account.
   useEffect(() => {
     setFormData((previous) => ({
       ...previous,
@@ -167,12 +284,13 @@ function TestDrivePage() {
     currentCustomer?.fullName,
     currentCustomer?.phone,
     currentCustomer?.email,
+    currentCustomer?.accountStatus,
     currentDealer?.id,
     isCustomerLoggedIn,
   ]);
 
   const handleChange = (
-    event: React.ChangeEvent<
+    event: ChangeEvent<
       HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
     >,
   ) => {
@@ -186,43 +304,59 @@ function TestDrivePage() {
     setErrors((previous) => ({
       ...previous,
       [name]: "",
+      ...(name === "preferredDate" ? { preferredTime: "" } : {}),
     }));
   };
 
   const validateForm = (): boolean => {
     const nextErrors: Record<string, string> = {};
 
-    if (!formData.customerName.trim()) {
+    const customerName = formData.customerName.trim();
+    const phone = formData.phone.trim();
+    const email = formData.email.trim();
+    const preferredDate = formData.preferredDate.trim();
+    const preferredTime = formData.preferredTime.trim();
+    const message = formData.message.trim();
+
+    if (!customerName) {
       nextErrors.customerName = "Please enter your full name.";
-    } else if (formData.customerName.trim().length > 100) {
+    } else if (customerName.length > MAX_NAME_LENGTH) {
       nextErrors.customerName = "Name cannot exceed 100 characters.";
     }
 
-    if (!/^01[3-9]\d{8}$/.test(formData.phone.trim())) {
+    if (!/^01[3-9]\d{8}$/.test(phone)) {
       nextErrors.phone = "Enter a valid Bangladeshi mobile number.";
     }
 
     if (
-      !formData.email.trim() ||
-      formData.email.trim().length > 254 ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())
+      !email ||
+      email.length > MAX_EMAIL_LENGTH ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
     ) {
       nextErrors.email = "Enter a valid email address.";
     }
 
-    if (!formData.preferredDate) {
+    if (!preferredDate) {
       nextErrors.preferredDate = "Please select a preferred date.";
-    } else if (formData.preferredDate < getDhakaToday()) {
+    } else if (!isValidDate(preferredDate)) {
+      nextErrors.preferredDate = "Please select a valid date.";
+    } else if (preferredDate < getDhakaToday()) {
       nextErrors.preferredDate = "Please select today or a future date.";
     }
 
-    if (!formData.preferredTime) {
+    if (!preferredTime) {
       nextErrors.preferredTime = "Please select a preferred time.";
-    } else if (!ALLOWED_TIME_SLOTS.includes(formData.preferredTime)) {
+    } else if (!ALLOWED_TIME_SLOTS.includes(preferredTime)) {
       nextErrors.preferredTime = "Please select an available time slot.";
+    } else if (
+      preferredDate &&
+      !isFutureDhakaSlot(preferredDate, preferredTime)
+    ) {
+      nextErrors.preferredTime =
+        "This time slot has already passed. Please select another time.";
     }
 
-    if (formData.message.trim().length > 2000) {
+    if (message.length > MAX_MESSAGE_LENGTH) {
       nextErrors.message = "Message cannot exceed 2000 characters.";
     }
 
@@ -234,9 +368,11 @@ function TestDrivePage() {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (submitLock.current || isSubmitting) return;
+    if (submitLock.current || isSubmitting) {
+      return;
+    }
 
-    // Recheck the latest account state before submission.
+    // Recheck the latest authentication state.
     const latestCustomerState = useCustomerAuthStore.getState();
     const latestDealerState = useDealerAuthStore.getState();
 
@@ -245,36 +381,40 @@ function TestDrivePage() {
       return;
     }
 
+    const activeCustomer = latestCustomerState.currentCustomer;
+
     if (
-      !latestCustomerState.currentCustomer ||
+      !activeCustomer ||
+      !isActiveCustomer(activeCustomer) ||
       !latestCustomerState.isAuthenticated()
     ) {
       toast.error("Your customer account is not active. Please login again.");
       return;
     }
 
-    const activeCustomer = latestCustomerState.currentCustomer;
-
-    // Recheck the latest inventory immediately before submission.
+    // Recheck inventory immediately before submission.
     const latestInventoryState = useNewCarStore.getState();
 
     const latestManagedCar = latestInventoryState.cars.find(
-      (item) => item.slug === car?.slug,
+      (item) => item.slug === slug,
     );
 
     const latestDeletedCar = latestInventoryState.deletedCars.some(
-      (item) => item.car.slug === car?.slug || item.car.id === car?.id,
+      (item) =>
+        item.car.slug === slug ||
+        (latestManagedCar && item.car.id === latestManagedCar.id),
     );
 
-    const latestDemoCar = car
-      ? newCars.find((item) => item.slug === car.slug)
-      : undefined;
+    if (latestDeletedCar) {
+      toast.error("This car is no longer available.");
+      return;
+    }
 
-    // If the page initially resolved a managed listing, do not fall back
-    // to demo data if that managed listing has disappeared.
-    const currentCar = latestDeletedCar
-      ? undefined
-      : (latestManagedCar ?? (dealerCar ? undefined : latestDemoCar));
+    // Managed inventory always takes priority over demo inventory.
+    const latestDemoCar = newCars.find((item) => item.slug === slug);
+
+    const currentCar: NewCar | undefined =
+      latestManagedCar ?? (dealerCar ? undefined : latestDemoCar);
 
     if (!currentCar) {
       toast.error("This car is no longer available.");
@@ -290,42 +430,51 @@ function TestDrivePage() {
       return;
     }
 
-    // Managed inventory must belong to an eligible dealer.
-    if (latestManagedCar) {
-      const latestDealer = latestDealerState.dealers.find(
-        (dealer) => dealer.id === latestManagedCar.dealerId,
+    if (
+      latestManagedCar &&
+      !isEligibleManagedCar(latestManagedCar, latestDealerState.dealers)
+    ) {
+      toast.error(
+        "This seller or listing is no longer eligible for test drive requests.",
       );
-
-      if (!latestDealer || !isDealerEligibleForPublicListings(latestDealer)) {
-        toast.error(
-          "The seller is not currently eligible to receive test drive requests.",
-        );
-        return;
-      }
-    }
-
-    if (!validateForm()) return;
-
-    const currentDhakaDate = getDhakaToday();
-    setToday(currentDhakaDate);
-
-    if (formData.preferredDate < currentDhakaDate) {
-      setErrors((previous) => ({
-        ...previous,
-        preferredDate: "This date has already passed. Select another date.",
-      }));
-
-      toast.error("Please select a valid test drive date.");
       return;
     }
 
-    if (!ALLOWED_TIME_SLOTS.includes(formData.preferredTime)) {
+    if (!validateForm()) {
+      return;
+    }
+
+    // Recheck time immediately before creating the request.
+    const currentDhakaDate = getDhakaToday();
+
+    setToday(currentDhakaDate);
+
+    if (
+      formData.preferredDate < currentDhakaDate ||
+      !isFutureDhakaSlot(formData.preferredDate, formData.preferredTime)
+    ) {
       setErrors((previous) => ({
         ...previous,
-        preferredTime: "Please select an available time slot.",
+        preferredTime: "This time slot has already passed.",
       }));
 
-      toast.error("Please select an available time slot.");
+      toast.error("Please select a future time slot.");
+      return;
+    }
+
+    // Use the active account ID and verified account contact details
+    // as the identity source. Form contact details remain editable.
+    const customerName = formData.customerName.trim();
+    const customerPhone = formData.phone.trim();
+    const customerEmail = formData.email.trim().toLowerCase();
+
+    if (
+      !customerName ||
+      !customerPhone ||
+      !customerEmail ||
+      !activeCustomer.id
+    ) {
+      toast.error("Please complete your customer information.");
       return;
     }
 
@@ -346,9 +495,9 @@ function TestDrivePage() {
         carPrice: currentCar.price,
 
         customerId: activeCustomer.id,
-        customerName: formData.customerName.trim(),
-        customerEmail: formData.email.trim(),
-        customerPhone: formData.phone.trim(),
+        customerName,
+        customerEmail,
+        customerPhone,
 
         dealerId: currentCar.dealerId,
         dealerName: currentCar.dealerName,
@@ -363,7 +512,8 @@ function TestDrivePage() {
         updatedAt: now,
       };
 
-      const success = addTestDrive(testDrive);
+      // Use getState() to avoid relying on a stale action reference.
+      const success = useTestDriveStore.getState().addTestDrive(testDrive);
 
       if (!success) {
         toast.error(
@@ -521,8 +671,6 @@ function TestDrivePage() {
     );
   }
 
-  const carImage = car.images?.[0];
-
   return (
     <main className="min-h-screen bg-[var(--background)]">
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -678,7 +826,7 @@ function TestDrivePage() {
                         onChange={handleChange}
                         placeholder="Enter your full name"
                         autoComplete="name"
-                        maxLength={100}
+                        maxLength={MAX_NAME_LENGTH}
                         aria-invalid={Boolean(errors.customerName)}
                         className={`${inputClass} pl-11`}
                       />
@@ -738,7 +886,7 @@ function TestDrivePage() {
                           onChange={handleChange}
                           placeholder="example@email.com"
                           autoComplete="email"
-                          maxLength={254}
+                          maxLength={MAX_EMAIL_LENGTH}
                           aria-invalid={Boolean(errors.email)}
                           className={`${inputClass} pl-11`}
                         />
@@ -820,13 +968,25 @@ function TestDrivePage() {
                         className={`${inputClass} appearance-none pl-11`}
                       >
                         <option value="">Select a time</option>
-                        <option value="10:00">10:00 AM</option>
-                        <option value="11:00">11:00 AM</option>
-                        <option value="12:00">12:00 PM</option>
-                        <option value="14:00">2:00 PM</option>
-                        <option value="15:00">3:00 PM</option>
-                        <option value="16:00">4:00 PM</option>
-                        <option value="17:00">5:00 PM</option>
+                        {ALLOWED_TIME_SLOTS.map((slot) => {
+                          const disabled =
+                            Boolean(formData.preferredDate) &&
+                            !isFutureDhakaSlot(formData.preferredDate, slot);
+
+                          const [hour, minute] = slot.split(":").map(Number);
+
+                          const period = hour >= 12 ? "PM" : "AM";
+                          const displayHour = hour % 12 || 12;
+
+                          const label = `${displayHour}:${String(minute).padStart(2, "0")} ${period}`;
+
+                          return (
+                            <option key={slot} value={slot} disabled={disabled}>
+                              {label}
+                              {disabled ? " (Passed)" : ""}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
                     {errors.preferredTime && (
@@ -834,6 +994,13 @@ function TestDrivePage() {
                         {errors.preferredTime}
                       </p>
                     )}
+                    {formData.preferredDate &&
+                      availableTimeSlots.length === 0 && (
+                        <p className={errorClass} role="status">
+                          No future time slots remain today. Please select
+                          another date.
+                        </p>
+                      )}
                   </div>
                 </div>
 
@@ -874,7 +1041,7 @@ function TestDrivePage() {
                   value={formData.message}
                   onChange={handleChange}
                   rows={4}
-                  maxLength={2000}
+                  maxLength={MAX_MESSAGE_LENGTH}
                   placeholder="Tell the dealer anything they should know..."
                   aria-invalid={Boolean(errors.message)}
                   className={`${inputClass} resize-none`}
@@ -953,10 +1120,11 @@ function TestDrivePage() {
           <aside className="space-y-5 lg:sticky lg:top-24">
             <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm">
               <div className="relative flex h-56 items-center justify-center bg-[var(--surface-secondary)]">
-                {carImage ? (
+                {carImage && !imageFailed ? (
                   <img
                     src={carImage}
                     alt={car.title}
+                    onError={() => setImageFailed(true)}
                     className="h-56 w-full object-cover"
                   />
                 ) : (

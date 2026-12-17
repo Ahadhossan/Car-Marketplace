@@ -6,16 +6,21 @@ export type OfferStatus =
   | "withdrawn"
   | "expired";
 
+export type OfferListingType = "new" | "used";
+
 export type OfferActorRole = "customer" | "individual" | "dealer";
 
 export interface CarOffer {
   id: string;
   reference: string;
 
+  listingType: OfferListingType;
+
   carId: string;
   carSlug: string;
   carTitle: string;
   carImage: string;
+
   askingPrice: number;
   offeredPrice: number;
 
@@ -30,7 +35,10 @@ export interface CarOffer {
 
   message?: string;
   sellerMessage?: string;
+
   counterOfferPrice?: number;
+  counteredAt?: string;
+  counterOfferExpiresAt?: string;
 
   status: OfferStatus;
 
@@ -43,10 +51,13 @@ export interface CarOffer {
 }
 
 export interface CreateOfferData {
+  listingType: OfferListingType;
+
   carId: string;
   carSlug: string;
   carTitle: string;
   carImage: string;
+
   askingPrice: number;
   offeredPrice: number;
 

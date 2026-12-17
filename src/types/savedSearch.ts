@@ -1,4 +1,8 @@
-export type SavedSearchMarketplace = "new" | "used";
+export type SavedSearchMarketplace =
+  | "new"
+  | "used"
+  | "new-motorcycle"
+  | "used-motorcycle";
 
 export interface NewCarSearchFilters {
   search: string;
@@ -33,7 +37,47 @@ export interface UsedCarSearchFilters {
   sort: string;
 }
 
-export type SavedSearchFilters = NewCarSearchFilters | UsedCarSearchFilters;
+export interface NewMotorcycleSearchFilters {
+  search: string;
+  brand: string;
+  model: string;
+  fuel: string;
+  transmission: string;
+  district: string;
+  city: string;
+  area: string;
+  minPrice: string;
+  maxPrice: string;
+  minEngineCC: string;
+  maxEngineCC: string;
+  sort: string;
+  availability: string;
+}
+
+export interface UsedMotorcycleSearchFilters {
+  search: string;
+  brand: string;
+  model: string;
+  fuel: string;
+  transmission: string;
+  condition: string;
+  district: string;
+  city: string;
+  area: string;
+  minPrice: string;
+  maxPrice: string;
+  minEngineCC: string;
+  maxEngineCC: string;
+  maxMileage: string;
+  sort: string;
+  availability: string;
+}
+
+export type SavedSearchFilters =
+  | NewCarSearchFilters
+  | UsedCarSearchFilters
+  | NewMotorcycleSearchFilters
+  | UsedMotorcycleSearchFilters;
 
 export interface SavedSearch {
   id: string;

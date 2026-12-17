@@ -49,17 +49,19 @@ function getActiveSeller(): ActiveSeller | null {
   const dealerAuth = useDealerAuthStore.getState();
 
   if (dealerAuth.currentDealer?.id) {
+    if (!dealerAuth.isAuthenticated()) {
+      return null;
+    }
+
     const dealer = dealerAuth.dealers.find(
       (item) => item.id === dealerAuth.currentDealer?.id,
     );
 
-    if (!dealer) return null;
-
-    if (dealer.registrationCategory !== "authorized-dealer") {
-      return null;
-    }
-
-    if (!isDealerEligibleForPublicListings(dealer)) {
+    if (
+      !dealer ||
+      dealer.registrationCategory !== "authorized-dealer" ||
+      !isDealerEligibleForPublicListings(dealer)
+    ) {
       return null;
     }
 
@@ -133,8 +135,15 @@ function isValidUsedCar(car: UsedCar): boolean {
     return false;
   }
 
-  // Description is optional.
   if (typeof car.description !== "string" || car.description.length > 3000) {
+    return false;
+  }
+
+  if (
+    !isValidString(car.createdAt) ||
+    !Number.isFinite(Date.parse(car.createdAt)) ||
+    typeof car.negotiable !== "boolean"
+  ) {
     return false;
   }
 
@@ -187,24 +196,85 @@ function normalizeCar(car: UsedCar): UsedCar {
     title: car.title.trim(),
     brand: car.brand.trim(),
     model: car.model.trim(),
-    description:
-      typeof car.description === "string" ? car.description.trim() : "",
+    description: car.description.trim(),
     location: car.location.trim(),
     address: car.address.trim(),
     sellerId: car.sellerId.trim(),
     sellerName: car.sellerName.trim(),
     phone: car.phone.trim(),
-    images: Array.isArray(car.images)
-      ? car.images.map((image) => image.trim())
-      : [],
-    features: Array.isArray(car.features)
-      ? car.features.map((feature) => feature.trim())
-      : [],
+    images: car.images.map((image) => image.trim()),
+    features: car.features.map((feature) => feature.trim()),
   };
 }
 
 function normalizeSlug(slug: string): string {
   return slug.trim().toLowerCase();
+}
+
+function normalizeCars(value: unknown): UsedCar[] {
+  if (!Array.isArray(value)) return [];
+
+  const result: UsedCar[] = [];
+  const usedIds = new Set<string>();
+  const usedSlugs = new Set<string>();
+
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+
+    try {
+      const normalized = normalizeCar(item as UsedCar);
+
+      if (!isValidUsedCar(normalized)) continue;
+
+      const id = normalized.id;
+      const slug = normalizeSlug(normalized.slug);
+
+      if (usedIds.has(id) || usedSlugs.has(slug)) continue;
+
+      usedIds.add(id);
+      usedSlugs.add(slug);
+      result.push(normalized);
+    } catch {
+      continue;
+    }
+  }
+
+  return result;
+}
+
+function normalizeDeletedCars(value: unknown): DeletedUsedCar[] {
+  if (!Array.isArray(value)) return [];
+
+  const result: DeletedUsedCar[] = [];
+
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+
+    const deletedItem = item as DeletedUsedCar;
+
+    if (
+      !deletedItem.car ||
+      typeof deletedItem.deletedAt !== "string" ||
+      !Number.isFinite(Date.parse(deletedItem.deletedAt))
+    ) {
+      continue;
+    }
+
+    try {
+      const car = normalizeCar(deletedItem.car);
+
+      if (!isValidUsedCar(car)) continue;
+
+      result.push({
+        car,
+        deletedAt: deletedItem.deletedAt,
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  return result;
 }
 
 // --------------------------------------------------
@@ -367,16 +437,15 @@ export const useUsedCarStore = create<UsedCarState>()(
           };
         }
 
+        // Only explicitly permitted fields can be updated.
         const updatedCar = normalizeCar({
           ...existingCar,
-          ...updatedData,
-
-          id: existingCar.id,
-          sellerId: existingCar.sellerId,
-          sellerName: existingCar.sellerName,
-          sellerType: existingCar.sellerType,
-          sellerVerified: existingCar.sellerVerified,
-          phone: existingCar.phone,
+          price: updatedData.price ?? existingCar.price,
+          mileage: updatedData.mileage ?? existingCar.mileage,
+          condition: updatedData.condition ?? existingCar.condition,
+          description: updatedData.description ?? existingCar.description,
+          negotiable: updatedData.negotiable ?? existingCar.negotiable,
+          status: updatedData.status ?? existingCar.status,
         });
 
         if (!isValidUsedCar(updatedCar)) {
@@ -503,9 +572,9 @@ export const useUsedCarStore = create<UsedCarState>()(
           };
         }
 
+        // Preserve the original listing status.
         const restoredCar: UsedCar = {
           ...deletedItem.car,
-          status: "available",
         };
 
         set((current) => ({
@@ -591,6 +660,37 @@ export const useUsedCarStore = create<UsedCarState>()(
     {
       name: "autonest-used-cars",
       storage: createJSONStorage(() => localStorage),
+
+      merge: (persistedState, currentState) => {
+        const persisted = persistedState as Partial<UsedCarState> | undefined;
+
+        const cars = normalizeCars(persisted?.cars);
+        const deletedCars = normalizeDeletedCars(persisted?.deletedCars);
+
+        // Avoid duplicate IDs/slugs across active and deleted records.
+        const activeIds = new Set(cars.map((car) => car.id));
+        const activeSlugs = new Set(cars.map((car) => normalizeSlug(car.slug)));
+
+        const safeDeletedCars = deletedCars.filter((item) => {
+          const id = item.car.id;
+          const slug = normalizeSlug(item.car.slug);
+
+          if (activeIds.has(id) || activeSlugs.has(slug)) {
+            return false;
+          }
+
+          activeIds.add(id);
+          activeSlugs.add(slug);
+
+          return true;
+        });
+
+        return {
+          ...currentState,
+          cars,
+          deletedCars: safeDeletedCars,
+        };
+      },
     },
   ),
 );

@@ -3,27 +3,27 @@ import type { FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
+  AlertCircle,
   BadgeCheck,
   CalendarDays,
   CarFront,
   CheckCircle2,
+  ClipboardCheck,
+  FileCheck2,
+  FileText,
+  Flag,
   Fuel,
   Gauge,
+  HandCoins,
   MapPin,
+  MessageCircle,
+  Palette,
   Phone,
+  Send,
   Settings2,
   ShieldCheck,
   UserRound,
-  FileCheck2,
-  Palette,
-  MessageCircle,
-  HandCoins,
   X,
-  Send,
-  ClipboardCheck,
-  FileText,
-  AlertCircle,
-  Flag,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -34,6 +34,7 @@ import TotalCostEstimator from "../../../components/common/TotalCostEstimator";
 import CarInspectionChecklist from "../../../components/cars/CarInspectionChecklist";
 import { usedCars } from "../../../data/usedCars";
 import CarImageGallery from "../../../components/common/CarImageGallery";
+
 import { useRecentlyViewedStore } from "../../../store/recentlyViewedStore";
 import { useUsedCarStore } from "../../../store/usedCarStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
@@ -160,7 +161,7 @@ function getInitials(name: string) {
 }
 
 // --------------------------------------------------
-// Inspection and document status helpers
+// Inspection and document helpers
 // --------------------------------------------------
 
 function getInspectionStatusLabel(status: UsedCarInspectionStatus) {
@@ -217,7 +218,7 @@ function getDocumentStatusClass(status: UsedCarDocumentStatus) {
 }
 
 // --------------------------------------------------
-// Report helpers
+// Report options
 // --------------------------------------------------
 
 const reportReasonOptions: {
@@ -278,22 +279,26 @@ const reportReasonOptions: {
 
 function resolveUsedCar(
   slug: string | undefined,
-  customerCars: UsedCar[],
+  persistedCars: UsedCar[],
   deletedCars: { car: UsedCar; deletedAt: string }[],
 ) {
   if (!slug) return undefined;
 
   const deletedIds = new Set(deletedCars.map((item) => item.car.id));
+
   const deletedSlugs = new Set(deletedCars.map((item) => item.car.slug));
 
-  const customerCar = customerCars.find((item) => item.slug === slug);
+  const persistedCar = persistedCars.find((item) => item.slug === slug);
 
-  if (customerCar) {
-    if (deletedIds.has(customerCar.id) || deletedSlugs.has(customerCar.slug)) {
+  if (persistedCar) {
+    if (
+      deletedIds.has(persistedCar.id) ||
+      deletedSlugs.has(persistedCar.slug)
+    ) {
       return undefined;
     }
 
-    return customerCar.status === "available" ? customerCar : undefined;
+    return persistedCar.status === "available" ? persistedCar : undefined;
   }
 
   if (deletedSlugs.has(slug)) {
@@ -310,6 +315,61 @@ function resolveUsedCar(
 }
 
 // --------------------------------------------------
+// Seller eligibility helpers
+// --------------------------------------------------
+
+function isEligiblePersistedSeller(
+  car: UsedCar,
+  customerAccounts: ReturnType<
+    typeof useCustomerAuthStore.getState
+  >["customers"],
+  dealerAccounts: ReturnType<typeof useDealerAuthStore.getState>["dealers"],
+) {
+  if (car.sellerType === "individual") {
+    const customer = customerAccounts.find((item) => item.id === car.sellerId);
+
+    return Boolean(customer && customer.accountStatus === "active");
+  }
+
+  if (car.sellerType === "dealer") {
+    const dealer = dealerAccounts.find((item) => item.id === car.sellerId);
+
+    return Boolean(
+      dealer &&
+      dealer.registrationCategory === "authorized-dealer" &&
+      isDealerEligibleForPublicListings(dealer),
+    );
+  }
+
+  return false;
+}
+
+function isEligibleLiveListing(
+  car: UsedCar,
+  persistedCars: UsedCar[],
+  deletedCars: { car: UsedCar; deletedAt: string }[],
+  customerAccounts: ReturnType<
+    typeof useCustomerAuthStore.getState
+  >["customers"],
+  dealerAccounts: ReturnType<typeof useDealerAuthStore.getState>["dealers"],
+) {
+  const liveCar = persistedCars.find((item) => item.id === car.id);
+
+  if (
+    !liveCar ||
+    liveCar.slug !== car.slug ||
+    liveCar.status !== "available" ||
+    deletedCars.some(
+      (item) => item.car.id === liveCar.id || item.car.slug === liveCar.slug,
+    )
+  ) {
+    return false;
+  }
+
+  return isEligiblePersistedSeller(liveCar, customerAccounts, dealerAccounts);
+}
+
+// --------------------------------------------------
 // Main Page
 // --------------------------------------------------
 
@@ -318,7 +378,8 @@ function UsedCarDetailsPage() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const customerCars = useUsedCarStore((state) => state.cars);
+  const persistedCars = useUsedCarStore((state) => state.cars);
+
   const deletedCars = useUsedCarStore((state) => state.deletedCars);
 
   const customerAccounts = useCustomerAuthStore((state) => state.customers);
@@ -337,20 +398,17 @@ function UsedCarDetailsPage() {
 
   const createReport = useReportStore((state) => state.createReport);
 
-  // --------------------------------------------------
-  // Make an Offer state
-  // --------------------------------------------------
-
   const createOffer = useOfferStore((state) => state.createOffer);
 
+  // --------------------------------------------------
+  // Modal states
+  // --------------------------------------------------
+
   const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
+
   const [offerAmount, setOfferAmount] = useState("");
   const [offerError, setOfferError] = useState("");
   const [isOfferSubmitting, setIsOfferSubmitting] = useState(false);
-
-  // --------------------------------------------------
-  // Report state
-  // --------------------------------------------------
 
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
 
@@ -362,32 +420,68 @@ function UsedCarDetailsPage() {
   );
 
   const [reportDescription, setReportDescription] = useState("");
+
   const [reportError, setReportError] = useState("");
 
   // --------------------------------------------------
-  // Resolve public listing
+  // Resolve listing
   // --------------------------------------------------
 
   const car = useMemo(
-    () => resolveUsedCar(slug, customerCars, deletedCars),
-    [slug, customerCars, deletedCars],
+    () => resolveUsedCar(slug, persistedCars, deletedCars),
+    [slug, persistedCars, deletedCars],
   );
+
+  const isPersistedCar = Boolean(
+    car && persistedCars.some((item) => item.id === car.id),
+  );
+
+  const customerSeller = car
+    ? customerAccounts.find((seller) => seller.id === car.sellerId)
+    : undefined;
+
+  const dealerSeller = car
+    ? dealerAccounts.find((seller) => seller.id === car.sellerId)
+    : undefined;
+
+  const isCustomerSellerActive =
+    car?.sellerType === "individual" &&
+    Boolean(customerSeller && customerSeller.accountStatus === "active");
+
+  // A showroom is not eligible to publish Used Cars.
+  const isDealerSellerEligible =
+    car?.sellerType === "dealer" &&
+    Boolean(
+      dealerSeller &&
+      dealerSeller.registrationCategory === "authorized-dealer" &&
+      isDealerEligibleForPublicListings(dealerSeller),
+    );
+
+  // Demo listings remain available as sample data.
+  // Persisted listings must have an eligible seller.
+  const isPublicSellerEligible =
+    !isPersistedCar ||
+    (car?.sellerType === "individual" && isCustomerSellerActive) ||
+    (car?.sellerType === "dealer" && isDealerSellerEligible);
+
+  const isPublicCarAvailable =
+    Boolean(car) && car?.status === "available" && isPublicSellerEligible;
 
   // --------------------------------------------------
   // Recently viewed
   // --------------------------------------------------
 
   useEffect(() => {
-    if (car?.slug && car.status === "available") {
+    if (isPublicCarAvailable && car?.slug) {
       addRecentlyViewed(car.slug, "used");
     }
-  }, [car?.slug, car?.status, addRecentlyViewed]);
+  }, [car?.slug, isPublicCarAvailable, addRecentlyViewed]);
 
   // --------------------------------------------------
   // Not found / unavailable
   // --------------------------------------------------
 
-  if (!car) {
+  if (!car || !isPublicCarAvailable) {
     return (
       <main className="flex min-h-[70vh] items-center justify-center bg-[var(--background)] px-5 py-20">
         <div className="max-w-md text-center">
@@ -414,27 +508,14 @@ function UsedCarDetailsPage() {
   }
 
   // --------------------------------------------------
-  // Seller account and eligibility
+  // Seller verification
   // --------------------------------------------------
-
-  const customerSeller =
-    car.sellerType === "individual"
-      ? customerAccounts.find((seller) => seller.id === car.sellerId)
-      : undefined;
-
-  const dealerSeller =
-    car.sellerType === "dealer"
-      ? dealerAccounts.find((seller) => seller.id === car.sellerId)
-      : undefined;
-
-  const isDealerSellerEligible =
-    car.sellerType === "dealer" &&
-    Boolean(dealerSeller) &&
-    isDealerEligibleForPublicListings(dealerSeller!);
 
   const isSellerVerified =
     Boolean(car.sellerVerified) &&
-    (car.sellerType === "individual" || isDealerSellerEligible);
+    (car.sellerType === "individual"
+      ? isCustomerSellerActive
+      : isDealerSellerEligible);
 
   // --------------------------------------------------
   // Seller profile route
@@ -449,32 +530,34 @@ function UsedCarDetailsPage() {
 
   // --------------------------------------------------
   // Contact privacy
-  // Fail closed: missing account/settings or
-  // unverified seller means no direct contact.
   // --------------------------------------------------
+
+  const sellerAccountAvailable =
+    car.sellerType === "individual"
+      ? isCustomerSellerActive
+      : isDealerSellerEligible;
 
   const sellerContactPrivacy = {
     showPhone:
+      sellerAccountAvailable &&
       isSellerVerified &&
       (car.sellerType === "individual"
         ? customerSeller?.contactPrivacy?.showPhone === true
-        : isDealerSellerEligible &&
-          dealerSeller?.contactPrivacy?.showPhone === true),
+        : dealerSeller?.contactPrivacy?.showPhone === true),
 
     showWhatsApp:
+      sellerAccountAvailable &&
       isSellerVerified &&
       (car.sellerType === "individual"
         ? customerSeller?.contactPrivacy?.showWhatsApp === true
-        : isDealerSellerEligible &&
-          dealerSeller?.contactPrivacy?.showWhatsApp === true),
+        : dealerSeller?.contactPrivacy?.showWhatsApp === true),
   };
 
-  const sellerContactNumber =
-    car.sellerType === "individual"
+  const sellerContactNumber = sellerAccountAvailable
+    ? car.sellerType === "individual"
       ? customerSeller?.phone || ""
-      : isDealerSellerEligible
-        ? dealerSeller?.phone || ""
-        : "";
+      : dealerSeller?.phone || ""
+    : "";
 
   const normalizedSellerPhone = normalizeBangladeshPhone(sellerContactNumber);
 
@@ -500,8 +583,9 @@ function UsedCarDetailsPage() {
   const hasWhatsAppContact = Boolean(whatsAppUrl);
   const hasAnyContact = hasPhoneContact || hasWhatsAppContact;
 
-  const contactUnavailableMessage =
-    !showPhone && !showWhatsApp
+  const contactUnavailableMessage = !sellerAccountAvailable
+    ? "Seller account is unavailable."
+    : !showPhone && !showWhatsApp
       ? "Seller has disabled direct contact."
       : "Valid contact number unavailable.";
 
@@ -522,10 +606,6 @@ function UsedCarDetailsPage() {
         ? "Registered Showroom"
         : "Authorized Dealer"
       : "Individual Seller";
-
-  // const isSellerVerified =
-  //   Boolean(car.sellerVerified) &&
-  //   (car.sellerType === "individual" || isDealerSellerEligible);
 
   const sellerInitials = getInitials(sellerName);
   const features = car.features || [];
@@ -597,9 +677,12 @@ function UsedCarDetailsPage() {
 
   const ownershipValue = `${formatNumber(car.ownership)} Owner(s)`;
 
-  const accidentHistoryLabel = car.accidentHistory
-    ? "Accident Reported"
-    : "Seller reports no accident";
+  const accidentHistoryLabel =
+    car.accidentHistory === true
+      ? "Accident Reported"
+      : car.accidentHistory === false
+        ? "Seller reports no accident"
+        : "Not provided";
 
   // --------------------------------------------------
   // Inspection information
@@ -624,23 +707,129 @@ function UsedCarDetailsPage() {
   const documents = car.documents || [];
 
   // --------------------------------------------------
-  // Listing ownership
+  // Current account and listing ownership
   // --------------------------------------------------
+
+  const activeCurrentCustomer = currentCustomer
+    ? customerAccounts.find(
+        (customer) =>
+          customer.id === currentCustomer.id &&
+          customer.accountStatus === "active",
+      )
+    : undefined;
+
+  const activeCurrentDealer = currentDealer
+    ? dealerAccounts.find((dealer) => dealer.id === currentDealer.id)
+    : undefined;
 
   const isOwnListing =
     (car.sellerType === "individual" &&
-      Boolean(currentCustomer?.id) &&
-      currentCustomer?.id === car.sellerId) ||
+      Boolean(activeCurrentCustomer) &&
+      activeCurrentCustomer?.id === car.sellerId) ||
     (car.sellerType === "dealer" &&
-      Boolean(currentDealer?.id) &&
-      currentDealer?.id === car.sellerId);
+      Boolean(
+        activeCurrentDealer &&
+        activeCurrentDealer.registrationCategory === "authorized-dealer" &&
+        isDealerEligibleForPublicListings(activeCurrentDealer),
+      ) &&
+      activeCurrentDealer?.id === car.sellerId);
 
   // --------------------------------------------------
-  // Make an Offer helpers
+  // Customer session helpers
   // --------------------------------------------------
 
+  const redirectToCustomerLogin = () => {
+    navigate("/customer/login", {
+      state: {
+        from: {
+          pathname: location.pathname,
+          search: location.search,
+          hash: location.hash,
+        },
+        accountType: "customer",
+      },
+    });
+  };
+
+  const getActiveCustomerSession = () => {
+    const auth = useCustomerAuthStore.getState();
+
+    if (!auth.isAuthenticated() || !auth.currentCustomer) {
+      return null;
+    }
+
+    const customer = auth.customers.find(
+      (item) => item.id === auth.currentCustomer?.id,
+    );
+
+    if (!customer || customer.accountStatus !== "active") {
+      return null;
+    }
+
+    return customer;
+  };
+
+  const hasActiveDealerSession = () => {
+    const auth = useDealerAuthStore.getState();
+
+    return Boolean(auth.currentDealer && auth.isAuthenticated());
+  };
+
   // --------------------------------------------------
-  // Make an Offer handlers
+  // Latest listing and seller validation
+  // --------------------------------------------------
+
+  const validateLatestListing = (requireNegotiable = false) => {
+    const usedCarState = useUsedCarStore.getState();
+    const customerState = useCustomerAuthStore.getState();
+    const dealerState = useDealerAuthStore.getState();
+
+    const liveCar = usedCarState.cars.find((item) => item.id === car.id);
+
+    if (
+      !liveCar ||
+      liveCar.slug !== car.slug ||
+      liveCar.status !== "available" ||
+      liveCar.sellerId !== car.sellerId ||
+      liveCar.sellerType !== car.sellerType ||
+      usedCarState.deletedCars.some(
+        (item) => item.car.id === liveCar.id || item.car.slug === liveCar.slug,
+      )
+    ) {
+      return {
+        success: false as const,
+        message: "This listing is no longer available.",
+      };
+    }
+
+    if (requireNegotiable && !liveCar.negotiable) {
+      return {
+        success: false as const,
+        message: "This car is no longer accepting offers.",
+      };
+    }
+
+    if (
+      !isEligiblePersistedSeller(
+        liveCar,
+        customerState.customers,
+        dealerState.dealers,
+      )
+    ) {
+      return {
+        success: false as const,
+        message: "The seller account is no longer eligible.",
+      };
+    }
+
+    return {
+      success: true as const,
+      car: liveCar,
+    };
+  };
+
+  // --------------------------------------------------
+  // Make an Offer
   // --------------------------------------------------
 
   const canMakeOffer =
@@ -650,27 +839,26 @@ function UsedCarDetailsPage() {
     Boolean(car.sellerId);
 
   const handleOpenOffer = () => {
-    if (currentDealer) {
+    if (hasActiveDealerSession()) {
       toast.error("Dealer accounts cannot make customer offers.");
       return;
     }
 
-    const auth = useCustomerAuthStore.getState();
+    const customer = getActiveCustomerSession();
 
-    if (!auth.isAuthenticated() || !auth.currentCustomer) {
-      navigate("/customer/login", {
-        state: {
-          from: {
-            pathname: location.pathname,
-            search: location.search,
-            hash: location.hash,
-          },
-        },
-      });
+    if (!customer) {
+      redirectToCustomerLogin();
       return;
     }
 
-    if (isOwnListing) {
+    const validation = validateLatestListing(true);
+
+    if (!validation.success) {
+      toast.error(validation.message);
+      return;
+    }
+
+    if (customer.id === validation.car.sellerId) {
       toast.error("You cannot make an offer on your own listing.");
       return;
     }
@@ -686,36 +874,30 @@ function UsedCarDetailsPage() {
 
     if (isOfferSubmitting) return;
 
-    if (currentDealer) {
+    if (hasActiveDealerSession()) {
       setOfferError("Dealer accounts cannot make customer offers.");
       return;
     }
 
-    const auth = useCustomerAuthStore.getState();
+    const customer = getActiveCustomerSession();
 
-    if (!auth.isAuthenticated() || !auth.currentCustomer) {
+    if (!customer) {
       setIsOfferModalOpen(false);
-
-      navigate("/customer/login", {
-        state: {
-          from: {
-            pathname: location.pathname,
-            search: location.search,
-            hash: location.hash,
-          },
-        },
-      });
-
+      redirectToCustomerLogin();
       return;
     }
 
-    if (isOwnListing) {
+    const validation = validateLatestListing(true);
+
+    if (!validation.success) {
+      setOfferError(validation.message);
+      return;
+    }
+
+    const liveCar = validation.car;
+
+    if (customer.id === liveCar.sellerId) {
       setOfferError("You cannot make an offer on your own listing.");
-      return;
-    }
-
-    if (car.status !== "available" || !car.negotiable) {
-      setOfferError("This car is no longer accepting offers.");
       return;
     }
 
@@ -726,31 +908,42 @@ function UsedCarDetailsPage() {
       return;
     }
 
-    if (amount >= car.price) {
-      setOfferError("Your offer must be lower than the asking price.");
+    if (
+      !Number.isSafeInteger(liveCar.price) ||
+      liveCar.price <= 0 ||
+      amount >= liveCar.price
+    ) {
+      setOfferError("Your offer must be lower than the current asking price.");
       return;
     }
 
-    if (!car.sellerId) {
+    if (!liveCar.sellerId) {
       setOfferError("Seller information is unavailable.");
       return;
     }
+
+    const latestDealer = useDealerAuthStore
+      .getState()
+      .dealers.find((dealer) => dealer.id === liveCar.sellerId);
 
     setIsOfferSubmitting(true);
     setOfferError("");
 
     try {
       const createdOffer = createOffer({
-        carId: car.id,
-        carSlug: car.slug,
-        carTitle: car.title,
-        carImage: car.images?.[0] || "",
-        askingPrice: car.price,
+        carId: liveCar.id,
+        carSlug: liveCar.slug,
+        carTitle: liveCar.title,
+        carImage: liveCar.images?.[0] || "",
+        askingPrice: liveCar.price,
         offeredPrice: amount,
 
-        sellerId: car.sellerId,
-        sellerType: car.sellerType,
-        sellerName,
+        sellerId: liveCar.sellerId,
+        sellerType: liveCar.sellerType,
+        sellerName:
+          liveCar.sellerType === "dealer"
+            ? latestDealer?.businessName || liveCar.sellerName || "Car Dealer"
+            : liveCar.sellerName || "Private Seller",
 
         message: "",
       });
@@ -774,47 +967,24 @@ function UsedCarDetailsPage() {
     }
   };
 
-  const offerWhatsAppMessage = encodeURIComponent(
-    `Hello ${sellerName},
-
-I am interested in your ${car.title} listed on AutoNest.
-
-Asking Price: ${formatPrice(car.price)}
-My Offer: ${formatPrice(Number(offerAmount))}
-
-I would like to discuss this offer with you.
-
-Thank you.`,
-  );
-
-  const offerWhatsAppUrl = whatsAppPhone
-    ? `https://wa.me/${whatsAppPhone}?text=${offerWhatsAppMessage}`
-    : "";
-
   // --------------------------------------------------
-  // Report Listing / Seller handlers
+  // Report Listing / Seller
   // --------------------------------------------------
 
   const handleOpenReport = (targetType: ReportTargetType) => {
-    if (currentDealer) {
+    if (hasActiveDealerSession()) {
       toast.error("Dealer accounts cannot submit customer reports.");
       return;
     }
 
-    if (!currentCustomer) {
-      navigate("/customer/login", {
-        state: {
-          from: {
-            pathname: location.pathname,
-            search: location.search,
-            hash: location.hash,
-          },
-        },
-      });
+    const customer = getActiveCustomerSession();
+
+    if (!customer) {
+      redirectToCustomerLogin();
       return;
     }
 
-    if (isOwnListing) {
+    if (customer.id === car.sellerId) {
       toast.error("You cannot report your own listing.");
       return;
     }
@@ -824,10 +994,19 @@ Thank you.`,
       return;
     }
 
+    const validation = validateLatestListing();
+
+    if (!validation.success) {
+      toast.error(validation.message);
+      return;
+    }
+
     setReportTargetType(targetType);
+
     setReportReason(
       targetType === "seller" ? "suspicious_seller" : "misleading_information",
     );
+
     setReportDescription("");
     setReportError("");
     setIsReportModalOpen(true);
@@ -836,39 +1015,49 @@ Thank you.`,
   const handleReportSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (currentDealer) {
+    if (hasActiveDealerSession()) {
       setReportError("Dealer accounts cannot submit customer reports.");
       return;
     }
 
-    if (!currentCustomer?.id) {
+    const customer = getActiveCustomerSession();
+
+    if (!customer) {
       setIsReportModalOpen(false);
-      navigate("/customer/login", {
-        state: {
-          from: {
-            pathname: location.pathname,
-            search: location.search,
-            hash: location.hash,
-          },
-        },
-      });
+      redirectToCustomerLogin();
       return;
     }
 
-    if (isOwnListing) {
+    const validation = validateLatestListing();
+
+    if (!validation.success) {
+      setReportError(validation.message);
+      return;
+    }
+
+    const liveCar = validation.car;
+
+    if (customer.id === liveCar.sellerId) {
       setReportError("You cannot report your own listing.");
       return;
     }
 
-    const targetId = reportTargetType === "listing" ? car.id : car.sellerId;
+    const targetId =
+      reportTargetType === "listing" ? liveCar.id : liveCar.sellerId;
 
     if (!targetId) {
       setReportError("The report target could not be identified.");
       return;
     }
 
-    if (!reportReason) {
-      setReportError("Please select a report reason.");
+    const allowedReason = reportReasonOptions.some(
+      (option) =>
+        option.value === reportReason &&
+        option.targets.includes(reportTargetType),
+    );
+
+    if (!allowedReason) {
+      setReportError("Please select a valid report reason.");
       return;
     }
 
@@ -887,10 +1076,10 @@ Thank you.`,
     const result = createReport({
       targetType: reportTargetType,
       targetId,
-      targetName: reportTargetType === "listing" ? car.title : sellerName,
-      targetSlug: car.slug,
-      reporterId: currentCustomer.id,
-      reporterName: "AutoNest Customer",
+      targetName: reportTargetType === "listing" ? liveCar.title : sellerName,
+      targetSlug: liveCar.slug,
+      reporterId: customer.id,
+      reporterName: customer.fullName,
       reason: reportReason,
       description: trimmedDescription,
     });

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 
 import type {
   CarBooking,
@@ -8,6 +8,7 @@ import type {
 } from "../types/booking";
 
 import { useNewCarStore } from "./newCarStore";
+import { useUsedCarStore } from "./usedCarStore";
 import {
   isDealerEligibleForPublicListings,
   useDealerAuthStore,
@@ -63,7 +64,7 @@ const MAX_CANCELLATION_REASON_LENGTH = 500;
 const MAX_REVIEW_NOTE_LENGTH = 500;
 const MAX_FUTURE_CLOCK_SKEW_MS = 60 * 1000;
 
-const ALLOWED_BOOKING_TIMES = new Set([
+const ALLOWED_BOOKING_TIMES = [
   "10 AM",
   "11 AM",
   "12 PM",
@@ -71,14 +72,7 @@ const ALLOWED_BOOKING_TIMES = new Set([
   "3 PM",
   "4 PM",
   "5 PM",
-  "10:00 AM",
-  "11:00 AM",
-  "12:00 PM",
-  "2:00 PM",
-  "3:00 PM",
-  "4:00 PM",
-  "5:00 PM",
-]);
+];
 
 const SLOT_OCCUPYING_STATUSES: CarBooking["status"][] = [
   "pending",
@@ -86,6 +80,20 @@ const SLOT_OCCUPYING_STATUSES: CarBooking["status"][] = [
   "cancellation-requested",
   "cancellation-approved",
 ];
+
+const ACTIVE_BOOKING_STATUSES: CarBooking["status"][] = [
+  "pending",
+  "confirmed",
+];
+
+const VALID_BOOKING_STATUSES = [
+  "pending",
+  "confirmed",
+  "expired",
+  "cancellation-requested",
+  "cancellation-approved",
+  "cancelled",
+] as const;
 
 function createId(): string {
   if (
@@ -98,27 +106,65 @@ function createId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 }
 
-function isValidDate(value: string): boolean {
+function isValidDate(value: unknown): value is string {
   return (
     typeof value === "string" &&
     value.trim().length > 0 &&
-    !Number.isNaN(new Date(value).getTime())
+    Number.isFinite(Date.parse(value))
   );
 }
 
-function getDhakaDateString(): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+function getDhakaDateTime(): {
+  date: string;
+  minutes: number;
+} {
+  const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Dhaka",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
   }).formatToParts(new Date());
 
-  const year = parts.find((part) => part.type === "year")?.value;
-  const month = parts.find((part) => part.type === "month")?.value;
-  const day = parts.find((part) => part.type === "day")?.value;
+  const get = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? "";
 
-  return `${year}-${month}-${day}`;
+  return {
+    date: `${get("year")}-${get("month")}-${get("day")}`,
+    minutes: Number(get("hour")) * 60 + Number(get("minute")),
+  };
+}
+
+function normalizeSlotValue(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function normalizeBookingTime(value: string): string {
+  return normalizeSlotValue(value).replace(/^(\d{1,2}):00 (am|pm)$/, "$1 $2");
+}
+
+function getBookingTimeMinutes(value: string): number | null {
+  const normalized = normalizeBookingTime(value);
+  const match = normalized.match(/^(\d{1,2}) (am|pm)$/);
+
+  if (!match) return null;
+
+  const hour = Number(match[1]);
+  const period = match[2];
+
+  if (hour < 1 || hour > 12) return null;
+
+  return period === "am" ? (hour % 12) * 60 : ((hour % 12) + 12) * 60;
+}
+
+function isAllowedBookingTime(value: string): boolean {
+  const normalized = normalizeBookingTime(value);
+
+  return ALLOWED_BOOKING_TIMES.some(
+    (time) => normalizeBookingTime(time) === normalized,
+  );
 }
 
 function isValidBookingDate(value: string): boolean {
@@ -137,52 +183,46 @@ function isValidBookingDate(value: string): boolean {
     return false;
   }
 
-  return value >= getDhakaDateString();
+  return value >= getDhakaDateTime().date;
 }
 
-function normalizeSlotValue(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, " ");
+function isFutureBookingSlot(
+  preferredDate: string,
+  preferredTime: string,
+): boolean {
+  if (
+    !isValidBookingDate(preferredDate) ||
+    !isAllowedBookingTime(preferredTime)
+  ) {
+    return false;
+  }
+
+  const current = getDhakaDateTime();
+
+  if (preferredDate > current.date) return true;
+  if (preferredDate < current.date) return false;
+
+  const requestedMinutes = getBookingTimeMinutes(preferredTime);
+
+  return requestedMinutes !== null && requestedMinutes > current.minutes;
 }
 
-/**
- * Makes 10 AM and 10:00 AM equivalent.
- */
-function normalizeBookingTime(value: string): string {
-  const normalized = normalizeSlotValue(value);
-
-  return normalized.replace(/^(\d{1,2}):00 (am|pm)$/, "$1 $2");
-}
-
-function isAllowedBookingTime(value: string): boolean {
-  const normalizedTime = normalizeBookingTime(value);
-
-  return [...ALLOWED_BOOKING_TIMES].some(
-    (time) => normalizeBookingTime(time) === normalizedTime,
-  );
-}
-
-/**
- * Booking expiry is always based on createdAt + 24 hours.
- *
- * Existing persisted records with a valid expiresAt use that value.
- * Older records without expiresAt use the calculated expiry.
- */
 function getExpiryDate(booking: CarBooking): number {
   if (booking.expiresAt && isValidDate(booking.expiresAt)) {
-    return new Date(booking.expiresAt).getTime();
+    return Date.parse(booking.expiresAt);
   }
 
   if (!isValidDate(booking.createdAt)) {
     return Number.NaN;
   }
 
-  return new Date(booking.createdAt).getTime() + BOOKING_EXPIRY_MS;
+  return Date.parse(booking.createdAt) + BOOKING_EXPIRY_MS;
 }
 
 function isExpired(booking: CarBooking): boolean {
-  const expiryDate = getExpiryDate(booking);
+  const expiry = getExpiryDate(booking);
 
-  return !Number.isFinite(expiryDate) || Date.now() >= expiryDate;
+  return !Number.isFinite(expiry) || Date.now() >= expiry;
 }
 
 function isValidActor(actor: BookingActor): boolean {
@@ -200,19 +240,12 @@ function hasAvailableStock(stock: number): boolean {
   return Number.isFinite(stock) && Number.isInteger(stock) && stock > 0;
 }
 
-/**
- * Returns the currently authenticated and active customer ID.
- *
- * Frontend validation only.
- * Production authorization must also be enforced by the backend.
- */
 function getAuthenticatedCustomerId(): string | null {
   const auth = useCustomerAuthStore.getState();
-  const currentCustomer = auth.currentCustomer;
+  const customer = auth.currentCustomer;
 
-  // Customer and dealer sessions must not be active together.
   if (
-    !currentCustomer ||
+    !customer ||
     useDealerAuthStore.getState().currentDealer ||
     !auth.isAuthenticated()
   ) {
@@ -220,23 +253,58 @@ function getAuthenticatedCustomerId(): string | null {
   }
 
   const account = auth.customers.find(
-    (customer) =>
-      customer.id === currentCustomer.id && customer.accountStatus === "active",
+    (item) => item.id === customer.id && item.accountStatus === "active",
   );
 
   return account?.id ?? null;
 }
 
+function getAuthenticatedCustomer() {
+  const auth = useCustomerAuthStore.getState();
+  const customerId = getAuthenticatedCustomerId();
+
+  if (!customerId) return null;
+
+  return (
+    auth.customers.find(
+      (customer) =>
+        customer.id === customerId && customer.accountStatus === "active",
+    ) ?? null
+  );
+}
+
 function isAuthenticatedCustomer(actor: BookingActor): boolean {
-  if (actor.role !== "customer") {
-    return false;
+  return actor.role === "customer" && getAuthenticatedCustomerId() === actor.id;
+}
+
+/**
+ * Only an active, approved and registration-completed dealer
+ * can access seller-side booking workflows.
+ */
+function getAuthenticatedDealer() {
+  const auth = useDealerAuthStore.getState();
+
+  if (!auth.currentDealer || !auth.isAuthenticated()) {
+    return null;
   }
 
-  const authenticatedCustomerId = getAuthenticatedCustomerId();
-
-  return Boolean(
-    authenticatedCustomerId && authenticatedCustomerId === actor.id,
+  const dealer = auth.dealers.find(
+    (item) => item.id === auth.currentDealer?.id,
   );
+
+  if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
+    return null;
+  }
+
+  return dealer;
+}
+
+function getExpectedDealerRole(
+  dealer: NonNullable<ReturnType<typeof getAuthenticatedDealer>>,
+): "dealer" | "showroom" {
+  return dealer.registrationCategory === "registered-showroom"
+    ? "showroom"
+    : "dealer";
 }
 
 function wasBookedBy(booking: CarBooking, actor: BookingActor): boolean {
@@ -245,17 +313,13 @@ function wasBookedBy(booking: CarBooking, actor: BookingActor): boolean {
   }
 
   // Legacy customer booking compatibility.
-  if (
+  return Boolean(
     actor.role === "customer" &&
     !booking.bookedById &&
     (booking.bookedByRole === undefined ||
       booking.bookedByRole === "customer") &&
-    booking.customerId === actor.id
-  ) {
-    return true;
-  }
-
-  return false;
+    booking.customerId === actor.id,
+  );
 }
 
 function isSellerOfBooking(booking: CarBooking, actor: BookingActor): boolean {
@@ -263,29 +327,25 @@ function isSellerOfBooking(booking: CarBooking, actor: BookingActor): boolean {
     return false;
   }
 
-  return booking.dealerId === actor.id || booking.sellerId === actor.id;
+  const dealer = getAuthenticatedDealer();
+
+  if (!dealer || dealer.id !== actor.id) return false;
+
+  const expectedRole = getExpectedDealerRole(dealer);
+
+  if (actor.role !== expectedRole) return false;
+
+  return booking.dealerId === dealer.id || booking.sellerId === dealer.id;
 }
 
 function canActorRequestCancellation(
   booking: CarBooking,
   actor: BookingActor,
 ): boolean {
-  if (actor.role === "admin") {
-    return false;
-  }
+  if (actor.role === "admin") return false;
 
   if (actor.role === "customer") {
     return isAuthenticatedCustomer(actor) && wasBookedBy(booking, actor);
-  }
-
-  const currentDealer = useDealerAuthStore.getState().currentDealer;
-
-  if (
-    !currentDealer ||
-    currentDealer.id !== actor.id ||
-    currentDealer.accountStatus === "inactive"
-  ) {
-    return false;
   }
 
   return isSellerOfBooking(booking, actor);
@@ -305,132 +365,68 @@ function canActorFinalizeCancellation(
   request: BookingCancellationRequest,
   actor: BookingActor,
 ): boolean {
-  if (!isSameActor(request, actor)) {
-    return false;
-  }
+  if (!isSameActor(request, actor)) return false;
 
   if (actor.role === "customer") {
     return isAuthenticatedCustomer(actor) && wasBookedBy(booking, actor);
   }
 
   if (actor.role === "dealer" || actor.role === "showroom") {
-    const currentDealer = useDealerAuthStore.getState().currentDealer;
-
-    return Boolean(
-      currentDealer &&
-      currentDealer.id === actor.id &&
-      currentDealer.accountStatus !== "inactive" &&
-      isSellerOfBooking(booking, actor),
-    );
+    return isSellerOfBooking(booking, actor);
   }
 
   return false;
 }
 
-/**
- * Centralized registered dealer eligibility.
- *
- * Requires completed registration, approved registration
- * and an active dealer account.
- */
+function getTrustedActorName(actor: BookingActor): string | null {
+  if (actor.role === "customer") {
+    const customer = getAuthenticatedCustomer();
+
+    return customer?.id === actor.id ? customer.fullName : null;
+  }
+
+  if (actor.role === "dealer" || actor.role === "showroom") {
+    const dealer = getAuthenticatedDealer();
+
+    if (
+      !dealer ||
+      dealer.id !== actor.id ||
+      getExpectedDealerRole(dealer) !== actor.role
+    ) {
+      return null;
+    }
+
+    return dealer.businessName;
+  }
+
+  return actor.name.trim();
+}
+
 function isRegisteredDealerApproved(dealerId: string | undefined): boolean {
-  if (!dealerId) {
-    return false;
-  }
+  if (!dealerId) return false;
 
-  const registeredDealer = useDealerAuthStore
+  const dealer = useDealerAuthStore
     .getState()
-    .dealers.find((dealer) => dealer.id === dealerId);
+    .dealers.find((item) => item.id === dealerId);
 
-  if (!registeredDealer) {
-    return false;
-  }
+  return Boolean(dealer && isDealerEligibleForPublicListings(dealer));
+}
 
-  return isDealerEligibleForPublicListings(registeredDealer);
+function isActiveIndividualSeller(sellerId: string): boolean {
+  const auth = useCustomerAuthStore.getState();
+
+  return Boolean(
+    auth.customers.find(
+      (customer) =>
+        customer.id === sellerId && customer.accountStatus === "active",
+    ),
+  );
 }
 
 /**
- * Checks whether a dealer showroom time slot is occupied.
- */
-function hasBookingConflict(
-  bookings: CarBooking[],
-  newBooking: CarBooking,
-): boolean {
-  const dealerId = newBooking.dealerId || newBooking.sellerId;
-
-  if (
-    !dealerId ||
-    !newBooking.preferredDate?.trim() ||
-    !newBooking.preferredTime?.trim()
-  ) {
-    return true;
-  }
-
-  const requestedDate = normalizeSlotValue(newBooking.preferredDate);
-
-  const requestedTime = normalizeBookingTime(newBooking.preferredTime);
-
-  return bookings.some((existingBooking) => {
-    if (existingBooking.id === newBooking.id) {
-      return false;
-    }
-
-    const existingDealerId =
-      existingBooking.dealerId || existingBooking.sellerId;
-
-    if (existingDealerId !== dealerId) {
-      return false;
-    }
-
-    if (
-      normalizeSlotValue(existingBooking.preferredDate) !== requestedDate ||
-      normalizeBookingTime(existingBooking.preferredTime) !== requestedTime
-    ) {
-      return false;
-    }
-
-    if (!SLOT_OCCUPYING_STATUSES.includes(existingBooking.status)) {
-      return false;
-    }
-
-    // Expired pending and confirmed bookings no longer occupy a slot.
-    if (
-      (existingBooking.status === "pending" ||
-        existingBooking.status === "confirmed") &&
-      isExpired(existingBooking)
-    ) {
-      return false;
-    }
-
-    return true;
-  });
-}
-
-/**
- * Validates the latest inventory before creating, approving
- * or reactivating a new-car booking.
- *
- * Registered inventory:
- * - Exact ID, slug and dealer identity match.
- * - Listing must be active.
- * - Stock must be positive.
- * - Dealer must be eligible.
- *
- * Demo inventory:
- * - Used only when no registered inventory record matches.
- * - Exact ID, slug and dealer identity match.
- * - Listing must be active.
- * - Stock must be positive.
- * - Uses the demo car's own dealerVerified property.
- *
- * Used-car inventory validation remains unchanged until
- * its separate workflow is reviewed.
+ * New-car inventory validation.
  */
 function hasAvailableNewCarInventory(booking: CarBooking): boolean {
-  if (booking.carType !== "new") {
-    return booking.carType === "used";
-  }
-
   if (
     !booking.carId?.trim() ||
     !booking.carSlug?.trim() ||
@@ -441,43 +437,31 @@ function hasAvailableNewCarInventory(booking: CarBooking): boolean {
 
   const inventory = useNewCarStore.getState();
 
-  // Deleted listings must never reappear through demo fallback.
-  // deletedCars stores the original listing inside item.car.
   const wasDeleted = inventory.deletedCars.some(
     (item) =>
       item.car.id === booking.carId || item.car.slug === booking.carSlug,
   );
 
-  if (wasDeleted) {
-    return false;
-  }
+  if (wasDeleted) return false;
 
-  /**
-   * Search by either ID or slug.
-   *
-   * If either identifier matches registered inventory,
-   * the listing must match all identifiers exactly.
-   */
-  const matchingStoreCar = inventory.cars.find(
+  const registeredCar = inventory.cars.find(
     (car) => car.id === booking.carId || car.slug === booking.carSlug,
   );
 
-  if (matchingStoreCar) {
+  if (registeredCar) {
     if (
-      matchingStoreCar.id !== booking.carId ||
-      matchingStoreCar.slug !== booking.carSlug ||
-      matchingStoreCar.dealerId !== booking.dealerId ||
-      (matchingStoreCar.listingStatus ?? "active") !== "active" ||
-      !hasAvailableStock(matchingStoreCar.stock)
+      registeredCar.id !== booking.carId ||
+      registeredCar.slug !== booking.carSlug ||
+      registeredCar.dealerId !== booking.dealerId ||
+      (registeredCar.listingStatus ?? "active") !== "active" ||
+      !hasAvailableStock(registeredCar.stock)
     ) {
       return false;
     }
 
-    return isRegisteredDealerApproved(matchingStoreCar.dealerId);
+    return isRegisteredDealerApproved(registeredCar.dealerId);
   }
 
-  // No registered inventory record exists.
-  // Resolve the static demo inventory.
   const demoCar = newCars.find(
     (car) =>
       car.id === booking.carId &&
@@ -485,16 +469,307 @@ function hasAvailableNewCarInventory(booking: CarBooking): boolean {
       car.dealerId === booking.dealerId,
   );
 
+  return Boolean(
+    demoCar &&
+    (demoCar.listingStatus ?? "active") === "active" &&
+    hasAvailableStock(demoCar.stock) &&
+    demoCar.dealerVerified === true,
+  );
+}
+
+/**
+ * Used-car inventory validation.
+ */
+function hasAvailableUsedCarInventory(booking: CarBooking): boolean {
   if (
-    !demoCar ||
-    (demoCar.listingStatus ?? "active") !== "active" ||
-    !hasAvailableStock(demoCar.stock)
+    !booking.carId?.trim() ||
+    !booking.carSlug?.trim() ||
+    !booking.sellerId?.trim() ||
+    !booking.sellerName?.trim() ||
+    !booking.sellerType ||
+    booking.dealerId !== booking.sellerId ||
+    booking.dealerName !== booking.sellerName
   ) {
     return false;
   }
 
-  // Demo inventory is independent of registered dealer records.
-  return demoCar.dealerVerified === true;
+  const inventory = useUsedCarStore.getState();
+
+  const wasDeleted = inventory.deletedCars.some(
+    (item) =>
+      item.car.id === booking.carId || item.car.slug === booking.carSlug,
+  );
+
+  if (wasDeleted) return false;
+
+  const car = inventory.cars.find(
+    (item) => item.id === booking.carId || item.slug === booking.carSlug,
+  );
+
+  if (
+    !car ||
+    car.id !== booking.carId ||
+    car.slug !== booking.carSlug ||
+    car.status !== "available" ||
+    car.sellerId !== booking.sellerId ||
+    car.sellerName !== booking.sellerName ||
+    car.sellerType !== booking.sellerType
+  ) {
+    return false;
+  }
+
+  if (booking.sellerType === "individual") {
+    return (
+      car.sellerVerified === false && isActiveIndividualSeller(car.sellerId)
+    );
+  }
+
+  if (booking.sellerType === "dealer") {
+    const dealer = useDealerAuthStore
+      .getState()
+      .dealers.find((item) => item.id === car.sellerId);
+
+    return Boolean(
+      dealer &&
+      dealer.registrationCategory === "authorized-dealer" &&
+      isDealerEligibleForPublicListings(dealer) &&
+      car.sellerVerified === true,
+    );
+  }
+
+  return false;
+}
+
+function hasAvailableInventory(booking: CarBooking): boolean {
+  const carType = booking.carType ?? "new";
+
+  return carType === "new"
+    ? hasAvailableNewCarInventory(booking)
+    : hasAvailableUsedCarInventory(booking);
+}
+
+function getBookingSellerId(booking: CarBooking): string {
+  return booking.carType === "used"
+    ? booking.sellerId || booking.dealerId
+    : booking.dealerId || booking.sellerId || "";
+}
+
+function hasBookingConflict(
+  bookings: CarBooking[],
+  newBooking: CarBooking,
+): boolean {
+  const sellerId = getBookingSellerId(newBooking);
+
+  if (
+    !sellerId ||
+    !newBooking.preferredDate?.trim() ||
+    !newBooking.preferredTime?.trim()
+  ) {
+    return true;
+  }
+
+  const requestedDate = normalizeSlotValue(newBooking.preferredDate);
+  const requestedTime = normalizeBookingTime(newBooking.preferredTime);
+
+  return bookings.some((existing) => {
+    if (existing.id === newBooking.id) return false;
+    if (getBookingSellerId(existing) !== sellerId) return false;
+
+    if (
+      normalizeSlotValue(existing.preferredDate) !== requestedDate ||
+      normalizeBookingTime(existing.preferredTime) !== requestedTime
+    ) {
+      return false;
+    }
+
+    if (!SLOT_OCCUPYING_STATUSES.includes(existing.status)) {
+      return false;
+    }
+
+    if (
+      ACTIVE_BOOKING_STATUSES.includes(existing.status) &&
+      isExpired(existing)
+    ) {
+      return false;
+    }
+
+    return true;
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidCancellationRequest(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+
+  const request = value;
+
+  if (
+    typeof request.id !== "string" ||
+    !request.id.trim() ||
+    typeof request.requestedById !== "string" ||
+    !request.requestedById.trim() ||
+    typeof request.requestedByName !== "string" ||
+    !request.requestedByName.trim() ||
+    !["customer", "dealer", "showroom"].includes(
+      String(request.requestedByRole),
+    ) ||
+    typeof request.reason !== "string" ||
+    !request.reason.trim() ||
+    request.reason.length > MAX_CANCELLATION_REASON_LENGTH ||
+    !isValidDate(request.requestedAt) ||
+    !["pending", "approved", "rejected"].includes(String(request.status))
+  ) {
+    return false;
+  }
+
+  if (
+    request.previousBookingStatus !== undefined &&
+    !["pending", "confirmed"].includes(String(request.previousBookingStatus))
+  ) {
+    return false;
+  }
+
+  if (request.reviewedAt !== undefined && !isValidDate(request.reviewedAt)) {
+    return false;
+  }
+
+  if (
+    request.reviewedById !== undefined &&
+    (typeof request.reviewedById !== "string" || !request.reviewedById.trim())
+  ) {
+    return false;
+  }
+
+  if (
+    request.reviewedByName !== undefined &&
+    typeof request.reviewedByName !== "string"
+  ) {
+    return false;
+  }
+
+  if (
+    request.reviewNote !== undefined &&
+    (typeof request.reviewNote !== "string" ||
+      request.reviewNote.length > MAX_REVIEW_NOTE_LENGTH)
+  ) {
+    return false;
+  }
+
+  if (
+    request.finalCancelledAt !== undefined &&
+    !isValidDate(request.finalCancelledAt)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function isValidPersistedBooking(value: unknown): value is CarBooking {
+  if (!isRecord(value)) return false;
+
+  const booking = value as unknown as CarBooking;
+
+  const requiredStrings = [
+    booking.id,
+    booking.reference,
+    booking.carId,
+    booking.carSlug,
+    booking.carTitle,
+    booking.variant,
+    booking.dealerId,
+    booking.dealerName,
+    booking.customerName,
+    booking.phone,
+    booking.email,
+    booking.preferredDate,
+    booking.preferredTime,
+    booking.createdAt,
+  ];
+
+  if (
+    !requiredStrings.every((item) => typeof item === "string" && item.trim())
+  ) {
+    return false;
+  }
+
+  if (
+    !Number.isFinite(booking.price) ||
+    booking.price < 0 ||
+    !isValidDate(booking.createdAt)
+  ) {
+    return false;
+  }
+
+  if (
+    !VALID_BOOKING_STATUSES.includes(
+      booking.status as (typeof VALID_BOOKING_STATUSES)[number],
+    )
+  ) {
+    return false;
+  }
+
+  if (
+    booking.carType !== undefined &&
+    booking.carType !== "new" &&
+    booking.carType !== "used"
+  ) {
+    return false;
+  }
+
+  if (booking.expiresAt !== undefined && !isValidDate(booking.expiresAt)) {
+    return false;
+  }
+
+  if (
+    booking.cancellationRequest !== undefined &&
+    !isValidCancellationRequest(booking.cancellationRequest)
+  ) {
+    return false;
+  }
+
+  if (
+    booking.bookedById !== undefined &&
+    (typeof booking.bookedById !== "string" || !booking.bookedById.trim())
+  ) {
+    return false;
+  }
+
+  if (
+    booking.bookedByRole !== undefined &&
+    !["customer", "dealer", "showroom"].includes(booking.bookedByRole)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function normalizePersistedBookings(value: unknown): CarBooking[] {
+  if (!Array.isArray(value)) return [];
+
+  const result: CarBooking[] = [];
+  const ids = new Set<string>();
+  const references = new Set<string>();
+
+  for (const item of value) {
+    if (!isValidPersistedBooking(item)) continue;
+
+    const normalizedReference = item.reference.trim().toLowerCase();
+
+    if (ids.has(item.id) || references.has(normalizedReference)) {
+      continue;
+    }
+
+    ids.add(item.id);
+    references.add(normalizedReference);
+    result.push(item);
+  }
+
+  return result;
 }
 
 export const useBookingStore = create<BookingState>()(
@@ -502,37 +777,26 @@ export const useBookingStore = create<BookingState>()(
     (set, get) => ({
       bookings: [],
 
-      /**
-       * Creates a booking.
-       * Only the currently authenticated active customer
-       * can create a booking.
-       */
       addBooking: (booking) => {
-        if (!booking || typeof booking !== "object") {
-          return false;
-        }
+        if (!booking || typeof booking !== "object") return false;
 
-        const authenticatedCustomerId = getAuthenticatedCustomerId();
+        const customerId = getAuthenticatedCustomerId();
 
-        if (!authenticatedCustomerId) {
-          return false;
-        }
+        if (!customerId) return false;
 
         if (
           booking.bookedByRole !== "customer" ||
-          !booking.customerId?.trim() ||
-          !booking.bookedById?.trim() ||
-          booking.customerId !== authenticatedCustomerId ||
-          booking.bookedById !== authenticatedCustomerId ||
+          booking.customerId !== customerId ||
+          booking.bookedById !== customerId ||
           !booking.id?.trim() ||
           !booking.reference?.trim()
         ) {
           return false;
         }
 
-        if (booking.carType !== "new" && booking.carType !== "used") {
-          return false;
-        }
+        const carType = booking.carType ?? "new";
+
+        if (carType !== "new" && carType !== "used") return false;
 
         if (
           !booking.carId?.trim() ||
@@ -546,89 +810,85 @@ export const useBookingStore = create<BookingState>()(
           return false;
         }
 
-        if (booking.status !== "pending") {
-          return false;
-        }
-
         if (
-          !isValidBookingDate(booking.preferredDate) ||
-          !isAllowedBookingTime(booking.preferredTime)
+          booking.status !== "pending" ||
+          !isFutureBookingSlot(booking.preferredDate, booking.preferredTime)
         ) {
           return false;
         }
 
-        if (!isValidDate(booking.createdAt)) {
+        if (!isValidDate(booking.createdAt)) return false;
+
+        const createdAt = Date.parse(booking.createdAt);
+
+        if (createdAt > Date.now() + MAX_FUTURE_CLOCK_SKEW_MS) {
           return false;
         }
 
-        const createdAtTime = new Date(booking.createdAt).getTime();
+        const expiresAt = new Date(createdAt + BOOKING_EXPIRY_MS).toISOString();
 
-        if (createdAtTime > Date.now() + MAX_FUTURE_CLOCK_SKEW_MS) {
-          return false;
-        }
+        if (Date.now() >= Date.parse(expiresAt)) return false;
 
-        // The store owns the expiry calculation.
-        // Always calculate exactly 24 hours from createdAt.
-        const expiresAt = new Date(
-          createdAtTime + BOOKING_EXPIRY_MS,
-        ).toISOString();
-
-        if (Date.now() >= new Date(expiresAt).getTime()) {
-          return false;
-        }
-
-        // Revalidate the latest inventory before creating.
-        if (!hasAvailableNewCarInventory(booking)) {
-          return false;
-        }
-
-        const newBooking: CarBooking = {
+        const normalizedBooking: CarBooking = {
           ...booking,
-          customerId: authenticatedCustomerId,
-          bookedById: authenticatedCustomerId,
+          carType,
+          customerId,
+          bookedById: customerId,
           bookedByRole: "customer",
-          createdAt: booking.createdAt,
           expiresAt,
         };
+
+        if (carType === "used") {
+          if (
+            !booking.sellerId?.trim() ||
+            !booking.sellerName?.trim() ||
+            !booking.sellerType ||
+            booking.dealerId !== booking.sellerId ||
+            booking.dealerName !== booking.sellerName
+          ) {
+            return false;
+          }
+        }
+
+        if (!hasAvailableInventory(normalizedBooking)) return false;
 
         let success = false;
 
         set((state) => {
-          const duplicateExists = state.bookings.some(
-            (existingBooking) =>
-              existingBooking.id === newBooking.id ||
-              existingBooking.reference === newBooking.reference,
+          const normalizedReference = normalizedBooking.reference
+            .trim()
+            .toLowerCase();
+
+          const duplicate = state.bookings.some(
+            (item) =>
+              item.id === normalizedBooking.id ||
+              item.reference.trim().toLowerCase() === normalizedReference,
           );
 
-          if (duplicateExists) {
-            return state;
-          }
-
-          if (hasBookingConflict(state.bookings, newBooking)) {
+          if (
+            duplicate ||
+            hasBookingConflict(state.bookings, normalizedBooking)
+          ) {
             return state;
           }
 
           success = true;
 
           return {
-            bookings: [newBooking, ...state.bookings],
+            bookings: [normalizedBooking, ...state.bookings],
           };
         });
 
         return success;
       },
 
-      /**
-       * Expires pending and confirmed bookings after 24 hours.
-       */
       expireBookings: () => {
         set((state) => {
           let changed = false;
 
           const bookings = state.bookings.map((booking) => {
             if (
-              (booking.status === "pending" ||
-                booking.status === "confirmed") &&
+              ACTIVE_BOOKING_STATUSES.includes(booking.status) &&
               isExpired(booking)
             ) {
               changed = true;
@@ -646,11 +906,6 @@ export const useBookingStore = create<BookingState>()(
         });
       },
 
-      /**
-       * Admin approves a pending booking.
-       * The admin route/session must authorize the caller;
-       * this frontend store does not own an admin auth store.
-       */
       approveBooking: (bookingId, admin) => {
         if (!isValidActor(admin) || admin.role !== "admin") {
           return false;
@@ -665,33 +920,20 @@ export const useBookingStore = create<BookingState>()(
             }
 
             if (isExpired(booking)) {
-              return {
-                ...booking,
-                status: "expired",
-              };
+              return { ...booking, status: "expired" };
             }
 
-            // Revalidate inventory and dealer eligibility.
-            if (!hasAvailableNewCarInventory(booking)) {
-              return booking;
-            }
+            if (!hasAvailableInventory(booking)) return booking;
 
             success = true;
 
-            return {
-              ...booking,
-              status: "confirmed",
-            };
+            return { ...booking, status: "confirmed" };
           }),
         }));
 
         return success;
       },
 
-      /**
-       * Admin cancels a pending booking directly.
-       * The admin route/session must authorize the caller.
-       */
       adminCancelBooking: (bookingId, admin) => {
         if (!isValidActor(admin) || admin.role !== "admin") {
           return false;
@@ -706,31 +948,18 @@ export const useBookingStore = create<BookingState>()(
             }
 
             if (isExpired(booking)) {
-              return {
-                ...booking,
-                status: "expired",
-              };
+              return { ...booking, status: "expired" };
             }
 
             success = true;
 
-            return {
-              ...booking,
-              status: "cancelled",
-            };
+            return { ...booking, status: "cancelled" };
           }),
         }));
 
         return success;
       },
 
-      /**
-       * Admin reactivates a cancelled booking.
-       * The admin route/session must authorize the caller.
-       *
-       * Revalidates expiry, inventory, dealer eligibility
-       * and showroom slot availability.
-       */
       adminReactivateBooking: (bookingId, admin) => {
         if (!isValidActor(admin) || admin.role !== "admin") {
           return false;
@@ -745,40 +974,33 @@ export const useBookingStore = create<BookingState>()(
             }
 
             const now = new Date();
-            const createdAt = now.toISOString();
 
-            const expiresAt = new Date(
-              now.getTime() + BOOKING_EXPIRY_MS,
-            ).toISOString();
-
-            const reactivatedBooking: CarBooking = {
+            const reactivated: CarBooking = {
               ...booking,
               status: "pending",
-              createdAt,
-              expiresAt,
+              createdAt: now.toISOString(),
+              expiresAt: new Date(
+                now.getTime() + BOOKING_EXPIRY_MS,
+              ).toISOString(),
               cancellationRequest: undefined,
             };
 
-            if (!hasAvailableNewCarInventory(reactivatedBooking)) {
-              return booking;
-            }
-
-            if (hasBookingConflict(state.bookings, reactivatedBooking)) {
+            if (
+              !hasAvailableInventory(reactivated) ||
+              hasBookingConflict(state.bookings, reactivated)
+            ) {
               return booking;
             }
 
             success = true;
 
-            return reactivatedBooking;
+            return reactivated;
           }),
         }));
 
         return success;
       },
 
-      /**
-       * Customer or seller requests cancellation.
-       */
       requestCancellation: (bookingId, actor, reason) => {
         if (
           !isValidActor(actor) ||
@@ -797,17 +1019,17 @@ export const useBookingStore = create<BookingState>()(
           return false;
         }
 
+        const trustedActorName = getTrustedActorName(actor);
+
+        if (!trustedActorName?.trim()) return false;
+
         let success = false;
 
         set((state) => ({
           bookings: state.bookings.map((booking) => {
-            if (booking.id !== bookingId) {
-              return booking;
-            }
-
             if (
-              booking.status !== "pending" &&
-              booking.status !== "confirmed"
+              booking.id !== bookingId ||
+              !ACTIVE_BOOKING_STATUSES.includes(booking.status)
             ) {
               return booking;
             }
@@ -817,16 +1039,13 @@ export const useBookingStore = create<BookingState>()(
             }
 
             if (isExpired(booking)) {
-              return {
-                ...booking,
-                status: "expired",
-              };
+              return { ...booking, status: "expired" };
             }
 
             const cancellationRequest: BookingCancellationRequest = {
               id: createId(),
               requestedById: actor.id,
-              requestedByName: actor.name,
+              requestedByName: trustedActorName.trim(),
               requestedByRole: actor.role,
               reason: trimmedReason,
               requestedAt: new Date().toISOString(),
@@ -847,10 +1066,6 @@ export const useBookingStore = create<BookingState>()(
         return success;
       },
 
-      /**
-       * Admin reviews a cancellation request.
-       * The admin route/session must authorize the caller.
-       */
       reviewCancellationRequest: (
         bookingId,
         admin,
@@ -871,9 +1086,7 @@ export const useBookingStore = create<BookingState>()(
 
         set((state) => ({
           bookings: state.bookings.map((booking) => {
-            if (booking.id !== bookingId) {
-              return booking;
-            }
+            if (booking.id !== bookingId) return booking;
 
             const request = booking.cancellationRequest;
 
@@ -885,11 +1098,11 @@ export const useBookingStore = create<BookingState>()(
               return booking;
             }
 
-            success = true;
-
             const reviewedAt = new Date().toISOString();
 
             if (decision === "approved") {
+              success = true;
+
               return {
                 ...booking,
                 status: "cancellation-approved",
@@ -898,7 +1111,7 @@ export const useBookingStore = create<BookingState>()(
                   status: "approved",
                   reviewedAt,
                   reviewedById: admin.id,
-                  reviewedByName: admin.name,
+                  reviewedByName: admin.name.trim(),
                   reviewNote: reviewNote.trim(),
                 },
               };
@@ -906,7 +1119,9 @@ export const useBookingStore = create<BookingState>()(
 
             const restoredStatus = isExpired(booking)
               ? "expired"
-              : request.previousBookingStatus || "pending";
+              : (request.previousBookingStatus ?? "pending");
+
+            success = true;
 
             return {
               ...booking,
@@ -916,7 +1131,7 @@ export const useBookingStore = create<BookingState>()(
                 status: "rejected",
                 reviewedAt,
                 reviewedById: admin.id,
-                reviewedByName: admin.name,
+                reviewedByName: admin.name.trim(),
                 reviewNote: reviewNote.trim(),
               },
             };
@@ -927,8 +1142,8 @@ export const useBookingStore = create<BookingState>()(
       },
 
       /**
-       * The actor who requested cancellation completes
-       * the final cancellation.
+       * The original cancellation requester must finalize.
+       * This supports both customer and eligible seller requests.
        */
       finalCancelBooking: (bookingId, actor) => {
         if (!isValidActor(actor) || actor.role === "admin") {
@@ -972,47 +1187,29 @@ export const useBookingStore = create<BookingState>()(
         return success;
       },
 
-      /**
-       * Finds a booking using its public reference.
-       */
-      /**
-       * Customer-only booking lookup by reference.
-       * Admin/dealer dashboards must use their own role-authorized lookup.
-       */
       getBookingByReference: (reference) => {
-        const authenticatedCustomerId = getAuthenticatedCustomerId();
+        const customerId = getAuthenticatedCustomerId();
 
-        if (!authenticatedCustomerId || !reference?.trim()) {
-          return undefined;
-        }
+        if (!customerId || !reference?.trim()) return undefined;
 
         get().expireBookings();
 
         return get().bookings.find(
           (booking) =>
             booking.reference === reference &&
-            booking.customerId === authenticatedCustomerId &&
+            booking.customerId === customerId &&
             wasBookedBy(booking, {
-              id: authenticatedCustomerId,
+              id: customerId,
               name: "Customer",
               role: "customer",
             }),
         );
       },
 
-      /**
-       * Returns bookings belonging to a specific customer.
-       *
-       * New bookings must match both customerId and bookedById.
-       * Legacy records without bookedById remain supported.
-       */
       getBookingsByCustomerId: (customerId) => {
-        const authenticatedCustomerId = getAuthenticatedCustomerId();
+        const authenticatedId = getAuthenticatedCustomerId();
 
-        if (
-          !authenticatedCustomerId ||
-          customerId !== authenticatedCustomerId
-        ) {
+        if (!authenticatedId || customerId !== authenticatedId) {
           return [];
         }
 
@@ -1022,89 +1219,57 @@ export const useBookingStore = create<BookingState>()(
           if (booking.bookedById) {
             return (
               booking.bookedByRole === "customer" &&
-              booking.bookedById === authenticatedCustomerId &&
-              booking.customerId === authenticatedCustomerId
+              booking.bookedById === authenticatedId &&
+              booking.customerId === authenticatedId
             );
           }
 
           return (
             (booking.bookedByRole === undefined ||
               booking.bookedByRole === "customer") &&
-            booking.customerId === authenticatedCustomerId
+            booking.customerId === authenticatedId
           );
         });
       },
 
-      /**
-       * Returns bookings received by a specific dealer.
-       */
       getBookingsByDealerId: (dealerId) => {
-        const currentDealer = useDealerAuthStore.getState().currentDealer;
+        const dealer = getAuthenticatedDealer();
 
-        if (
-          !currentDealer ||
-          currentDealer.id !== dealerId ||
-          currentDealer.accountStatus === "inactive"
-        ) {
-          return [];
-        }
+        if (!dealer || dealer.id !== dealerId) return [];
 
         get().expireBookings();
 
         return get().bookings.filter(
           (booking) =>
-            booking.dealerId === currentDealer.id ||
-            booking.sellerId === currentDealer.id,
+            booking.dealerId === dealer.id || booking.sellerId === dealer.id,
         );
       },
 
-      /**
-       * Returns bookings created by a specific account.
-       */
       getBookingsByBookedById: (accountId) => {
-        const authenticatedCustomerId = getAuthenticatedCustomerId();
+        const customerId = getAuthenticatedCustomerId();
 
-        if (!authenticatedCustomerId || authenticatedCustomerId !== accountId) {
-          return [];
-        }
+        if (!customerId || customerId !== accountId) return [];
 
         get().expireBookings();
 
         return get().bookings.filter(
           (booking) =>
             booking.bookedByRole === "customer" &&
-            booking.bookedById === authenticatedCustomerId &&
-            booking.customerId === authenticatedCustomerId,
+            booking.bookedById === customerId &&
+            booking.customerId === customerId,
         );
       },
 
-      /**
-       * Returns bookings created by a specific actor and role.
-       */
       getBookingsByActor: (accountId, role) => {
         if (role === "customer") {
-          const authenticatedCustomerId = getAuthenticatedCustomerId();
-
-          if (
-            !authenticatedCustomerId ||
-            authenticatedCustomerId !== accountId
-          ) {
-            return [];
-          }
+          if (getAuthenticatedCustomerId() !== accountId) return [];
         } else if (role === "dealer" || role === "showroom") {
-          const currentDealer = useDealerAuthStore.getState().currentDealer;
+          const dealer = getAuthenticatedDealer();
 
-          if (
-            !currentDealer ||
-            currentDealer.id !== accountId ||
-            currentDealer.accountStatus === "inactive"
-          ) {
-            return [];
-          }
-        } else if (role === "admin") {
-          // Admin access must be protected by the admin route/session.
-          // This store has no admin-auth dependency.
-        } else {
+          if (!dealer || dealer.id !== accountId) return [];
+
+          if (role !== getExpectedDealerRole(dealer)) return [];
+        } else if (role !== "admin") {
           return [];
         }
 
@@ -1130,6 +1295,16 @@ export const useBookingStore = create<BookingState>()(
     }),
     {
       name: "autonest-bookings",
+      storage: createJSONStorage(() => localStorage),
+
+      merge: (persistedState, currentState) => {
+        const persisted = persistedState as Partial<BookingState> | undefined;
+
+        return {
+          ...currentState,
+          bookings: normalizePersistedBookings(persisted?.bookings),
+        };
+      },
 
       onRehydrateStorage: () => (state) => {
         state?.expireBookings();

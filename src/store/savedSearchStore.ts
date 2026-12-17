@@ -4,11 +4,13 @@ import { persist, createJSONStorage } from "zustand/middleware";
 import type {
   CreateSavedSearchData,
   NewCarSearchFilters,
+  NewMotorcycleSearchFilters,
   SavedSearch,
   SavedSearchFilters,
   SavedSearchMarketplace,
   UpdateSavedSearchData,
   UsedCarSearchFilters,
+  UsedMotorcycleSearchFilters,
 } from "../types/savedSearch";
 
 interface SavedSearchState {
@@ -65,12 +67,53 @@ const USED_CAR_FILTER_KEYS: (keyof UsedCarSearchFilters)[] = [
   "sort",
 ];
 
+const NEW_MOTORCYCLE_FILTER_KEYS: (keyof NewMotorcycleSearchFilters)[] = [
+  "search",
+  "brand",
+  "model",
+  "fuel",
+  "transmission",
+  "district",
+  "city",
+  "area",
+  "minPrice",
+  "maxPrice",
+  "minEngineCC",
+  "maxEngineCC",
+  "sort",
+  "availability",
+];
+
+const USED_MOTORCYCLE_FILTER_KEYS: (keyof UsedMotorcycleSearchFilters)[] = [
+  "search",
+  "brand",
+  "model",
+  "fuel",
+  "transmission",
+  "condition",
+  "district",
+  "city",
+  "area",
+  "minPrice",
+  "maxPrice",
+  "minEngineCC",
+  "maxEngineCC",
+  "maxMileage",
+  "sort",
+  "availability",
+];
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isValidMarketplace(value: unknown): value is SavedSearchMarketplace {
-  return value === "new" || value === "used";
+  return (
+    value === "new" ||
+    value === "used" ||
+    value === "new-motorcycle" ||
+    value === "used-motorcycle"
+  );
 }
 
 function isValidDate(value: unknown): value is string {
@@ -99,13 +142,34 @@ function normalizeFilters(
     return null;
   }
 
-  const keys =
-    marketplace === "new" ? NEW_CAR_FILTER_KEYS : USED_CAR_FILTER_KEYS;
+  let keys: string[];
 
+  switch (marketplace) {
+    case "new":
+      keys = NEW_CAR_FILTER_KEYS;
+      break;
+
+    case "used":
+      keys = USED_CAR_FILTER_KEYS;
+      break;
+
+    case "new-motorcycle":
+      keys = NEW_MOTORCYCLE_FILTER_KEYS;
+      break;
+
+    case "used-motorcycle":
+      keys = USED_MOTORCYCLE_FILTER_KEYS;
+      break;
+
+    default:
+      return null;
+  }
+
+  const source = filters as unknown as Record<string, unknown>;
   const normalized: Record<string, string> = {};
 
   for (const key of keys) {
-    const value = filters[key];
+    const value = source[key];
 
     if (value !== undefined && typeof value !== "string") {
       return null;
@@ -222,10 +286,10 @@ export const useSavedSearchStore = create<SavedSearchState>()(
             areSameFilters(item.filters, filters),
         );
 
-        // Return the existing search instead of creating a duplicate.
         if (existing) return existing;
 
         const now = new Date().toISOString();
+
         const existingIds = new Set(get().savedSearches.map((item) => item.id));
 
         const newSearch: SavedSearch = {
@@ -291,7 +355,6 @@ export const useSavedSearchStore = create<SavedSearchState>()(
 
         if (!nextFilters) return false;
 
-        // Prevent duplicate filters within the same customer and marketplace.
         const duplicate = get().savedSearches.some(
           (item) =>
             item.id !== normalizedSearchId &&

@@ -1,10 +1,19 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 
-import type { CarOffer, CreateOfferData, OfferStatus } from "../types/offer";
+import type {
+  CarOffer,
+  CreateOfferData,
+  OfferListingType,
+} from "../types/offer";
 
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
-import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
+import { useUsedCarStore } from "../../../store/usedCarStore";
+import { useNewCarStore } from "../../../store/newCarStore";
 
 interface OfferState {
   offers: CarOffer[];
@@ -32,7 +41,16 @@ interface OfferState {
   getOfferById: (offerId: string) => CarOffer | undefined;
 }
 
+interface PersistedOfferState {
+  offers?: unknown[];
+}
+
 const OFFER_EXPIRY_DAYS = 7;
+const MESSAGE_MAX_LENGTH = 1000;
+
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
 
 const createReference = () => {
   const random = Math.floor(100000 + Math.random() * 900000);
@@ -40,80 +58,288 @@ const createReference = () => {
 };
 
 const isValidPrice = (price: number) =>
-  Number.isSafeInteger(price) && price > 0;
+  typeof price === "number" && Number.isSafeInteger(price) && price > 0;
 
-const isOfferExpired = (offer: CarOffer) =>
-  new Date(offer.expiresAt).getTime() <= Date.now();
+const normalizeMessage = (message?: string) => {
+  if (typeof message !== "string") return undefined;
+
+  const normalized = message.trim();
+
+  return normalized ? normalized.slice(0, MESSAGE_MAX_LENGTH) : undefined;
+};
+
+const sortNewestFirst = (offers: CarOffer[]) =>
+  [...offers].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+
+const createExpiryDate = () => {
+  const date = new Date();
+  date.setDate(date.getDate() + OFFER_EXPIRY_DAYS);
+  return date.toISOString();
+};
+
+const isExpiredAt = (date?: string) => {
+  if (!date) return true;
+
+  const timestamp = new Date(date).getTime();
+
+  return !Number.isFinite(timestamp) || timestamp <= Date.now();
+};
+
+const isOfferExpired = (offer: CarOffer) => {
+  if (offer.status === "countered") {
+    return isExpiredAt(offer.counterOfferExpiresAt);
+  }
+
+  return isExpiredAt(offer.expiresAt);
+};
+
+const isValidListingType = (value: unknown): value is OfferListingType =>
+  value === "new" || value === "used";
+
+// --------------------------------------------------
+// ACTIVE CUSTOMER
+// --------------------------------------------------
 
 const getActiveCustomer = () => {
+  const dealerAuth = useDealerAuthStore.getState();
+
+  if (dealerAuth.currentDealer) {
+    return null;
+  }
+
   const auth = useCustomerAuthStore.getState();
 
   if (!auth.isAuthenticated() || !auth.currentCustomer) {
     return null;
   }
 
-  return auth.currentCustomer;
+  const customer = auth.customers.find(
+    (item) => item.id === auth.currentCustomer?.id,
+  );
+
+  if (!customer || customer.accountStatus !== "active") {
+    return null;
+  }
+
+  return customer;
 };
+
+// --------------------------------------------------
+// ACTIVE SELLER
+// --------------------------------------------------
 
 const getActiveSeller = () => {
   const dealerAuth = useDealerAuthStore.getState();
 
-  if (dealerAuth.currentDealer) {
+  if (dealerAuth.currentDealer?.id) {
+    const dealer = dealerAuth.dealers.find(
+      (item) => item.id === dealerAuth.currentDealer?.id,
+    );
+
+    if (
+      !dealer ||
+      dealer.registrationCategory !== "authorized-dealer" ||
+      !isDealerEligibleForPublicListings(dealer)
+    ) {
+      return null;
+    }
+
     return {
-      id: dealerAuth.currentDealer.id,
+      id: dealer.id,
       type: "dealer" as const,
     };
   }
 
   const customer = getActiveCustomer();
 
-  if (customer) {
-    return {
-      id: customer.id,
-      type: "individual" as const,
-    };
+  if (!customer) return null;
+
+  return {
+    id: customer.id,
+    type: "individual" as const,
+  };
+};
+
+// --------------------------------------------------
+// OWNERSHIP
+// --------------------------------------------------
+
+type ActiveSeller = NonNullable<ReturnType<typeof getActiveSeller>>;
+
+const canAccessOfferAsSeller = (offer: CarOffer, seller: ActiveSeller) =>
+  offer.sellerId === seller.id && offer.sellerType === seller.type;
+
+const canAccessOfferAsCustomer = (offer: CarOffer, customerId: string) =>
+  offer.customerId === customerId;
+
+// --------------------------------------------------
+// LIVE LISTING VALIDATION
+// --------------------------------------------------
+
+/**
+ * New Car:
+ * Authorized Dealer listing only.
+ *
+ * Used Car:
+ * Authorized Dealer or active Individual Seller.
+ */
+const getValidListingForOffer = (offer: CarOffer) => {
+  if (offer.listingType === "new") {
+    const car = useNewCarStore.getState().getCarById(offer.carId);
+
+    if (
+      !car ||
+      car.listingStatus !== "active" ||
+      car.stock <= 0 ||
+      car.status !== "available" ||
+      car.slug !== offer.carSlug ||
+      car.dealerId !== offer.sellerId ||
+      car.dealerName !== offer.sellerName ||
+      offer.sellerType !== "dealer" ||
+      !isValidPrice(car.price) ||
+      car.price !== offer.askingPrice
+    ) {
+      return null;
+    }
+
+    const dealerAuth = useDealerAuthStore.getState();
+
+    const dealer = dealerAuth.dealers.find((item) => item.id === car.dealerId);
+
+    if (
+      !dealer ||
+      dealer.registrationCategory !== "authorized-dealer" ||
+      !isDealerEligibleForPublicListings(dealer)
+    ) {
+      return null;
+    }
+
+    return car;
+  }
+
+  if (offer.listingType === "used") {
+    const car = useUsedCarStore.getState().getCarById(offer.carId);
+
+    if (
+      !car ||
+      car.status !== "available" ||
+      car.slug !== offer.carSlug ||
+      car.sellerId !== offer.sellerId ||
+      car.sellerType !== offer.sellerType ||
+      car.sellerName !== offer.sellerName ||
+      !isValidPrice(car.price) ||
+      car.price !== offer.askingPrice
+    ) {
+      return null;
+    }
+
+    if (car.sellerType === "dealer") {
+      const dealerAuth = useDealerAuthStore.getState();
+
+      const dealer = dealerAuth.dealers.find(
+        (item) => item.id === car.sellerId,
+      );
+
+      if (
+        !dealer ||
+        dealer.registrationCategory !== "authorized-dealer" ||
+        !isDealerEligibleForPublicListings(dealer)
+      ) {
+        return null;
+      }
+    } else {
+      const customerAuth = useCustomerAuthStore.getState();
+
+      const seller = customerAuth.customers.find(
+        (item) => item.id === car.sellerId,
+      );
+
+      if (!seller || seller.accountStatus !== "active") {
+        return null;
+      }
+    }
+
+    return car;
   }
 
   return null;
 };
 
-const updateOfferStatus = (
-  offers: CarOffer[],
-  offerId: string,
-  status: OfferStatus,
-  sellerMessage?: string,
-) => {
-  let updated = false;
+// --------------------------------------------------
+// OFFER VALIDATION
+// --------------------------------------------------
 
-  const now = new Date().toISOString();
+const canRespondToOffer = (offer: CarOffer) =>
+  ["pending", "countered"].includes(offer.status) &&
+  !isOfferExpired(offer) &&
+  Boolean(getValidListingForOffer(offer));
 
-  const nextOffers = offers.map((offer) => {
-    if (offer.id !== offerId) return offer;
+const normalizePersistedOffers = (
+  persistedState: unknown,
+  currentState: OfferState,
+): OfferState => {
+  const persisted = persistedState as PersistedOfferState | null;
 
-    if (offer.status !== "pending" || isOfferExpired(offer)) {
-      return offer;
-    }
+  if (!persisted || !Array.isArray(persisted.offers)) {
+    return currentState;
+  }
 
-    updated = true;
-
-    return {
+  const offers = persisted.offers
+    .filter((offer): offer is CarOffer =>
+      Boolean(
+        offer &&
+        typeof offer === "object" &&
+        typeof (offer as CarOffer).id === "string" &&
+        typeof (offer as CarOffer).customerId === "string" &&
+        typeof (offer as CarOffer).sellerId === "string" &&
+        typeof (offer as CarOffer).carId === "string" &&
+        typeof (offer as CarOffer).carSlug === "string" &&
+        typeof (offer as CarOffer).askingPrice === "number" &&
+        typeof (offer as CarOffer).offeredPrice === "number",
+      ),
+    )
+    .map((offer) => ({
       ...offer,
-      status,
-      sellerMessage: sellerMessage?.trim() || undefined,
-      respondedAt: now,
-      updatedAt: now,
-    };
-  });
 
-  return { nextOffers, updated };
+      // All existing offers were created by the old
+      // Used Car-only Offer Store.
+      listingType: isValidListingType(offer.listingType)
+        ? offer.listingType
+        : "used",
+
+      status: [
+        "pending",
+        "accepted",
+        "rejected",
+        "countered",
+        "withdrawn",
+        "expired",
+      ].includes(offer.status)
+        ? offer.status
+        : "expired",
+    }));
+
+  return {
+    ...currentState,
+    offers,
+  };
 };
+
+// --------------------------------------------------
+// STORE
+// --------------------------------------------------
 
 export const useOfferStore = create<OfferState>()(
   persist(
     (set, get) => ({
       offers: [],
 
-      // Create a new customer offer
+      // ----------------------------------------------
+      // CREATE OFFER
+      // ----------------------------------------------
+
       createOffer: (data) => {
         const customer = getActiveCustomer();
 
@@ -121,40 +347,124 @@ export const useOfferStore = create<OfferState>()(
           throw new Error("Please login with an active customer account.");
         }
 
-        const dealerAuth = useDealerAuthStore.getState();
-
-        if (dealerAuth.currentDealer) {
-          throw new Error("Dealers cannot submit customer offers.");
-        }
-
         if (
-          !data.carId.trim() ||
-          !data.carSlug.trim() ||
-          !data.sellerId.trim() ||
-          !data.sellerName.trim() ||
-          !data.carTitle.trim()
+          !isValidListingType(data.listingType) ||
+          !data.carId?.trim() ||
+          !data.carSlug?.trim() ||
+          !isValidPrice(data.offeredPrice)
         ) {
-          throw new Error("Required offer information is missing.");
+          throw new Error("Invalid offer information.");
         }
 
-        if (
-          !isValidPrice(data.askingPrice) ||
-          !isValidPrice(data.offeredPrice) ||
-          data.offeredPrice >= data.askingPrice
-        ) {
-          throw new Error("Offer must be lower than the asking price.");
+        let car:
+          | ReturnType<typeof useUsedCarStore.getState>["cars"][number]
+          | ReturnType<typeof useNewCarStore.getState>["cars"][number]
+          | undefined;
+
+        let sellerId = "";
+        let sellerName = "";
+        let sellerType: "individual" | "dealer" = "dealer";
+        let askingPrice = 0;
+        let carTitle = "";
+        let carImage = "";
+
+        if (data.listingType === "new") {
+          const newCar = useNewCarStore.getState().getCarById(data.carId);
+
+          if (
+            !newCar ||
+            newCar.listingStatus !== "active" ||
+            newCar.status !== "available" ||
+            newCar.stock <= 0
+          ) {
+            throw new Error("This new car listing is unavailable.");
+          }
+
+          const dealerAuth = useDealerAuthStore.getState();
+
+          const dealer = dealerAuth.dealers.find(
+            (item) => item.id === newCar.dealerId,
+          );
+
+          if (
+            !dealer ||
+            dealer.registrationCategory !== "authorized-dealer" ||
+            !isDealerEligibleForPublicListings(dealer)
+          ) {
+            throw new Error("This dealer is not eligible to receive offers.");
+          }
+
+          sellerId = newCar.dealerId;
+          sellerName = newCar.dealerName;
+          sellerType = "dealer";
+          askingPrice = newCar.price;
+          carTitle = newCar.title;
+          carImage = newCar.images?.[0] ?? "";
+
+          if (newCar.slug !== data.carSlug) {
+            throw new Error("Car listing information does not match.");
+          }
+        } else {
+          const usedCar = useUsedCarStore.getState().getCarById(data.carId);
+
+          if (!usedCar || usedCar.status !== "available") {
+            throw new Error("This used car listing is unavailable.");
+          }
+
+          if (usedCar.slug !== data.carSlug) {
+            throw new Error("Car listing information does not match.");
+          }
+
+          if (
+            usedCar.sellerType === "dealer" &&
+            !getValidListingForOffer({
+              listingType: "used",
+              carId: usedCar.id,
+              carSlug: usedCar.slug,
+              sellerId: usedCar.sellerId,
+              sellerType: usedCar.sellerType,
+              sellerName: usedCar.sellerName,
+              askingPrice: usedCar.price,
+            } as CarOffer)
+          ) {
+            throw new Error("This dealer is not eligible to receive offers.");
+          }
+
+          if (usedCar.sellerType === "individual") {
+            const seller = useCustomerAuthStore
+              .getState()
+              .customers.find((item) => item.id === usedCar.sellerId);
+
+            if (!seller || seller.accountStatus !== "active") {
+              throw new Error("This seller is not currently eligible.");
+            }
+          }
+
+          sellerId = usedCar.sellerId;
+          sellerName = usedCar.sellerName;
+          sellerType = usedCar.sellerType;
+          askingPrice = usedCar.price;
+          carTitle = usedCar.title;
+          carImage = usedCar.images?.[0] ?? "";
         }
 
-        if (data.sellerId === customer.id) {
+        if (!sellerId || !sellerName.trim() || !isValidPrice(askingPrice)) {
+          throw new Error("Seller or listing information is invalid.");
+        }
+
+        if (sellerId === customer.id) {
           throw new Error("You cannot make an offer on your own listing.");
         }
 
-        const existingOffers = get().offers;
+        if (data.offeredPrice >= askingPrice) {
+          throw new Error("Offer must be lower than the current asking price.");
+        }
 
-        const duplicate = existingOffers.some(
+        const duplicate = get().offers.some(
           (offer) =>
             offer.customerId === customer.id &&
             offer.carId === data.carId &&
+            offer.listingType === data.listingType &&
             offer.status === "pending" &&
             !isOfferExpired(offer),
         );
@@ -164,21 +474,20 @@ export const useOfferStore = create<OfferState>()(
         }
 
         const now = new Date();
-        const expiresAt = new Date(now);
-
-        expiresAt.setDate(expiresAt.getDate() + OFFER_EXPIRY_DAYS);
 
         const offer: CarOffer = {
           id: `OFFER-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 
           reference: createReference(),
 
+          listingType: data.listingType,
+
           carId: data.carId,
           carSlug: data.carSlug,
-          carTitle: data.carTitle,
-          carImage: data.carImage,
+          carTitle,
+          carImage,
 
-          askingPrice: data.askingPrice,
+          askingPrice,
           offeredPrice: data.offeredPrice,
 
           customerId: customer.id,
@@ -186,15 +495,15 @@ export const useOfferStore = create<OfferState>()(
           customerEmail: customer.email,
           customerPhone: customer.phone,
 
-          sellerId: data.sellerId,
-          sellerType: data.sellerType,
-          sellerName: data.sellerName,
+          sellerId,
+          sellerType,
+          sellerName,
 
-          message: data.message?.trim() || undefined,
+          message: normalizeMessage(data.message),
 
           status: "pending",
 
-          expiresAt: expiresAt.toISOString(),
+          expiresAt: createExpiryDate(),
           createdAt: now.toISOString(),
           updatedAt: now.toISOString(),
         };
@@ -206,7 +515,10 @@ export const useOfferStore = create<OfferState>()(
         return offer;
       },
 
-      // Get offers belonging to the active customer
+      // ----------------------------------------------
+      // CUSTOMER OFFERS
+      // ----------------------------------------------
+
       getCustomerOffers: (customerId) => {
         const customer = getActiveCustomer();
 
@@ -216,15 +528,15 @@ export const useOfferStore = create<OfferState>()(
           return [];
         }
 
-        return get()
-          .offers.filter((offer) => offer.customerId === customer.id)
-          .sort(
-            (a, b) =>
-              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-          );
+        return sortNewestFirst(
+          get().offers.filter((offer) => offer.customerId === customer.id),
+        );
       },
 
-      // Get offers belonging to the active seller
+      // ----------------------------------------------
+      // SELLER OFFERS
+      // ----------------------------------------------
+
       getSellerOffers: (sellerId) => {
         const seller = getActiveSeller();
 
@@ -234,89 +546,107 @@ export const useOfferStore = create<OfferState>()(
           return [];
         }
 
-        return get()
-          .offers.filter(
-            (offer) =>
-              offer.sellerId === seller.id && offer.sellerType === seller.type,
-          )
-          .sort(
-            (a, b) =>
-              new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-          );
+        return sortNewestFirst(
+          get().offers.filter((offer) => canAccessOfferAsSeller(offer, seller)),
+        );
       },
 
-      // Seller accepts the original offer
+      // ----------------------------------------------
+      // SELLER ACCEPTS CUSTOMER OFFER
+      // ----------------------------------------------
+
       acceptOffer: (offerId, sellerMessage) => {
         const seller = getActiveSeller();
 
+        if (!seller) return false;
+
         const offer = get().offers.find((item) => item.id === offerId);
 
         if (
-          !seller ||
           !offer ||
-          offer.sellerId !== seller.id ||
-          offer.sellerType !== seller.type
+          !canAccessOfferAsSeller(offer, seller) ||
+          offer.status !== "pending" ||
+          !canRespondToOffer(offer)
         ) {
           return false;
         }
 
-        const result = updateOfferStatus(
-          get().offers,
-          offerId,
-          "accepted",
-          sellerMessage,
-        );
+        const now = new Date().toISOString();
 
-        if (result.updated) {
-          set({ offers: result.nextOffers });
-        }
+        set((state) => ({
+          offers: state.offers.map((item) =>
+            item.id === offerId
+              ? {
+                  ...item,
+                  status: "accepted",
+                  sellerMessage: normalizeMessage(sellerMessage),
+                  respondedAt: now,
+                  updatedAt: now,
+                }
+              : item,
+          ),
+        }));
 
-        return result.updated;
+        return true;
       },
 
-      // Seller rejects the original offer
+      // ----------------------------------------------
+      // SELLER REJECTS CUSTOMER OFFER
+      // ----------------------------------------------
+
       rejectOffer: (offerId, sellerMessage) => {
         const seller = getActiveSeller();
 
+        if (!seller) return false;
+
         const offer = get().offers.find((item) => item.id === offerId);
 
         if (
-          !seller ||
           !offer ||
-          offer.sellerId !== seller.id ||
-          offer.sellerType !== seller.type
+          !canAccessOfferAsSeller(offer, seller) ||
+          offer.status !== "pending" ||
+          !canRespondToOffer(offer)
         ) {
           return false;
         }
 
-        const result = updateOfferStatus(
-          get().offers,
-          offerId,
-          "rejected",
-          sellerMessage,
-        );
+        const now = new Date().toISOString();
 
-        if (result.updated) {
-          set({ offers: result.nextOffers });
-        }
+        set((state) => ({
+          offers: state.offers.map((item) =>
+            item.id === offerId
+              ? {
+                  ...item,
+                  status: "rejected",
+                  sellerMessage: normalizeMessage(sellerMessage),
+                  respondedAt: now,
+                  updatedAt: now,
+                }
+              : item,
+          ),
+        }));
 
-        return result.updated;
+        return true;
       },
 
-      // Seller sends a counter offer
+      // ----------------------------------------------
+      // SELLER COUNTER OFFER
+      // ----------------------------------------------
+
       counterOffer: (offerId, counterOfferPrice, sellerMessage) => {
         const seller = getActiveSeller();
+
+        if (!seller || !isValidPrice(counterOfferPrice)) {
+          return false;
+        }
 
         const offer = get().offers.find((item) => item.id === offerId);
 
         if (
-          !seller ||
           !offer ||
-          offer.sellerId !== seller.id ||
-          offer.sellerType !== seller.type ||
+          !canAccessOfferAsSeller(offer, seller) ||
           offer.status !== "pending" ||
-          isOfferExpired(offer) ||
-          !isValidPrice(counterOfferPrice) ||
+          !canRespondToOffer(offer) ||
           counterOfferPrice <= offer.offeredPrice ||
           counterOfferPrice > offer.askingPrice
         ) {
@@ -332,7 +662,9 @@ export const useOfferStore = create<OfferState>()(
                   ...item,
                   status: "countered",
                   counterOfferPrice,
-                  sellerMessage: sellerMessage?.trim() || undefined,
+                  counteredAt: now,
+                  counterOfferExpiresAt: createExpiryDate(),
+                  sellerMessage: normalizeMessage(sellerMessage),
                   respondedAt: now,
                   updatedAt: now,
                 }
@@ -343,7 +675,10 @@ export const useOfferStore = create<OfferState>()(
         return true;
       },
 
-      // Customer accepts the seller's counter offer
+      // ----------------------------------------------
+      // CUSTOMER ACCEPTS COUNTER OFFER
+      // ----------------------------------------------
+
       acceptCounterOffer: (offerId) => {
         const customer = getActiveCustomer();
 
@@ -353,11 +688,10 @@ export const useOfferStore = create<OfferState>()(
 
         if (
           !offer ||
-          offer.customerId !== customer.id ||
+          !canAccessOfferAsCustomer(offer, customer.id) ||
           offer.status !== "countered" ||
-          isOfferExpired(offer) ||
-          !offer.counterOfferPrice ||
-          !isValidPrice(offer.counterOfferPrice)
+          !canRespondToOffer(offer) ||
+          !isValidPrice(offer.counterOfferPrice ?? 0)
         ) {
           return false;
         }
@@ -370,6 +704,7 @@ export const useOfferStore = create<OfferState>()(
               ? {
                   ...item,
                   status: "accepted",
+                  offeredPrice: item.counterOfferPrice!,
                   respondedAt: now,
                   updatedAt: now,
                 }
@@ -380,7 +715,10 @@ export const useOfferStore = create<OfferState>()(
         return true;
       },
 
-      // Customer rejects the seller's counter offer
+      // ----------------------------------------------
+      // CUSTOMER REJECTS COUNTER OFFER
+      // ----------------------------------------------
+
       rejectCounterOffer: (offerId) => {
         const customer = getActiveCustomer();
 
@@ -390,9 +728,9 @@ export const useOfferStore = create<OfferState>()(
 
         if (
           !offer ||
-          offer.customerId !== customer.id ||
+          !canAccessOfferAsCustomer(offer, customer.id) ||
           offer.status !== "countered" ||
-          isOfferExpired(offer)
+          !canRespondToOffer(offer)
         ) {
           return false;
         }
@@ -415,7 +753,10 @@ export const useOfferStore = create<OfferState>()(
         return true;
       },
 
-      // Customer withdraws their offer
+      // ----------------------------------------------
+      // CUSTOMER WITHDRAWS OFFER
+      // ----------------------------------------------
+
       withdrawOffer: (offerId) => {
         const customer = getActiveCustomer();
 
@@ -425,9 +766,8 @@ export const useOfferStore = create<OfferState>()(
 
         if (
           !offer ||
-          offer.customerId !== customer.id ||
-          !["pending", "countered"].includes(offer.status) ||
-          isOfferExpired(offer)
+          !canAccessOfferAsCustomer(offer, customer.id) ||
+          !["pending", "countered"].includes(offer.status)
         ) {
           return false;
         }
@@ -450,20 +790,23 @@ export const useOfferStore = create<OfferState>()(
         return true;
       },
 
-      // Automatically expire pending and countered offers
+      // ----------------------------------------------
+      // EXPIRE OUTDATED OFFERS
+      // ----------------------------------------------
+
       updateExpiredOffers: () => {
-        const now = new Date();
+        const now = new Date().toISOString();
 
         set((state) => ({
           offers: state.offers.map((offer) => {
             if (
               ["pending", "countered"].includes(offer.status) &&
-              new Date(offer.expiresAt).getTime() <= now.getTime()
+              isOfferExpired(offer)
             ) {
               return {
                 ...offer,
                 status: "expired",
-                updatedAt: now.toISOString(),
+                updatedAt: now,
               };
             }
 
@@ -472,25 +815,41 @@ export const useOfferStore = create<OfferState>()(
         }));
       },
 
-      // Get an offer only if the active customer or seller owns it
-      getOfferById: (offerId) => {
-        const customer = getActiveCustomer();
-        const seller = getActiveSeller();
+      // ----------------------------------------------
+      // GET OFFER BY ID
+      // ----------------------------------------------
 
-        if (!customer && !seller) return undefined;
+      getOfferById: (offerId) => {
+        const dealerAuth = useDealerAuthStore.getState();
+
+        if (dealerAuth.currentDealer) {
+          const seller = getActiveSeller();
+
+          if (!seller) return undefined;
+
+          return get().offers.find(
+            (offer) =>
+              offer.id === offerId && canAccessOfferAsSeller(offer, seller),
+          );
+        }
+
+        const customer = getActiveCustomer();
+
+        if (!customer) return undefined;
 
         return get().offers.find(
           (offer) =>
             offer.id === offerId &&
-            (offer.customerId === customer?.id ||
-              (offer.sellerId === seller?.id &&
-                offer.sellerType === seller?.type)),
+            canAccessOfferAsCustomer(offer, customer.id),
         );
       },
     }),
     {
       name: "autonest-offers",
       storage: createJSONStorage(() => localStorage),
+
+      merge: (persistedState, currentState) =>
+        normalizePersistedOffers(persistedState, currentState),
     },
   ),
 );

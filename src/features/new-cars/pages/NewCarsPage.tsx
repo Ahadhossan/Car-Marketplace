@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -133,14 +133,14 @@ function getCarArea(car: NewCar): string {
 }
 
 /**
- * Public listing lifecycle check.
+ * Checks public listing lifecycle.
  */
 function isPublicListing(car: NewCar): boolean {
   return (car.listingStatus ?? "active") === "active";
 }
 
 /**
- * Validates stock.
+ * Checks valid inventory stock.
  */
 function hasValidStock(car: NewCar): boolean {
   return (
@@ -149,7 +149,7 @@ function hasValidStock(car: NewCar): boolean {
 }
 
 /**
- * Availability classification.
+ * Determines inventory availability.
  */
 function getAvailabilityStatus(car: NewCar): AvailabilityStatus {
   if (!hasValidStock(car)) {
@@ -163,33 +163,41 @@ function getAvailabilityStatus(car: NewCar): AvailabilityStatus {
   return "available";
 }
 
+/**
+ * Parses a valid non-negative integer BDT price.
+ */
 function parsePrice(value: string): number | null {
-  if (!value.trim()) return null;
+  if (!value.trim()) {
+    return null;
+  }
 
   const parsed = Number(value);
 
-  if (!Number.isFinite(parsed) || parsed < 0) {
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
     return null;
   }
 
   return parsed;
 }
 
+/**
+ * Safely parses listing timestamps.
+ */
 function getValidTimestamp(value: string): number {
   const timestamp = new Date(value).getTime();
 
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
+/**
+ * Invalid prices always remain at the bottom.
+ */
 function getValidPrice(value: number): number {
   return Number.isFinite(value) && value >= 0
     ? value
     : Number.POSITIVE_INFINITY;
 }
 
-/**
- * Invalid prices always remain at the bottom.
- */
 function comparePrices(
   priceA: number,
   priceB: number,
@@ -208,6 +216,17 @@ function comparePrices(
   return direction === "asc" ? a - b : b - a;
 }
 
+/**
+ * Creates a consistent representation of saved-search filters.
+ */
+function serializeFilters(filters: Partial<NewCarSearchFilters>): string {
+  return JSON.stringify(
+    Object.keys(filters)
+      .sort()
+      .map((key) => [key, filters[key as keyof NewCarSearchFilters] ?? ""]),
+  );
+}
+
 function NewCarsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -219,9 +238,18 @@ function NewCarsPage() {
   const [showSaveSearch, setShowSaveSearch] = useState(false);
   const [savedSearchName, setSavedSearchName] = useState("");
 
+  // MODAL ACCESSIBILITY
+  const savedSearchInputRef = useRef<HTMLInputElement>(null);
+  const savedSearchDialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
   // CUSTOMER AUTHENTICATION
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
+  );
+
+  const isCustomerAuthenticated = useCustomerAuthStore(
+    (state) => state.isAuthenticated,
   );
 
   // SAVED SEARCH STORE
@@ -311,6 +339,13 @@ function NewCarsPage() {
             updatedParams.set("priceMode", "custom");
           } else {
             updatedParams.delete(key);
+
+            const remainingMin = updatedParams.get("minPrice") ?? "";
+            const remainingMax = updatedParams.get("maxPrice") ?? "";
+
+            if (!remainingMin && !remainingMax) {
+              updatedParams.delete("priceMode");
+            }
           }
         } else if (
           !cleanValue ||
@@ -339,6 +374,7 @@ function NewCarsPage() {
     const dealerMap = new Map(dealers.map((dealer) => [dealer.id, dealer]));
 
     const deletedIds = new Set(deletedCars.map((item) => item.car.id));
+
     const deletedSlugs = new Set(deletedCars.map((item) => item.car.slug));
 
     storeCars.forEach((car) => {
@@ -447,41 +483,46 @@ function NewCarsPage() {
 
   // NORMALIZE INVALID URL FILTERS
   useEffect(() => {
-    const invalidKeys: FilterKey[] = [];
+    const invalidKeys = new Set<FilterKey>();
 
     if (brand && !brands.includes(brand)) {
-      invalidKeys.push("brand", "model");
+      invalidKeys.add("brand");
+      invalidKeys.add("model");
     } else if (model && !models.includes(model)) {
-      invalidKeys.push("model");
+      invalidKeys.add("model");
     }
 
     if (bodyType && !bodyTypes.includes(bodyType)) {
-      invalidKeys.push("bodyType");
+      invalidKeys.add("bodyType");
     }
 
     if (fuel && !fuelOptions.includes(fuel as FuelType)) {
-      invalidKeys.push("fuel");
+      invalidKeys.add("fuel");
     }
 
     if (
       transmission &&
       !transmissionOptions.includes(transmission as CarTransmission)
     ) {
-      invalidKeys.push("transmission");
+      invalidKeys.add("transmission");
     }
 
     if (district && !districts.includes(district)) {
-      invalidKeys.push("district", "location", "city", "area");
+      invalidKeys.add("district");
+      invalidKeys.add("location");
+      invalidKeys.add("city");
+      invalidKeys.add("area");
     } else {
       if (city && !cities.includes(city)) {
-        invalidKeys.push("city", "area");
+        invalidKeys.add("city");
+        invalidKeys.add("area");
       } else if (area && !areas.includes(area)) {
-        invalidKeys.push("area");
+        invalidKeys.add("area");
       }
     }
 
     if (sortParam && !validSortOptions.includes(sortParam as SortOption)) {
-      invalidKeys.push("sort");
+      invalidKeys.add("sort");
     }
 
     if (
@@ -490,14 +531,22 @@ function NewCarsPage() {
         availabilityParam as AvailabilityOption,
       )
     ) {
-      invalidKeys.push("availability");
+      invalidKeys.add("availability");
+    }
+
+    if (minPrice && parsePrice(minPrice) === null) {
+      invalidKeys.add("minPrice");
+    }
+
+    if (maxPrice && parsePrice(maxPrice) === null) {
+      invalidKeys.add("maxPrice");
     }
 
     if (priceMode && priceMode !== "custom") {
-      invalidKeys.push("priceMode");
+      invalidKeys.add("priceMode");
     }
 
-    if (invalidKeys.length === 0) return;
+    if (invalidKeys.size === 0) return;
 
     setSearchParams(
       (currentParams) => {
@@ -506,6 +555,13 @@ function NewCarsPage() {
         invalidKeys.forEach((key) => {
           updatedParams.delete(key);
         });
+
+        const remainingMin = updatedParams.get("minPrice") ?? "";
+        const remainingMax = updatedParams.get("maxPrice") ?? "";
+
+        if (!remainingMin && !remainingMax) {
+          updatedParams.delete("priceMode");
+        }
 
         return updatedParams;
       },
@@ -520,6 +576,8 @@ function NewCarsPage() {
     district,
     city,
     area,
+    minPrice,
+    maxPrice,
     sortParam,
     availabilityParam,
     priceMode,
@@ -767,10 +825,23 @@ function NewCarsPage() {
     );
   };
 
+  // CUSTOMER SESSION VALIDATION
+  const validateCustomerSession = (): boolean => {
+    const authenticated = useCustomerAuthStore.getState().isAuthenticated();
+
+    const customer = useCustomerAuthStore.getState().currentCustomer;
+
+    if (!authenticated || !customer?.id) {
+      toast.error("Please log in as a customer to save your search.");
+      return false;
+    }
+
+    return true;
+  };
+
   // SAVE SEARCH
   const handleSaveSearch = () => {
-    if (!currentCustomer?.id) {
-      toast.error("Please log in as a customer to save your search.");
+    if (!validateCustomerSession()) {
       return;
     }
 
@@ -784,14 +855,77 @@ function NewCarsPage() {
       return;
     }
 
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
     setSavedSearchName("");
     setShowSaveSearch(true);
   };
 
+  // SAVE SEARCH MODAL ACCESSIBILITY
+  useEffect(() => {
+    if (!showSaveSearch) {
+      return;
+    }
+
+    const frameId = window.requestAnimationFrame(() => {
+      savedSearchInputRef.current?.focus();
+    });
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowSaveSearch(false);
+        return;
+      }
+
+      if (event.key !== "Tab") {
+        return;
+      }
+
+      const dialog = savedSearchDialogRef.current;
+
+      if (!dialog) return;
+
+      const focusableElements = dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements[focusableElements.length - 1];
+
+      if (!firstElement || !lastElement) return;
+
+      if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      document.removeEventListener("keydown", handleKeyDown);
+
+      previousFocusRef.current?.focus();
+    };
+  }, [showSaveSearch]);
+
   // CONFIRM SAVE SEARCH
   const handleConfirmSaveSearch = () => {
-    if (!currentCustomer?.id) {
-      toast.error("Please log in to save your search.");
+    if (!validateCustomerSession()) {
+      setShowSaveSearch(false);
+      return;
+    }
+
+    const customer = useCustomerAuthStore.getState().currentCustomer;
+
+    if (!customer?.id) {
       setShowSaveSearch(false);
       return;
     }
@@ -830,13 +964,17 @@ function NewCarsPage() {
       priceMode: priceMode ?? "",
     };
 
-    const existingSearches = getCustomerSavedSearches(currentCustomer.id);
+    const existingSearches = getCustomerSavedSearches(customer.id);
 
-    const duplicate = existingSearches.some(
-      (item) =>
-        item.marketplace === "new" &&
-        JSON.stringify(item.filters) === JSON.stringify(filters),
-    );
+    const currentSerializedFilters = serializeFilters(filters);
+
+    const duplicate = existingSearches.some((item) => {
+      if (item.marketplace !== "new") {
+        return false;
+      }
+
+      return serializeFilters(item.filters) === currentSerializedFilters;
+    });
 
     if (duplicate) {
       toast.error("This search has already been saved.");
@@ -844,7 +982,7 @@ function NewCarsPage() {
       return;
     }
 
-    const result = addSavedSearch(currentCustomer.id, {
+    const result = addSavedSearch(customer.id, {
       name,
       marketplace: "new",
       filters,
@@ -928,6 +1066,7 @@ function NewCarsPage() {
             onClick={() => setShowSaveSearch(false)}
           >
             <motion.div
+              ref={savedSearchDialogRef}
               initial={{ opacity: 0, y: 20, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.96 }}
@@ -980,9 +1119,9 @@ function NewCarsPage() {
                 </label>
 
                 <input
+                  ref={savedSearchInputRef}
                   id="saved-search-name"
                   type="text"
-                  autoFocus
                   maxLength={80}
                   required
                   value={savedSearchName}
