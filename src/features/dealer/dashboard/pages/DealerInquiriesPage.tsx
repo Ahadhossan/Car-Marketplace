@@ -1,4 +1,3 @@
-
 import { useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -20,10 +19,7 @@ import toast from "react-hot-toast";
 import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
 import { useInquiryStore } from "../../../../store/inquiryStore";
 
-import type {
-  CarInquiry,
-  InquiryStatus,
-} from "../../../../types/inquiry";
+import type { CarInquiry, InquiryStatus } from "../../../../types/inquiry";
 
 type InquiryActorRole = "customer" | "dealer" | "showroom" | "admin";
 
@@ -53,18 +49,6 @@ const STATUS_STYLES: Record<InquiryStatus, string> = {
   closed: "bg-gray-500/10 text-gray-500 border-gray-500/20",
 };
 
-const formatDate = (value: string) => {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) return "Date unavailable";
-
-  return new Intl.DateTimeFormat("en-BD", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(date);
-};
-
 const formatDateTime = (value: string) => {
   const date = new Date(value);
 
@@ -90,9 +74,7 @@ const formatPrice = (price: number) =>
 function StatusBadge({ status }: { status: InquiryStatus }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${
-        STATUS_STYLES[status]
-      }`}
+      className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${STATUS_STYLES[status]}`}
     >
       {status === "follow-up"
         ? "Follow-up"
@@ -135,9 +117,12 @@ function InquiryActionModal({
   onConfirmClose: () => void;
 }) {
   const [message, setMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
+    if (isSubmitting) return;
 
     if (mode === "respond") {
       const trimmedMessage = message.trim();
@@ -152,9 +137,21 @@ function InquiryActionModal({
         return;
       }
 
-      onRespond(trimmedMessage);
+      setIsSubmitting(true);
+
+      try {
+        onRespond(trimmedMessage);
+      } finally {
+        setIsSubmitting(false);
+      }
     } else {
-      onConfirmClose();
+      setIsSubmitting(true);
+
+      try {
+        onConfirmClose();
+      } finally {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -162,13 +159,23 @@ function InquiryActionModal({
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget && !isSubmitting) {
+          onClose();
+        }
       }}
     >
-      <div className="my-auto w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-[#171717] sm:p-6">
+      <div
+        className="my-auto w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-[#171717] sm:p-6"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="inquiry-modal-title"
+      >
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">
+            <h2
+              id="inquiry-modal-title"
+              className="text-xl font-bold text-gray-900 dark:text-white"
+            >
               {mode === "respond" ? "Respond to Inquiry" : "Close Inquiry"}
             </h2>
 
@@ -182,7 +189,8 @@ function InquiryActionModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-2 text-gray-500 transition hover:bg-gray-100 dark:hover:bg-white/10"
+            disabled={isSubmitting}
+            className="rounded-lg p-2 text-gray-500 transition hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-white/10"
             aria-label="Close modal"
           >
             <X size={20} />
@@ -219,7 +227,8 @@ function InquiryActionModal({
                 onChange={(event) => setMessage(event.target.value)}
                 placeholder="Write your response to the customer..."
                 required
-                className="w-full resize-y rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] dark:border-white/10 dark:bg-[#202020] dark:text-white"
+                disabled={isSubmitting}
+                className="w-full resize-y rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] disabled:opacity-60 dark:border-white/10 dark:bg-[#202020] dark:text-white"
               />
 
               <p className="mt-1 text-right text-xs text-gray-400">
@@ -229,8 +238,8 @@ function InquiryActionModal({
           ) : (
             <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
               <p className="text-sm text-gray-700 dark:text-gray-300">
-                Closing this inquiry will prevent further dealer responses.
-                This action cannot be reversed from the current workflow.
+                Closing this inquiry will prevent further dealer responses. This
+                action cannot be reversed from the current workflow.
               </p>
             </div>
           )}
@@ -239,20 +248,26 @@ function InquiryActionModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-gray-200 px-5 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5"
+              disabled={isSubmitting}
+              className="rounded-xl border border-gray-200 px-5 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5"
             >
               Go Back
             </button>
 
             <button
               type="submit"
-              className={`rounded-xl px-5 py-3 text-sm font-semibold transition ${
+              disabled={isSubmitting}
+              className={`rounded-xl px-5 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                 mode === "close"
                   ? "bg-red-600 text-white hover:bg-red-700"
                   : "bg-[var(--accent)] text-black hover:opacity-90"
               }`}
             >
-              {mode === "respond" ? "Send Response" : "Close Inquiry"}
+              {isSubmitting
+                ? "Please wait..."
+                : mode === "respond"
+                  ? "Send Response"
+                  : "Close Inquiry"}
             </button>
           </div>
         </form>
@@ -270,17 +285,13 @@ function InquiryCard({
   onAction: (mode: Exclude<ModalMode, null>, inquiry: CarInquiry) => void;
   onStatusChange: (inquiry: CarInquiry, status: InquiryStatus) => void;
 }) {
-  const canRespond = ["new", "contacted", "follow-up"].includes(
-    inquiry.status,
-  );
+  const canRespond = ["new", "contacted", "follow-up"].includes(inquiry.status);
 
   const canFollowUp =
     inquiry.status === "contacted" || inquiry.status === "follow-up";
 
   const canResolve =
     inquiry.status === "contacted" || inquiry.status === "follow-up";
-
-  const canClose = inquiry.status !== "closed";
 
   return (
     <article className="overflow-hidden rounded-2xl border border-gray-200 bg-white transition hover:border-gray-300 dark:border-white/10 dark:bg-[#171717] dark:hover:border-white/20">
@@ -292,6 +303,9 @@ function InquiryCard({
               alt={inquiry.carTitle}
               className="h-full w-full object-cover"
               loading="lazy"
+              onError={(event) => {
+                event.currentTarget.style.display = "none";
+              }}
             />
           ) : (
             <div className="flex h-full items-center justify-center text-gray-400">
@@ -319,7 +333,6 @@ function InquiryCard({
             <StatusBadge status={inquiry.status} />
           </div>
 
-          {/* Customer Information */}
           <div className="mt-4 rounded-xl bg-gray-50 p-3 dark:bg-white/5">
             <p className="mb-3 flex items-center gap-2 text-xs font-semibold text-gray-600 dark:text-gray-300">
               <UserRound size={15} />
@@ -349,13 +362,9 @@ function InquiryCard({
             </div>
           </div>
 
-          {/* Inquiry Details */}
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <div className="flex items-start gap-2 text-sm">
-              <Clock
-                size={17}
-                className="mt-0.5 shrink-0 text-gray-400"
-              />
+              <Clock size={17} className="mt-0.5 shrink-0 text-gray-400" />
               <div>
                 <p className="text-xs text-gray-500 dark:text-gray-400">
                   Received On
@@ -429,7 +438,6 @@ function InquiryCard({
             </p>
           )}
 
-          {/* Actions */}
           {inquiry.status === "closed" ? (
             <p className="mt-4 flex items-center gap-2 text-xs font-medium text-gray-500">
               <XCircle size={14} />
@@ -470,16 +478,14 @@ function InquiryCard({
                 </button>
               )}
 
-              {canClose && (
-                <button
-                  type="button"
-                  onClick={() => onAction("close", inquiry)}
-                  className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-4 py-2.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-500/20 dark:hover:bg-red-500/10"
-                >
-                  <X size={15} />
-                  Close Inquiry
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => onAction("close", inquiry)}
+                className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-4 py-2.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-500/20 dark:hover:bg-red-500/10"
+              >
+                <X size={15} />
+                Close Inquiry
+              </button>
             </div>
           )}
         </div>
@@ -490,11 +496,13 @@ function InquiryCard({
 
 export default function DealerInquiriesPage() {
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
+  const isAuthenticated = useDealerAuthStore((state) => state.isAuthenticated);
 
   const inquiries = useInquiryStore((state) => state.inquiries);
-  const respondToInquiry = useInquiryStore(
-    (state) => state.respondToInquiry,
+  const getInquiriesByDealerId = useInquiryStore(
+    (state) => state.getInquiriesByDealerId,
   );
+  const respondToInquiry = useInquiryStore((state) => state.respondToInquiry);
   const updateInquiryStatus = useInquiryStore(
     (state) => state.updateInquiryStatus,
   );
@@ -503,33 +511,34 @@ export default function DealerInquiriesPage() {
   const [activeFilter, setActiveFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [modalMode, setModalMode] = useState<ModalMode>(null);
-  const [selectedInquiry, setSelectedInquiry] =
-    useState<CarInquiry | null>(null);
+  const [selectedInquiry, setSelectedInquiry] = useState<CarInquiry | null>(
+    null,
+  );
+
+  const hasValidDealerSession = Boolean(currentDealer && isAuthenticated());
 
   const actorRole: InquiryActorRole =
     currentDealer?.registrationCategory === "registered-showroom"
       ? "showroom"
       : "dealer";
 
-  const actor: InquiryActor | null = currentDealer
-    ? {
-        id: currentDealer.id,
-        name: currentDealer.businessName,
-        role: actorRole,
-      }
-    : null;
+  const actor: InquiryActor | null =
+    hasValidDealerSession && currentDealer
+      ? {
+          id: currentDealer.id,
+          name: currentDealer.businessName,
+          role: actorRole,
+        }
+      : null;
 
   const dealerInquiries = useMemo(() => {
-    if (!currentDealer) return [];
+    if (!currentDealer || !hasValidDealerSession) return [];
 
-    return inquiries
-      .filter((inquiry) => inquiry.dealerId === currentDealer.id)
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() -
-          new Date(a.createdAt).getTime(),
-      );
-  }, [inquiries, currentDealer]);
+    return getInquiriesByDealerId(currentDealer.id).sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+  }, [inquiries, currentDealer, hasValidDealerSession, getInquiriesByDealerId]);
 
   const filteredInquiries = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -550,9 +559,7 @@ export default function DealerInquiriesPage() {
 
       const matchesSearch =
         !query ||
-        searchableValues.some((value) =>
-          value.toLowerCase().includes(query),
-        );
+        searchableValues.some((value) => value.toLowerCase().includes(query));
 
       return matchesStatus && matchesSearch;
     });
@@ -562,25 +569,22 @@ export default function DealerInquiriesPage() {
     return {
       all: dealerInquiries.length,
       new: dealerInquiries.filter((item) => item.status === "new").length,
-      contacted: dealerInquiries.filter(
-        (item) => item.status === "contacted",
-      ).length,
-      "follow-up": dealerInquiries.filter(
-        (item) => item.status === "follow-up",
-      ).length,
-      resolved: dealerInquiries.filter(
-        (item) => item.status === "resolved",
-      ).length,
-      closed: dealerInquiries.filter(
-        (item) => item.status === "closed",
-      ).length,
+      contacted: dealerInquiries.filter((item) => item.status === "contacted")
+        .length,
+      "follow-up": dealerInquiries.filter((item) => item.status === "follow-up")
+        .length,
+      resolved: dealerInquiries.filter((item) => item.status === "resolved")
+        .length,
+      closed: dealerInquiries.filter((item) => item.status === "closed").length,
     };
   }, [dealerInquiries]);
 
-  const openAction = (
-    mode: Exclude<ModalMode, null>,
-    inquiry: CarInquiry,
-  ) => {
+  const openAction = (mode: Exclude<ModalMode, null>, inquiry: CarInquiry) => {
+    if (!hasValidDealerSession) {
+      toast.error("Your dealer session is no longer valid.");
+      return;
+    }
+
     setSelectedInquiry(inquiry);
     setModalMode(mode);
   };
@@ -590,30 +594,39 @@ export default function DealerInquiriesPage() {
     setSelectedInquiry(null);
   };
 
-  const handleRespond = (message: string) => {
-    if (!actor || !selectedInquiry) return;
-
-    const success = respondToInquiry(
-      selectedInquiry.id,
-      actor,
-      message,
+  const isOwnedInquiry = (inquiry: CarInquiry) => {
+    return Boolean(
+      currentDealer &&
+      hasValidDealerSession &&
+      inquiry.dealerId === currentDealer.id &&
+      getInquiriesByDealerId(currentDealer.id).some(
+        (item) => item.id === inquiry.id,
+      ),
     );
+  };
+
+  const handleRespond = (message: string) => {
+    if (!actor || !selectedInquiry || !isOwnedInquiry(selectedInquiry)) {
+      toast.error("You no longer have access to this inquiry.");
+      closeModal();
+      return;
+    }
+
+    const success = respondToInquiry(selectedInquiry.id, actor, message);
 
     if (success) {
       toast.success("Your response has been sent.");
       closeModal();
     } else {
-      toast.error(
-        "Unable to send response. This inquiry may have changed.",
-      );
+      toast.error("Unable to send response. This inquiry may have changed.");
     }
   };
 
-  const handleStatusChange = (
-    inquiry: CarInquiry,
-    status: InquiryStatus,
-  ) => {
-    if (!actor) return;
+  const handleStatusChange = (inquiry: CarInquiry, status: InquiryStatus) => {
+    if (!actor || !isOwnedInquiry(inquiry)) {
+      toast.error("You no longer have access to this inquiry.");
+      return;
+    }
 
     const success = updateInquiryStatus(inquiry.id, actor, status);
 
@@ -631,7 +644,11 @@ export default function DealerInquiriesPage() {
   };
 
   const handleCloseInquiry = () => {
-    if (!actor || !selectedInquiry) return;
+    if (!actor || !selectedInquiry || !isOwnedInquiry(selectedInquiry)) {
+      toast.error("You no longer have access to this inquiry.");
+      closeModal();
+      return;
+    }
 
     const success = closeInquiry(selectedInquiry.id, actor);
 
@@ -639,33 +656,26 @@ export default function DealerInquiriesPage() {
       toast.success("Inquiry closed successfully.");
       closeModal();
     } else {
-      toast.error(
-        "Unable to close this inquiry. It may have already changed.",
-      );
+      toast.error("Unable to close this inquiry. It may have already changed.");
     }
   };
 
-  if (!currentDealer) {
+  if (!hasValidDealerSession || !currentDealer) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-12">
         <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center dark:border-white/10 dark:bg-[#171717]">
-          <ShieldCheck
-            size={38}
-            className="mx-auto mb-4 text-gray-400"
-          />
+          <ShieldCheck size={38} className="mx-auto mb-4 text-gray-400" />
 
           <h1 className="text-xl font-bold text-gray-900 dark:text-white">
             Dealer Login Required
           </h1>
 
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            Please log in with your dealer account to manage customer
-            inquiries.
+            Please log in with your dealer account to manage customer inquiries.
           </p>
 
           <Link
-            to="/customer/login"
-            state={{ accountType: "dealer" }}
+            to="/dealer/login"
             className="mt-6 inline-flex rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-black transition hover:opacity-90"
           >
             Dealer Login
@@ -677,7 +687,6 @@ export default function DealerInquiriesPage() {
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-      {/* Page Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <Link
@@ -693,8 +702,8 @@ export default function DealerInquiriesPage() {
           </h1>
 
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            Manage customer questions and respond to inquiries about your
-            listed vehicles.
+            Manage customer questions and respond to inquiries about your listed
+            vehicles.
           </p>
         </div>
 
@@ -712,7 +721,6 @@ export default function DealerInquiriesPage() {
         </div>
       </div>
 
-      {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {[
           {
@@ -776,7 +784,6 @@ export default function DealerInquiriesPage() {
         })}
       </div>
 
-      {/* Search and Filters */}
       <div className="space-y-4 rounded-2xl border border-gray-200 bg-white p-4 dark:border-white/10 dark:bg-[#171717] sm:p-5">
         <div className="relative">
           <Search
@@ -806,16 +813,12 @@ export default function DealerInquiriesPage() {
               }`}
             >
               {filter.label}
-
-              <span className="ml-2 opacity-70">
-                {counts[filter.value]}
-              </span>
+              <span className="ml-2 opacity-70">{counts[filter.value]}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* Inquiry List */}
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-bold text-gray-900 dark:text-white">
@@ -844,7 +847,6 @@ export default function DealerInquiriesPage() {
         )}
       </div>
 
-      {/* Action Modal */}
       {modalMode && selectedInquiry && (
         <InquiryActionModal
           mode={modalMode}

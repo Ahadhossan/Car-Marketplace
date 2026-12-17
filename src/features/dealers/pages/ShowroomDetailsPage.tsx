@@ -19,9 +19,17 @@ import { FaFacebookF, FaInstagram, FaYoutube } from "react-icons/fa";
 
 import { dealers as demoDealers } from "../../../data/dealers";
 import { newCars } from "../../../data/newCars";
-import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+
+import {
+  useDealerAuthStore,
+  isDealerEligibleForPublicListings,
+} from "../../../store/dealerAuthStore";
+
 import { useNewCarStore } from "../../../store/newCarStore";
+
 import NewCarCard from "../../new-cars/components/NewCarCard";
+
+import type { NewCar } from "../../../types/newCar";
 
 interface ShowroomProfile {
   id: string;
@@ -116,21 +124,44 @@ const getPhoneHref = (phone: string) => {
 const getWhatsAppHref = (phone: string) => {
   let digits = phone.replace(/\D/g, "");
 
-  // Bangladesh local mobile number to international format.
+  if (!digits) return undefined;
+
   if (/^01[3-9]\d{8}$/.test(digits)) {
     digits = `88${digits}`;
+  } else if (/^8801[3-9]\d{8}$/.test(digits)) {
+    // Already in Bangladesh international format.
+  } else if (digits.startsWith("0")) {
+    digits = digits.slice(1);
   }
 
-  return digits ? `https://wa.me/${digits}` : undefined;
+  return `https://wa.me/${digits}`;
+};
+
+/**
+ * Public showroom inventory rules.
+ *
+ * listingStatus controls public visibility.
+ * stock controls availability.
+ *
+ * Legacy records without listingStatus remain compatible
+ * and are treated as active.
+ */
+const isPublicAvailableCar = (car: NewCar): boolean => {
+  const listingStatus = car.listingStatus ?? "active";
+
+  return (
+    listingStatus === "active" &&
+    car.status === "available" &&
+    Number.isSafeInteger(car.stock) &&
+    car.stock > 0
+  );
 };
 
 export default function ShowroomDetailsPage() {
   const { slug } = useParams<{ slug: string }>();
 
   const registeredDealers = useDealerAuthStore((state) => state.dealers);
-
   const dealerInventory = useNewCarStore((state) => state.cars);
-
   const deletedCars = useNewCarStore((state) => state.deletedCars);
 
   // --------------------------------------------------
@@ -164,7 +195,10 @@ export default function ShowroomDetailsPage() {
     });
   }, [registeredDealers, slug]);
 
-  // Only completed, approved and active showrooms are public.
+  // --------------------------------------------------
+  // Public Registered Showroom Validation
+  // --------------------------------------------------
+
   const registeredShowroom = useMemo(() => {
     if (!matchedRegisteredShowroom) return undefined;
 
@@ -178,24 +212,33 @@ export default function ShowroomDetailsPage() {
     const isActive =
       (matchedRegisteredShowroom.accountStatus ?? "active") === "active";
 
-    if (!isRegistrationComplete || !isApproved || !isActive) {
+    const isEligible = isDealerEligibleForPublicListings(
+      matchedRegisteredShowroom,
+    );
+
+    if (!isRegistrationComplete || !isApproved || !isActive || !isEligible) {
       return undefined;
     }
 
     return matchedRegisteredShowroom;
   }, [matchedRegisteredShowroom]);
 
-  // Do not display demo information for an existing
-  // registered showroom that is not publicly approved.
-  const demoShowroom = useMemo(
-    () =>
-      matchedRegisteredShowroom
-        ? undefined
-        : demoDealers.find(
-            (item) => item.slug === slug && item.type === "registered-showroom",
-          ),
-    [matchedRegisteredShowroom, slug],
-  );
+  // --------------------------------------------------
+  // Demo Showroom
+  // --------------------------------------------------
+
+  const demoShowroom = useMemo(() => {
+    if (matchedRegisteredShowroom) return undefined;
+
+    const matched = demoDealers.find(
+      (item) =>
+        item.slug === slug &&
+        item.type === "registered-showroom" &&
+        item.verified === true,
+    );
+
+    return matched;
+  }, [matchedRegisteredShowroom, slug]);
 
   // --------------------------------------------------
   // Normalize Showroom Profile
@@ -247,7 +290,7 @@ export default function ShowroomDetailsPage() {
         slug: demoShowroom.slug,
         name: demoShowroom.name,
         logo: demoShowroom.logo,
-        coverImage: demoShowroom.coverImage,
+        coverImage: demoShowroom.coverImage || DEFAULT_COVER_IMAGE,
         description: demoShowroom.description,
         location: demoShowroom.location,
         address: demoShowroom.address,
@@ -285,44 +328,43 @@ export default function ShowroomDetailsPage() {
       (car) => car.dealerId === showroom.id,
     );
 
-    // Managed inventory takes priority for matching showroom + slug.
-    const carsByKey = new Map(
-      demoInventory.map((car) => [`${car.dealerId}:${car.slug}`, car]),
-    );
+    // Managed inventory takes priority over demo inventory.
+    const carsByKey = new Map<string, NewCar>();
 
-    managedInventory.forEach((car) => {
-      carsByKey.set(`${car.dealerId}:${car.slug}`, car);
+    demoInventory.forEach((car) => {
+      carsByKey.set(`${car.dealerId}:${slugify(car.slug)}`, car);
     });
 
-    const deletedIds = new Set(
-      deletedCars
-        .filter((item) => item.car.dealerId === showroom.id)
-        .map((item) => item.car.id),
+    managedInventory.forEach((car) => {
+      carsByKey.set(`${car.dealerId}:${slugify(car.slug)}`, car);
+    });
+
+    // Exclude soft-deleted inventory.
+    const showroomDeletedCars = deletedCars.filter(
+      (item) => item.car.dealerId === showroom.id,
     );
+
+    const deletedIds = new Set(showroomDeletedCars.map((item) => item.car.id));
 
     const deletedSlugs = new Set(
-      deletedCars
-        .filter((item) => item.car.dealerId === showroom.id)
-        .map((item) => item.car.slug),
+      showroomDeletedCars.map((item) => slugify(item.car.slug)),
     );
 
-    return Array.from(carsByKey.values()).filter(
-      (car) =>
-        car.dealerId === showroom.id &&
-        !deletedIds.has(car.id) &&
-        !deletedSlugs.has(car.slug),
-    );
+    return Array.from(carsByKey.values()).filter((car) => {
+      if (car.dealerId !== showroom.id) return false;
+      if (deletedIds.has(car.id)) return false;
+      if (deletedSlugs.has(slugify(car.slug))) return false;
+
+      return true;
+    });
   }, [showroom, dealerInventory, deletedCars]);
 
-  // Only available cars with a valid positive stock value are public.
+  // --------------------------------------------------
+  // Public Available Inventory
+  // --------------------------------------------------
+
   const availableCars = useMemo(
-    () =>
-      showroomCars.filter(
-        (car) =>
-          car.status === "available" &&
-          Number.isFinite(car.stock) &&
-          car.stock > 0,
-      ),
+    () => showroomCars.filter(isPublicAvailableCar),
     [showroomCars],
   );
 
@@ -360,11 +402,14 @@ export default function ShowroomDetailsPage() {
 
   const joinedDate = formatJoinedDate(showroom.joinedAt);
 
+  const currentYear = new Date().getFullYear();
+
   const yearsInBusiness =
     showroom.establishedYear &&
-    Number.isFinite(showroom.establishedYear) &&
-    showroom.establishedYear <= new Date().getFullYear()
-      ? new Date().getFullYear() - showroom.establishedYear
+    Number.isSafeInteger(showroom.establishedYear) &&
+    showroom.establishedYear > 0 &&
+    showroom.establishedYear <= currentYear
+      ? currentYear - showroom.establishedYear
       : null;
 
   const canShowPhone = showroom.contactPrivacy?.showPhone ?? true;
@@ -712,7 +757,7 @@ export default function ShowroomDetailsPage() {
                   </div>
                 </div>
 
-                {/* Phone - Privacy controlled */}
+                {/* Phone */}
                 {canShowPhone && (
                   <div className="flex gap-3">
                     <Phone
@@ -782,7 +827,7 @@ export default function ShowroomDetailsPage() {
                 )}
               </div>
 
-              {/* Call - Privacy controlled */}
+              {/* Call */}
               {canShowPhone && phoneHref && (
                 <a
                   href={phoneHref}
@@ -793,7 +838,7 @@ export default function ShowroomDetailsPage() {
                 </a>
               )}
 
-              {/* WhatsApp - Privacy controlled */}
+              {/* WhatsApp */}
               {canShowWhatsApp && whatsappHref && (
                 <a
                   href={whatsappHref}

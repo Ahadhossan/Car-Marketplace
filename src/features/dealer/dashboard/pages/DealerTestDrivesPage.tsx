@@ -1,4 +1,11 @@
-import { useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -6,7 +13,9 @@ import {
   CarFront,
   CheckCircle2,
   Clock,
+  Mail,
   MessageCircle,
+  Phone,
   Search,
   ShieldCheck,
   X,
@@ -14,18 +23,26 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 
-import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
+import {
+  useDealerAuthStore,
+  isDealerEligibleForPublicListings,
+} from "../../../../store/dealerAuthStore";
 import { useTestDriveStore } from "../../../../store/testDriveStore";
 
 import type {
   CarTestDrive,
-  TestDriveActor,
   TestDriveActorRole,
   TestDriveStatus,
 } from "../../../../types/testDrive";
 
 type StatusFilter = "all" | TestDriveStatus;
-type ModalMode = "confirm" | "reject" | "cancel" | null;
+type ModalMode = "confirm" | "reject" | "cancel" | "complete" | null;
+
+type DealerActor = {
+  id: string;
+  name: string;
+  role: TestDriveActorRole;
+};
 
 const STATUS_FILTERS: { label: string; value: StatusFilter }[] = [
   { label: "All Requests", value: "all" },
@@ -44,21 +61,78 @@ const STATUS_STYLES: Record<TestDriveStatus, string> = {
   cancelled: "bg-gray-500/10 text-gray-500 border-gray-500/20",
 };
 
-const formatDate = (value?: string) => {
+const ALLOWED_TIME_SLOTS = [
+  "10:00",
+  "11:00",
+  "12:00",
+  "14:00",
+  "15:00",
+  "16:00",
+  "17:00",
+];
+
+function getDhakaDate(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function getDhakaTime(): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Dhaka",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+
+  return `${values.hour}:${values.minute}`;
+}
+
+function isValidDhakaSlot(date: string, time: string): boolean {
+  if (!date || !ALLOWED_TIME_SLOTS.includes(time)) return false;
+
+  const today = getDhakaDate();
+
+  if (date < today) return false;
+
+  if (date === today && time <= getDhakaTime()) return false;
+
+  return true;
+}
+
+function safeText(value?: string | null): string {
+  return typeof value === "string" ? value : "";
+}
+
+function formatDate(value?: string) {
   if (!value) return "Not scheduled";
 
-  const date = new Date(`${value}T00:00:00`);
+  const date = new Date(`${value}T00:00:00+06:00`);
 
   if (Number.isNaN(date.getTime())) return value;
 
   return new Intl.DateTimeFormat("en-BD", {
+    timeZone: "Asia/Dhaka",
     day: "2-digit",
     month: "short",
     year: "numeric",
   }).format(date);
-};
+}
 
-const formatTime = (value?: string) => {
+function formatTime(value?: string) {
   if (!value) return "Not scheduled";
 
   const [hours, minutes] = value.split(":").map(Number);
@@ -74,22 +148,19 @@ const formatTime = (value?: string) => {
     return value;
   }
 
-  const date = new Date();
-  date.setHours(hours, minutes, 0, 0);
+  const period = hours >= 12 ? "PM" : "AM";
+  const displayHours = hours % 12 || 12;
 
-  return new Intl.DateTimeFormat("en-BD", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  }).format(date);
-};
+  return `${displayHours}:${String(minutes).padStart(2, "0")} ${period}`;
+}
 
-const formatCreatedAt = (value: string) => {
+function formatCreatedAt(value: string) {
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) return "Date unavailable";
 
   return new Intl.DateTimeFormat("en-BD", {
+    timeZone: "Asia/Dhaka",
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -97,14 +168,12 @@ const formatCreatedAt = (value: string) => {
     minute: "2-digit",
     hour12: true,
   }).format(date);
-};
+}
 
 function StatusBadge({ status }: { status: TestDriveStatus }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold capitalize ${
-        STATUS_STYLES[status]
-      }`}
+      className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold capitalize ${STATUS_STYLES[status]}`}
     >
       {status}
     </span>
@@ -134,17 +203,21 @@ function EmptyState({ filter }: { filter: StatusFilter }) {
 function ActionModal({
   mode,
   request,
+  busy,
   onClose,
   onConfirm,
   onReject,
   onCancel,
+  onComplete,
 }: {
   mode: Exclude<ModalMode, null>;
   request: CarTestDrive;
+  busy: boolean;
   onClose: () => void;
   onConfirm: (date: string, time: string, message: string) => void;
   onReject: (reason: string) => void;
   onCancel: (reason: string) => void;
+  onComplete: () => void;
 }) {
   const [scheduledDate, setScheduledDate] = useState(
     request.preferredDate || "",
@@ -155,19 +228,83 @@ function ActionModal({
   const [message, setMessage] = useState("");
   const [reason, setReason] = useState("");
 
-  const today = new Date().toLocaleDateString("en-CA");
+  const modalRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const busyRef = useRef(busy);
+  const onCloseRef = useRef(onClose);
+
+  const today = getDhakaDate();
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    const modal = modalRef.current;
+
+    const getFocusable = () =>
+      Array.from(
+        modal?.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href]",
+        ) || [],
+      );
+
+    getFocusable()[0]?.focus();
+
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (!busyRef.current) onCloseRef.current();
+        return;
+      }
+
+      if (event.key !== "Tab" || !modal) return;
+
+      const focusable = getFocusable();
+
+      if (!focusable.length) return;
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, []);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
+    if (busy) return;
+
     if (mode === "confirm") {
-      if (!scheduledDate || !scheduledTime) {
-        toast.error("Please select a scheduled date and time.");
+      if (!isValidDhakaSlot(scheduledDate, scheduledTime)) {
+        toast.error("Select a valid future date and an available time slot.");
         return;
       }
 
-      if (scheduledDate < today) {
-        toast.error("Scheduled date cannot be in the past.");
+      if (message.trim().length > 2000) {
+        toast.error("Message cannot exceed 2000 characters.");
         return;
       }
 
@@ -175,7 +312,14 @@ function ActionModal({
       return;
     }
 
-    if (!reason.trim()) {
+    if (mode === "complete") {
+      onComplete();
+      return;
+    }
+
+    const trimmedReason = reason.trim();
+
+    if (!trimmedReason) {
       toast.error(
         mode === "reject"
           ? "Please provide a rejection reason."
@@ -184,15 +328,15 @@ function ActionModal({
       return;
     }
 
-    if (reason.trim().length > 1000) {
+    if (trimmedReason.length > 1000) {
       toast.error("Reason cannot exceed 1000 characters.");
       return;
     }
 
     if (mode === "reject") {
-      onReject(reason.trim());
+      onReject(trimmedReason);
     } else {
-      onCancel(reason.trim());
+      onCancel(trimmedReason);
     }
   };
 
@@ -201,26 +345,39 @@ function ActionModal({
       ? "Confirm Test Drive"
       : mode === "reject"
         ? "Reject Test Drive Request"
-        : "Cancel Test Drive";
+        : mode === "complete"
+          ? "Complete Test Drive"
+          : "Cancel Test Drive";
 
   const description =
     mode === "confirm"
       ? "Choose a suitable date and time for the customer's test drive."
       : mode === "reject"
         ? "Please provide a reason for rejecting this request."
-        : "Please provide a reason for cancelling this test drive.";
+        : mode === "complete"
+          ? "Confirm that the customer has completed the test drive."
+          : "Please provide a reason for cancelling this test drive.";
 
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget && !busy) onClose();
       }}
     >
-      <div className="my-auto w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-[#171717] sm:p-6">
+      <div
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="test-drive-modal-title"
+        className="my-auto w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-[#171717] sm:p-6"
+      >
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">
+            <h2
+              id="test-drive-modal-title"
+              className="text-xl font-bold text-gray-900 dark:text-white"
+            >
               {title}
             </h2>
             <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -231,7 +388,8 @@ function ActionModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-2 text-gray-500 transition hover:bg-gray-100 dark:hover:bg-white/10"
+            disabled={busy}
+            className="rounded-lg p-2 text-gray-500 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10"
             aria-label="Close modal"
           >
             <X size={20} />
@@ -248,7 +406,7 @@ function ActionModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === "confirm" ? (
+          {mode === "confirm" && (
             <>
               <div>
                 <label
@@ -264,7 +422,8 @@ function ActionModal({
                   value={scheduledDate}
                   onChange={(event) => setScheduledDate(event.target.value)}
                   required
-                  className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] dark:border-white/10 dark:bg-[#202020] dark:text-white"
+                  disabled={busy}
+                  className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] disabled:opacity-60 dark:border-white/10 dark:bg-[#202020] dark:text-white"
                 />
               </div>
 
@@ -275,14 +434,24 @@ function ActionModal({
                 >
                   Scheduled Time
                 </label>
-                <input
+                <select
                   id="scheduledTime"
-                  type="time"
                   value={scheduledTime}
                   onChange={(event) => setScheduledTime(event.target.value)}
                   required
-                  className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] dark:border-white/10 dark:bg-[#202020] dark:text-white"
-                />
+                  disabled={busy}
+                  className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] disabled:opacity-60 dark:border-white/10 dark:bg-[#202020] dark:text-white"
+                >
+                  <option value="">Select a time slot</option>
+                  {ALLOWED_TIME_SLOTS.map((slot) => (
+                    <option key={slot} value={slot}>
+                      {formatTime(slot)}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs text-gray-400">
+                  Available slots: 10 AM–12 PM and 2 PM–5 PM.
+                </p>
               </div>
 
               <div>
@@ -299,12 +468,18 @@ function ActionModal({
                   maxLength={2000}
                   value={message}
                   onChange={(event) => setMessage(event.target.value)}
+                  disabled={busy}
                   placeholder="Add any instructions or additional information..."
-                  className="w-full resize-y rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] dark:border-white/10 dark:bg-[#202020] dark:text-white"
+                  className="w-full resize-y rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] disabled:opacity-60 dark:border-white/10 dark:bg-[#202020] dark:text-white"
                 />
+                <p className="mt-1 text-right text-xs text-gray-400">
+                  {message.length}/2000
+                </p>
               </div>
             </>
-          ) : (
+          )}
+
+          {(mode === "reject" || mode === "cancel") && (
             <div>
               <label
                 htmlFor="requestReason"
@@ -319,15 +494,27 @@ function ActionModal({
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
                 required
+                disabled={busy}
                 placeholder={
                   mode === "reject"
                     ? "Explain why this request cannot be accepted..."
                     : "Explain why this test drive is being cancelled..."
                 }
-                className="w-full resize-y rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] dark:border-white/10 dark:bg-[#202020] dark:text-white"
+                className="w-full resize-y rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] disabled:opacity-60 dark:border-white/10 dark:bg-[#202020] dark:text-white"
               />
               <p className="mt-1 text-right text-xs text-gray-400">
                 {reason.length}/1000
+              </p>
+            </div>
+          )}
+
+          {mode === "complete" && (
+            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+              <p className="text-sm font-medium text-gray-800 dark:text-gray-200">
+                Are you sure this test drive has been completed?
+              </p>
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                This will update the request status to Completed.
               </p>
             </div>
           )}
@@ -336,24 +523,32 @@ function ActionModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-gray-200 px-5 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5"
+              disabled={busy}
+              className="rounded-xl border border-gray-200 px-5 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5"
             >
               Go Back
             </button>
 
             <button
               type="submit"
-              className={`rounded-xl px-5 py-3 text-sm font-semibold text-white transition ${
+              disabled={busy}
+              className={`rounded-xl px-5 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                 mode === "reject" || mode === "cancel"
-                  ? "bg-red-600 hover:bg-red-700"
-                  : "bg-[var(--accent)] text-black hover:opacity-90"
+                  ? "bg-red-600 text-white hover:bg-red-700"
+                  : mode === "complete"
+                    ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                    : "bg-[var(--accent)] text-black hover:opacity-90"
               }`}
             >
-              {mode === "confirm"
-                ? "Confirm Test Drive"
-                : mode === "reject"
-                  ? "Reject Request"
-                  : "Cancel Test Drive"}
+              {busy
+                ? "Please wait..."
+                : mode === "confirm"
+                  ? "Confirm Test Drive"
+                  : mode === "reject"
+                    ? "Reject Request"
+                    : mode === "complete"
+                      ? "Mark Completed"
+                      : "Cancel Test Drive"}
             </button>
           </div>
         </form>
@@ -369,29 +564,26 @@ function TestDriveCard({
   request: CarTestDrive;
   onAction: (mode: Exclude<ModalMode, null>, request: CarTestDrive) => void;
 }) {
+  const [imageFailed, setImageFailed] = useState(false);
+
   const canConfirm = request.status === "pending";
   const canComplete = request.status === "confirmed";
-  const canCancel = ["pending", "confirmed"].includes(request.status);
-
-  const handleComplete = () => {
-    onAction("confirm", request);
-  };
+  const canCancel = canConfirm || canComplete;
 
   return (
     <article className="overflow-hidden rounded-2xl border border-gray-200 bg-white transition hover:border-gray-300 dark:border-white/10 dark:bg-[#171717] dark:hover:border-white/20">
       <div className="flex flex-col gap-4 p-4 sm:p-5 lg:flex-row">
-        <div className="h-44 w-full shrink-0 overflow-hidden rounded-xl bg-gray-100 dark:bg-white/5 sm:h-36 lg:w-48">
-          {request.carImage ? (
+        <div className="flex h-44 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gray-100 dark:bg-white/5 sm:h-36 lg:w-48">
+          {request.carImage && !imageFailed ? (
             <img
               src={request.carImage}
               alt={request.carTitle}
               className="h-full w-full object-cover"
               loading="lazy"
+              onError={() => setImageFailed(true)}
             />
           ) : (
-            <div className="flex h-full items-center justify-center text-gray-400">
-              <CarFront size={42} />
-            </div>
+            <CarFront size={42} className="text-gray-400" />
           )}
         </div>
 
@@ -468,6 +660,36 @@ function TestDriveCard({
             </div>
           </div>
 
+          {(request.customerPhone || request.customerEmail) && (
+            <div className="mt-4 rounded-xl border border-gray-200 p-3 dark:border-white/10">
+              <p className="mb-2 text-xs font-semibold text-gray-700 dark:text-gray-300">
+                Customer Contact Information
+              </p>
+
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {request.customerPhone && (
+                  <a
+                    href={`tel:${request.customerPhone}`}
+                    className="inline-flex items-center gap-2 text-sm text-gray-600 transition hover:text-[var(--accent)] dark:text-gray-300"
+                  >
+                    <Phone size={15} />
+                    {request.customerPhone}
+                  </a>
+                )}
+
+                {request.customerEmail && (
+                  <a
+                    href={`mailto:${request.customerEmail}`}
+                    className="inline-flex items-center gap-2 break-all text-sm text-gray-600 transition hover:text-[var(--accent)] dark:text-gray-300"
+                  >
+                    <Mail size={15} />
+                    {request.customerEmail}
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
           {request.message && (
             <div className="mt-4 rounded-xl bg-gray-50 p-3 dark:bg-white/5">
               <p className="mb-1 flex items-center gap-2 text-xs font-semibold text-gray-600 dark:text-gray-300">
@@ -491,14 +713,29 @@ function TestDriveCard({
             </div>
           )}
 
-          {request.cancellation?.reason && (
+          {request.cancellation && (
             <div className="mt-3 rounded-xl bg-red-500/5 p-3">
               <p className="mb-1 text-xs font-semibold text-red-600">
-                Cancellation Reason
+                Cancellation Information
               </p>
-              <p className="whitespace-pre-wrap text-sm text-gray-600 dark:text-gray-400">
-                {request.cancellation.reason}
+
+              {request.cancellation.reason && (
+                <p className="whitespace-pre-wrap text-sm text-gray-600 dark:text-gray-400">
+                  {request.cancellation.reason}
+                </p>
+              )}
+
+              <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                Cancelled by: {request.cancellation.cancelledByName}
+                {" · "}
+                {request.cancellation.cancelledByRole}
               </p>
+
+              {request.cancellation.cancelledAt && (
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {formatCreatedAt(request.cancellation.cancelledAt)}
+                </p>
+              )}
             </div>
           )}
 
@@ -528,7 +765,7 @@ function TestDriveCard({
             {canComplete && (
               <button
                 type="button"
-                onClick={() => onAction("cancel", request)}
+                onClick={() => onAction("complete", request)}
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-700"
               >
                 <CheckCircle2 size={15} />
@@ -571,11 +808,21 @@ export default function DealerTestDrivesPage() {
     (state) => state.completeTestDrive,
   );
 
+  const actionLockRef = useRef(false);
+
   const [activeFilter, setActiveFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [modalMode, setModalMode] = useState<ModalMode>(null);
   const [selectedRequest, setSelectedRequest] = useState<CarTestDrive | null>(
     null,
+  );
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  const isEligibleDealer = Boolean(
+    currentDealer &&
+    isDealerEligibleForPublicListings(currentDealer) &&
+    (currentDealer.registrationCategory === "authorized-dealer" ||
+      currentDealer.registrationCategory === "registered-showroom"),
   );
 
   const actorRole: TestDriveActorRole =
@@ -583,24 +830,29 @@ export default function DealerTestDrivesPage() {
       ? "showroom"
       : "dealer";
 
-  const actor: TestDriveActor | null = currentDealer
-    ? {
-        id: currentDealer.id,
-        name: currentDealer.businessName,
-        role: actorRole,
-      }
-    : null;
+  const actor: DealerActor | null =
+    currentDealer && isEligibleDealer
+      ? {
+          id: currentDealer.id,
+          name: currentDealer.businessName,
+          role: actorRole,
+        }
+      : null;
 
   const dealerRequests = useMemo(() => {
-    if (!currentDealer) return [];
+    if (!currentDealer || !isEligibleDealer) return [];
 
     return testDrives
       .filter((request) => request.dealerId === currentDealer.id)
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      );
-  }, [testDrives, currentDealer]);
+      .sort((a, b) => {
+        const dateA = new Date(a.createdAt).getTime();
+        const dateB = new Date(b.createdAt).getTime();
+
+        return (
+          (Number.isNaN(dateB) ? 0 : dateB) - (Number.isNaN(dateA) ? 0 : dateA)
+        );
+      });
+  }, [testDrives, currentDealer, isEligibleDealer]);
 
   const filteredRequests = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -609,17 +861,19 @@ export default function DealerTestDrivesPage() {
       const matchesStatus =
         activeFilter === "all" || request.status === activeFilter;
 
+      const searchFields = [
+        request.referenceNumber,
+        request.carTitle,
+        request.customerName,
+        request.customerEmail,
+        request.customerPhone,
+      ];
+
       const matchesSearch =
         !query ||
-        [
-          request.referenceNumber,
-          request.carTitle,
-          request.customerName,
-          request.customerEmail,
-          request.customerPhone,
-        ]
-          .filter(Boolean)
-          .some((value) => value.toLowerCase().includes(query));
+        searchFields.some((value) =>
+          safeText(value).toLowerCase().includes(query),
+        );
 
       return matchesStatus && matchesSearch;
     });
@@ -641,78 +895,145 @@ export default function DealerTestDrivesPage() {
     };
   }, [dealerRequests]);
 
-  const openAction = (
-    mode: Exclude<ModalMode, null>,
-    request: CarTestDrive,
-  ) => {
-    setSelectedRequest(request);
-    setModalMode(mode);
-  };
+  const openAction = useCallback(
+    (mode: Exclude<ModalMode, null>, request: CarTestDrive) => {
+      if (actionLockRef.current) return;
 
-  const closeModal = () => {
+      setSelectedRequest(request);
+      setModalMode(mode);
+    },
+    [],
+  );
+
+  const closeModal = useCallback(() => {
+    if (actionLockRef.current) return;
+
     setModalMode(null);
     setSelectedRequest(null);
-  };
+  }, []);
 
-  const handleConfirm = (date: string, time: string, message: string) => {
-    if (!actor || !selectedRequest) return;
+  const runStoreAction = useCallback(
+    (
+      action: (
+        latestActor: DealerActor,
+        latestRequest: CarTestDrive,
+      ) => boolean,
+      successMessage: string,
+      errorMessage: string,
+    ) => {
+      if (!selectedRequest || actionLockRef.current) return;
 
-    const success = confirmTestDrive(
-      selectedRequest.id,
-      actor,
-      date,
-      time,
-      message || undefined,
-    );
+      actionLockRef.current = true;
+      setIsProcessing(true);
 
-    if (success) {
-      toast.success("Test drive request confirmed.");
-      closeModal();
-    } else {
-      toast.error("Unable to confirm this request. It may have changed.");
-    }
-  };
+      try {
+        const latestDealer = useDealerAuthStore.getState().currentDealer;
+        const latestRequest = useTestDriveStore
+          .getState()
+          .testDrives.find((item) => item.id === selectedRequest.id);
 
-  const handleReject = (reason: string) => {
-    if (!actor || !selectedRequest) return;
+        const latestEligible = Boolean(
+          latestDealer &&
+          isDealerEligibleForPublicListings(latestDealer) &&
+          (latestDealer.registrationCategory === "authorized-dealer" ||
+            latestDealer.registrationCategory === "registered-showroom"),
+        );
 
-    const success = rejectTestDrive(selectedRequest.id, actor, reason);
+        if (
+          !latestDealer ||
+          !latestEligible ||
+          !latestRequest ||
+          latestRequest.dealerId !== latestDealer.id
+        ) {
+          toast.error(
+            "Your dealer session or this test drive request is no longer valid.",
+          );
+          return;
+        }
 
-    if (success) {
-      toast.success("Test drive request rejected.");
-      closeModal();
-    } else {
-      toast.error("Unable to reject this request. It may have changed.");
-    }
-  };
+        const latestActor: DealerActor = {
+          id: latestDealer.id,
+          name: latestDealer.businessName,
+          role:
+            latestDealer.registrationCategory === "registered-showroom"
+              ? "showroom"
+              : "dealer",
+        };
 
-  const handleCancel = (reason: string) => {
-    if (!actor || !selectedRequest) return;
+        const success = action(latestActor, latestRequest);
 
-    // The store's cancellation action is intended for pending/confirmed
-    // requests. Completed requests must use completeTestDrive instead.
-    if (selectedRequest.status === "confirmed") {
-      const success = completeTestDrive(selectedRequest.id, actor);
+        if (success) {
+          toast.success(successMessage);
+          setModalMode(null);
+          setSelectedRequest(null);
+        } else {
+          toast.error(errorMessage);
+        }
+      } catch {
+        toast.error("Something went wrong. Please try again.");
+      } finally {
+        actionLockRef.current = false;
+        setIsProcessing(false);
+      }
+    },
+    [selectedRequest],
+  );
 
-      if (success) {
-        toast.success("Test drive marked as completed.");
-        closeModal();
-      } else {
-        toast.error("Unable to complete this test drive.");
+  const handleConfirm = useCallback(
+    (date: string, time: string, message: string) => {
+      if (!isValidDhakaSlot(date, time)) {
+        toast.error("The selected date or time is no longer available.");
+        return;
       }
 
-      return;
-    }
+      runStoreAction(
+        (latestActor, latestRequest) =>
+          confirmTestDrive(
+            latestRequest.id,
+            latestActor,
+            date,
+            time,
+            message || undefined,
+          ),
+        "Test drive request confirmed.",
+        "Unable to confirm this request. It may have changed or the selected slot may be occupied.",
+      );
+    },
+    [confirmTestDrive, runStoreAction],
+  );
 
-    const success = cancelTestDrive(selectedRequest.id, actor, reason);
+  const handleReject = useCallback(
+    (reason: string) => {
+      runStoreAction(
+        (latestActor, latestRequest) =>
+          rejectTestDrive(latestRequest.id, latestActor, reason),
+        "Test drive request rejected.",
+        "Unable to reject this request. It may have changed.",
+      );
+    },
+    [rejectTestDrive, runStoreAction],
+  );
 
-    if (success) {
-      toast.success("Test drive request cancelled.");
-      closeModal();
-    } else {
-      toast.error("Unable to cancel this request. It may have changed.");
-    }
-  };
+  const handleCancel = useCallback(
+    (reason: string) => {
+      runStoreAction(
+        (latestActor, latestRequest) =>
+          cancelTestDrive(latestRequest.id, latestActor, reason),
+        "Test drive request cancelled.",
+        "Unable to cancel this request. It may have changed.",
+      );
+    },
+    [cancelTestDrive, runStoreAction],
+  );
+
+  const handleComplete = useCallback(() => {
+    runStoreAction(
+      (latestActor, latestRequest) =>
+        completeTestDrive(latestRequest.id, latestActor),
+      "Test drive marked as completed.",
+      "Unable to complete this test drive. It may have changed.",
+    );
+  }, [completeTestDrive, runStoreAction]);
 
   if (!currentDealer) {
     return (
@@ -723,12 +1044,11 @@ export default function DealerTestDrivesPage() {
             Dealer Login Required
           </h1>
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            Please log in with your dealer account to manage test drive
-            requests.
+            Please log in with your dealer or showroom account to manage test
+            drive requests.
           </p>
           <Link
-            to="/customer/login"
-            state={{ accountType: "dealer" }}
+            to="/dealer/login"
             className="mt-6 inline-flex rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-black transition hover:opacity-90"
           >
             Dealer Login
@@ -738,9 +1058,31 @@ export default function DealerTestDrivesPage() {
     );
   }
 
+  if (!isEligibleDealer) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-12">
+        <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center dark:border-white/10 dark:bg-[#171717]">
+          <ShieldCheck size={38} className="mx-auto mb-4 text-amber-500" />
+          <h1 className="text-xl font-bold text-gray-900 dark:text-white">
+            Dealer Verification Required
+          </h1>
+          <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+            Your dealer or showroom account must have an approved, completed,
+            and active registration before managing public test drive requests.
+          </p>
+          <Link
+            to="/dealer/dashboard"
+            className="mt-6 inline-flex rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-black transition hover:opacity-90"
+          >
+            Back to Dashboard
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-      {/* Page Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <Link
@@ -772,7 +1114,6 @@ export default function DealerTestDrivesPage() {
         </div>
       </div>
 
-      {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {[
           {
@@ -834,7 +1175,6 @@ export default function DealerTestDrivesPage() {
         })}
       </div>
 
-      {/* Search and Filters */}
       <div className="space-y-4 rounded-2xl border border-gray-200 bg-white p-4 dark:border-white/10 dark:bg-[#171717] sm:p-5">
         <div className="relative">
           <Search
@@ -846,6 +1186,7 @@ export default function DealerTestDrivesPage() {
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder="Search by car, customer, phone or reference..."
+            aria-label="Search test drive requests"
             className="w-full rounded-xl border border-gray-200 bg-gray-50 py-3 pl-11 pr-4 text-sm text-gray-900 outline-none transition focus:border-[var(--accent)] dark:border-white/10 dark:bg-white/[0.03] dark:text-white"
           />
         </div>
@@ -856,6 +1197,7 @@ export default function DealerTestDrivesPage() {
               key={filter.value}
               type="button"
               onClick={() => setActiveFilter(filter.value)}
+              aria-pressed={activeFilter === filter.value}
               className={`shrink-0 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${
                 activeFilter === filter.value
                   ? "bg-[var(--accent)] text-black"
@@ -869,7 +1211,6 @@ export default function DealerTestDrivesPage() {
         </div>
       </div>
 
-      {/* Request List */}
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-bold text-gray-900 dark:text-white">
@@ -897,20 +1238,16 @@ export default function DealerTestDrivesPage() {
         )}
       </div>
 
-      {/* Customer Contact Information */}
-      {/*
-        Customer email and phone are available in each request record.
-        They are displayed in the dedicated contact section below each card.
-      */}
-
       {modalMode && selectedRequest && (
         <ActionModal
           mode={modalMode}
           request={selectedRequest}
+          busy={isProcessing}
           onClose={closeModal}
           onConfirm={handleConfirm}
           onReject={handleReject}
           onCancel={handleCancel}
+          onComplete={handleComplete}
         />
       )}
     </div>

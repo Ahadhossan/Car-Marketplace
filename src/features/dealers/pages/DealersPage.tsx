@@ -9,12 +9,14 @@ import {
   ArrowUpRight,
   Store,
   ShieldCheck,
-  Clock,
 } from "lucide-react";
 
 import { dealers as demoDealers } from "../../../data/dealers";
 import { newCars } from "../../../data/newCars";
-import { useDealerAuthStore } from "../../../store/dealerAuthStore";
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
 import { useNewCarStore } from "../../../store/newCarStore";
 
 interface DealerCardData {
@@ -24,8 +26,8 @@ interface DealerCardData {
   location: string;
   address: string;
   phone: string;
-  email: string;
-  type: "authorized-dealer" | "registered-showroom";
+  showPhone: boolean;
+  type: "authorized-dealer";
   verified: boolean;
   description: string;
   specialties: string[];
@@ -33,6 +35,9 @@ interface DealerCardData {
   coverImage: string;
   isRegistered: boolean;
 }
+
+const DEFAULT_COVER_IMAGE =
+  "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=1200";
 
 const slugify = (value: string) =>
   value
@@ -50,11 +55,16 @@ const getLocationFromAddress = (address: string) => {
   return parts.length >= 3 ? parts[1] : parts[0] || "Bangladesh";
 };
 
-// Keep this URL pattern consistent with DealerDetailsPage.
 const getRegisteredDealerSlug = (businessName: string, dealerId: string) => {
   const shortId = dealerId.replace(/^dealer-/, "");
   return `${slugify(businessName)}-${shortId}`;
 };
+
+const isPublicCar = (car: (typeof newCars)[number]) =>
+  (car.listingStatus ?? "active") === "active" &&
+  car.status === "available" &&
+  Number.isSafeInteger(car.stock) &&
+  car.stock > 0;
 
 function DealersPage() {
   const [search, setSearch] = useState("");
@@ -65,42 +75,34 @@ function DealersPage() {
   const dealerInventory = useNewCarStore((state) => state.cars);
   const deletedCars = useNewCarStore((state) => state.deletedCars);
 
-  // Merge demo inventory with dealer-managed inventory.
-  // Dealer inventory takes priority when the same slug exists.
-  const allCars = useMemo(() => {
+  // Merge demo and dealer-managed inventory.
+  // Store inventory takes priority when the same slug exists.
+  const publicCars = useMemo(() => {
     const carsBySlug = new Map(newCars.map((car) => [car.slug, car]));
 
     dealerInventory.forEach((car) => {
       carsBySlug.set(car.slug, car);
     });
 
-    return Array.from(carsBySlug.values());
-  }, [dealerInventory]);
+    const deletedIds = new Set(deletedCars.map((item) => item.car.id));
 
-  // Exclude soft-deleted cars from public counts.
-  const deletedIds = useMemo(
-    () => new Set(deletedCars.map((item) => item.car.id)),
-    [deletedCars],
-  );
+    const deletedSlugs = new Set(deletedCars.map((item) => item.car.slug));
 
-  const deletedSlugs = useMemo(
-    () => new Set(deletedCars.map((item) => item.car.slug)),
-    [deletedCars],
-  );
-
-  const publicCars = useMemo(
-    () =>
-      allCars.filter(
-        (car) => !deletedIds.has(car.id) && !deletedSlugs.has(car.slug),
-      ),
-    [allCars, deletedIds, deletedSlugs],
-  );
+    return Array.from(carsBySlug.values()).filter(
+      (car) =>
+        !deletedIds.has(car.id) &&
+        !deletedSlugs.has(car.slug) &&
+        isPublicCar(car),
+    );
+  }, [dealerInventory, deletedCars]);
 
   // Demo authorized dealers.
   const demoDealerCards = useMemo<DealerCardData[]>(
     () =>
       demoDealers
-        .filter((dealer) => dealer.type === "authorized-dealer")
+        .filter(
+          (dealer) => dealer.type === "authorized-dealer" && dealer.verified,
+        )
         .map((dealer) => ({
           id: dealer.id,
           slug: dealer.slug,
@@ -108,37 +110,44 @@ function DealersPage() {
           location: dealer.location,
           address: dealer.address,
           phone: dealer.phone,
-          email: dealer.email,
-          type: dealer.type,
-          verified: dealer.verified,
+          showPhone: true,
+          type: "authorized-dealer",
+          verified: true,
           description: dealer.description,
-          specialties: dealer.specialties,
-          logo: dealer.logo,
-          coverImage: dealer.coverImage,
+          specialties: dealer.specialties || [],
+          logo: dealer.logo || "",
+          coverImage: dealer.coverImage || DEFAULT_COVER_IMAGE,
           isRegistered: false,
         })),
     [],
   );
 
-  // Approved and active registered authorized dealers.
+  // Only publicly eligible registered authorized dealers.
   const registeredDealerCards = useMemo<DealerCardData[]>(
     () =>
       registeredDealers
         .filter(
           (dealer) =>
-            dealer.registrationCompletedAt &&
+            Boolean(dealer.registrationCompletedAt) &&
             dealer.registrationCategory === "authorized-dealer" &&
             dealer.registrationStatus === "approved" &&
-            (dealer.accountStatus ?? "active") === "active",
+            (dealer.accountStatus ?? "active") === "active" &&
+            isDealerEligibleForPublicListings(dealer),
         )
         .map((dealer) => ({
           id: dealer.id,
-          slug: getRegisteredDealerSlug(dealer.businessName, dealer.id),
+
+          // Preserve the permanent registered slug.
+          // Generate a fallback only when no slug exists.
+          slug:
+            dealer.slug ||
+            getRegisteredDealerSlug(dealer.businessName, dealer.id),
+
           name: dealer.businessName,
           location: getLocationFromAddress(dealer.address),
           address: dealer.address,
           phone: dealer.phone,
-          email: dealer.email,
+          showPhone: dealer.contactPrivacy?.showPhone ?? true,
           type: "authorized-dealer",
           verified: true,
           description:
@@ -146,22 +155,43 @@ function DealersPage() {
             "An approved authorized dealer on the AutoNest platform.",
           specialties: dealer.specialties ?? [],
           logo: dealer.logo || dealer.businessName.slice(0, 2).toUpperCase(),
-          coverImage:
-            dealer.coverImage ||
-            "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=1200",
+          coverImage: dealer.coverImage || DEFAULT_COVER_IMAGE,
           isRegistered: true,
         })),
     [registeredDealers],
   );
 
-  const allDealers = useMemo(
-    () => [...demoDealerCards, ...registeredDealerCards],
-    [demoDealerCards, registeredDealerCards],
-  );
+  // Combine demo and registered dealers.
+  // Registered dealer records take priority over demo records.
+  const allDealers = useMemo(() => {
+    const dealerMap = new Map<string, DealerCardData>();
 
-  // Dynamic locations from all visible dealers.
+    demoDealerCards.forEach((dealer) => {
+      dealerMap.set(dealer.id, dealer);
+    });
+
+    registeredDealerCards.forEach((dealer) => {
+      dealerMap.set(dealer.id, dealer);
+    });
+
+    // Also prevent duplicate profile slugs.
+    const uniqueDealers = new Map<string, DealerCardData>();
+
+    dealerMap.forEach((dealer) => {
+      uniqueDealers.set(dealer.slug, dealer);
+    });
+
+    return Array.from(uniqueDealers.values());
+  }, [demoDealerCards, registeredDealerCards]);
+
+  // Dynamic locations from visible dealers.
   const locations = useMemo(
-    () => [...new Set(allDealers.map((dealer) => dealer.location))].sort(),
+    () => [
+      "All Locations",
+      ...Array.from(
+        new Set(allDealers.map((dealer) => dealer.location)),
+      ).sort(),
+    ],
     [allDealers],
   );
 
@@ -171,6 +201,7 @@ function DealersPage() {
 
     return allDealers.filter((dealer) => {
       const matchesSearch =
+        !searchText ||
         dealer.name.toLowerCase().includes(searchText) ||
         dealer.location.toLowerCase().includes(searchText) ||
         dealer.address.toLowerCase().includes(searchText) ||
@@ -186,28 +217,22 @@ function DealersPage() {
     });
   }, [allDealers, search, location]);
 
-  // Count only publicly visible and in-stock vehicles.
+  // Count only publicly available cars belonging to the dealer.
   const getAvailableCars = (dealerId: string) =>
-    publicCars.filter(
-      (car) =>
-        car.dealerId === dealerId &&
-        car.status === "available" &&
-        car.stock > 0,
-    ).length;
+    publicCars.filter((car) => car.dealerId === dealerId).length;
+
+  const verifiedCount = allDealers.filter((dealer) => dealer.verified).length;
+
+  const availableVehicleCount = useMemo(() => {
+    const dealerIds = new Set(allDealers.map((dealer) => dealer.id));
+
+    return publicCars.filter((car) => dealerIds.has(car.dealerId)).length;
+  }, [allDealers, publicCars]);
 
   const clearFilters = () => {
     setSearch("");
     setLocation("All Locations");
   };
-
-  const verifiedCount = allDealers.filter((dealer) => dealer.verified).length;
-
-  const availableVehicleCount = publicCars.filter(
-    (car) =>
-      car.status === "available" &&
-      car.stock > 0 &&
-      allDealers.some((dealer) => dealer.id === car.dealerId),
-  ).length;
 
   return (
     <main className="min-h-screen bg-[var(--background)]">
@@ -234,7 +259,7 @@ function DealersPage() {
             <div className="mt-7 flex flex-wrap gap-6">
               <div>
                 <p className="text-3xl font-bold text-[var(--text)]">
-                  {allDealers.length}+
+                  {allDealers.length}
                 </p>
                 <p className="mt-1 text-sm text-[var(--muted)]">
                   Authorized Dealers
@@ -298,6 +323,7 @@ function DealersPage() {
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search dealer, location or brand..."
+              aria-label="Search authorized dealers"
               className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] py-3 pl-11 pr-4 text-sm text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
             />
           </div>
@@ -305,10 +331,9 @@ function DealersPage() {
           <select
             value={location}
             onChange={(event) => setLocation(event.target.value)}
+            aria-label="Filter dealers by location"
             className="rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
           >
-            <option value="All Locations">All Locations</option>
-
             {locations.map((item) => (
               <option key={item} value={item}>
                 {item}
@@ -344,10 +369,6 @@ function DealersPage() {
             {filteredDealers.map((dealer) => {
               const availableCars = getAvailableCars(dealer.id);
 
-              const profilePath = dealer.isRegistered
-                ? `/dealers/${dealer.slug}`
-                : `/dealers/${dealer.slug}`;
-
               return (
                 <article
                   key={dealer.id}
@@ -365,15 +386,10 @@ function DealersPage() {
                     <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
 
                     <div className="absolute left-4 top-4">
-                      {dealer.verified ? (
+                      {dealer.verified && (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-bold text-white">
                           <BadgeCheck size={14} />
                           Verified
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-3 py-1.5 text-xs font-bold text-white">
-                          <Clock size={14} />
-                          Not Verified
                         </span>
                       )}
                     </div>
@@ -386,6 +402,7 @@ function DealersPage() {
                           src={dealer.logo}
                           alt={`${dealer.name} logo`}
                           className="h-full w-full object-cover"
+                          loading="lazy"
                         />
                       ) : (
                         dealer.logo
@@ -427,13 +444,15 @@ function DealersPage() {
                         <span className="line-clamp-2">{dealer.address}</span>
                       </div>
 
-                      <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
-                        <Phone
-                          size={17}
-                          className="shrink-0 text-[var(--accent)]"
-                        />
-                        <span>{dealer.phone}</span>
-                      </div>
+                      {dealer.showPhone && dealer.phone && (
+                        <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
+                          <Phone
+                            size={17}
+                            className="shrink-0 text-[var(--accent)]"
+                          />
+                          <span>{dealer.phone}</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Specialties */}
@@ -461,7 +480,7 @@ function DealersPage() {
                       </div>
 
                       <Link
-                        to={profilePath}
+                        to={`/dealers/${dealer.slug}`}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-85"
                       >
                         View Profile
