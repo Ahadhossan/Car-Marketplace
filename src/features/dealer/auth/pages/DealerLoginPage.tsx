@@ -9,6 +9,7 @@ import {
   ArrowRight,
   Store,
   ShieldCheck,
+  Home,
 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -47,28 +48,29 @@ export default function DealerLoginPage() {
   });
 
   const onSubmit = async (data: LoginFormData) => {
-    const result = loginDealer(data);
+    // Only Authorized Dealer accounts can log in through this page.
+    const result = loginDealer(data, "authorized-dealer");
 
     if (!result.success) {
       toast.error(result.message);
       return;
     }
 
-    // Clear customer session after successful dealer login
+    // Clear customer session after successful dealer login.
     logoutCustomer();
 
-    // Read the latest authenticated dealer state
+    // Read the latest authenticated dealer state.
     const loggedInDealer = useDealerAuthStore.getState().currentDealer;
 
     toast.success(result.message);
 
-    // Force password change after admin password reset
+    // Force password change after admin password reset.
     if (loggedInDealer?.mustChangePassword) {
       navigate("/dealer/change-password", { replace: true });
       return;
     }
 
-    // Restore the originally requested page if available
+    // Restore the originally requested page if available.
     const from = location.state?.from;
 
     const redirectTo =
@@ -115,7 +117,7 @@ export default function DealerLoginPage() {
             <div>
               <span className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/10 px-4 py-2 text-sm backdrop-blur">
                 <ShieldCheck size={16} />
-                Dealer & Showroom Portal
+                Authorized Dealer Portal
               </span>
 
               <h1 className="mt-7 text-5xl font-bold leading-tight">
@@ -126,8 +128,8 @@ export default function DealerLoginPage() {
               </h1>
 
               <p className="mt-6 max-w-md leading-8 text-white/75">
-                Access your dealership dashboard, manage your inventory, and
-                connect with customers through AutoNest.
+                Access your authorized dealership dashboard, manage your vehicle
+                inventory, and connect with customers through AutoNest.
               </p>
             </div>
 
@@ -137,7 +139,7 @@ export default function DealerLoginPage() {
           </div>
         </div>
 
-        {/* Dealer Login Form */}
+        {/* Authorized Dealer Login Form */}
         <div className="flex items-center justify-center p-6 sm:p-10 lg:p-12">
           <div className="w-full max-w-md">
             <Link
@@ -154,14 +156,14 @@ export default function DealerLoginPage() {
             <div>
               <span className="inline-flex items-center gap-2 text-sm font-semibold uppercase tracking-widest text-[var(--accent)]">
                 <Store size={17} />
-                Dealer Portal
+                Authorized Dealer
               </span>
 
               <h2 className="mt-3 text-3xl font-bold">Welcome Back</h2>
 
               <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-                Log in to your Dealer or Showroom account to manage your
-                automotive business.
+                Log in to your Authorized Dealer account to manage your
+                automotive business and vehicle inventory.
               </p>
             </div>
 
@@ -245,7 +247,7 @@ export default function DealerLoginPage() {
 
             {/* Register Link */}
             <p className="mt-7 text-center text-sm text-[var(--muted)]">
-              Don't have a dealer account?{" "}
+              Don't have an authorized dealer account?{" "}
               <Link
                 to="/dealer/register"
                 className="font-semibold text-[var(--accent)] hover:underline"
@@ -262,10 +264,32 @@ export default function DealerLoginPage() {
                 />
 
                 <p className="text-xs leading-5 text-[var(--muted)]">
-                  Only approved Dealer and Showroom accounts can access the
-                  dealer dashboard.
+                  Only Authorized Dealer accounts can use this login portal.
+                  Your registration must be approved before accessing eligible
+                  dealer features.
                 </p>
               </div>
+            </div>
+
+            <p className="mt-5 text-center text-sm text-[var(--muted)]">
+              Are you a registered showroom?{" "}
+              <Link
+                to="/showroom/login"
+                className="font-semibold text-[var(--accent)] hover:underline"
+              >
+                Showroom Login
+              </Link>
+            </p>
+
+            {/* Back to Website */}
+            <div className="mt-8 border-t border-[var(--border)] pt-6">
+              <Link
+                to="/"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--muted)] transition hover:border-[var(--accent)] hover:bg-[var(--surface-secondary)] hover:text-[var(--accent)]"
+              >
+                <Home size={18} />
+                Back to Website
+              </Link>
             </div>
           </div>
         </div>

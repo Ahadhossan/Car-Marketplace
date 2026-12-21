@@ -10,6 +10,8 @@ import {
   CarFront,
   ArrowRight,
   MapPin,
+  Home,
+  ShieldCheck,
 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -23,12 +25,12 @@ const registerSchema = z
     businessName: z
       .string()
       .trim()
-      .min(3, "Business name must be at least 3 characters."),
+      .min(3, "Dealership name must be at least 3 characters."),
     email: z.string().trim().email("Enter a valid email address."),
     phone: z
       .string()
       .regex(/^01[3-9]\d{8}$/, "Enter a valid Bangladesh mobile number."),
-    address: z.string().trim().min(5, "Please enter your business address."),
+    address: z.string().trim().min(5, "Please enter your dealership address."),
     password: z.string().min(8, "Password must be at least 8 characters."),
     confirmPassword: z.string(),
     terms: z.boolean().refine((value) => value, {
@@ -85,16 +87,18 @@ export default function DealerRegisterPage() {
 
     toast.success(result.message);
 
-    navigate("/customer/login", {
+    const from = location.state?.from;
+
+    navigate("/dealer/login", {
       replace: true,
       state: {
         from:
-          typeof location.state?.from === "string" &&
-          location.state.from.startsWith("/") &&
-          !location.state.from.startsWith("//")
-            ? location.state.from
+          typeof from === "string" &&
+          from.startsWith("/") &&
+          !from.startsWith("//")
+            ? from
             : undefined,
-        accountType: "dealer",
+        accountType: "authorized-dealer",
       },
     });
   };
@@ -127,8 +131,9 @@ export default function DealerRegisterPage() {
             </Link>
 
             <div>
-              <span className="rounded-full border border-white/30 bg-white/10 px-4 py-2 text-sm backdrop-blur">
-                Become an AutoNest Dealer
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/10 px-4 py-2 text-sm backdrop-blur">
+                <ShieldCheck size={16} />
+                Authorized Dealer Registration
               </span>
 
               <h1 className="mt-7 text-5xl font-bold leading-tight">
@@ -139,18 +144,19 @@ export default function DealerRegisterPage() {
               </h1>
 
               <p className="mt-6 max-w-md leading-8 text-white/75">
-                Join AutoNest to showcase your inventory, reach potential
-                buyers, and manage your dealership in one place.
+                Join AutoNest as an Authorized Dealer to showcase your vehicle
+                inventory, reach potential buyers, and manage your dealership in
+                one place.
               </p>
             </div>
 
             <p className="text-sm text-white/60">
-              Find Your Dream Car, Drive Your Future.
+              Your Business. More Opportunities.
             </p>
           </div>
         </div>
 
-        {/* Registration Form */}
+        {/* Authorized Dealer Registration Form */}
         <div className="flex items-center justify-center p-6 sm:p-10 lg:p-12">
           <div className="w-full max-w-md">
             <Link
@@ -165,8 +171,9 @@ export default function DealerRegisterPage() {
             </Link>
 
             <div>
-              <span className="text-sm font-semibold uppercase tracking-widest text-[var(--accent)]">
-                Dealer Account
+              <span className="inline-flex items-center gap-2 text-sm font-semibold uppercase tracking-widest text-[var(--accent)]">
+                <Store size={17} />
+                Authorized Dealer Account
               </span>
 
               <h2 className="mt-3 text-3xl font-bold">
@@ -174,16 +181,16 @@ export default function DealerRegisterPage() {
               </h2>
 
               <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-                Create your dealer account to manage your dealership and
-                showcase your new car inventory.
+                Create your Authorized Dealer account to manage your dealership
+                and showcase your new and used vehicle inventory.
               </p>
             </div>
 
             <form onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-5">
-              {/* Business Name */}
+              {/* Dealership Name */}
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Business / Showroom Name
+                  Dealership Name
                 </label>
 
                 <div className="relative">
@@ -194,7 +201,7 @@ export default function DealerRegisterPage() {
 
                   <input
                     {...register("businessName")}
-                    placeholder="Enter your business name"
+                    placeholder="Enter your dealership name"
                     className={inputClass}
                   />
                 </div>
@@ -263,7 +270,7 @@ export default function DealerRegisterPage() {
               {/* Address */}
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Business Address
+                  Dealership Address
                 </label>
 
                 <div className="relative">
@@ -275,7 +282,7 @@ export default function DealerRegisterPage() {
                   <textarea
                     {...register("address")}
                     rows={2}
-                    placeholder="Enter your showroom address"
+                    placeholder="Enter your dealership address"
                     className={`${inputClass} resize-none pl-11`}
                   />
                 </div>
@@ -394,22 +401,48 @@ export default function DealerRegisterPage() {
                 disabled={isSubmitting}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3.5 font-semibold text-[var(--accent-foreground)] transition hover:brightness-95 disabled:opacity-60"
               >
-                Create Dealer Account
+                {isSubmitting ? "Creating Account..." : "Create Dealer Account"}
+
                 <ArrowRight size={18} />
               </button>
             </form>
 
             {/* Login Link */}
             <p className="mt-7 text-center text-sm text-[var(--muted)]">
-              Already have a dealer account?{" "}
+              Already have an Authorized Dealer account?{" "}
               <Link
-                to="/customer/login"
-                state={{ accountType: "dealer" }}
+                to="/dealer/login"
                 className="font-semibold text-[var(--accent)] hover:underline"
               >
                 Dealer Login
               </Link>
             </p>
+
+            {/* Showroom Registration Link */}
+            <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] p-4 text-center">
+              <p className="text-sm text-[var(--muted)]">
+                Registering a showroom instead?
+              </p>
+
+              <Link
+                to="/showroom/register"
+                className="mt-2 inline-flex items-center gap-2 text-sm font-semibold text-[var(--accent)] hover:underline"
+              >
+                Register as a Showroom
+                <ArrowRight size={16} />
+              </Link>
+            </div>
+
+            {/* Back to Website */}
+            <div className="mt-8 border-t border-[var(--border)] pt-6">
+              <Link
+                to="/"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--muted)] transition hover:border-[var(--accent)] hover:bg-[var(--surface-secondary)] hover:text-[var(--accent)]"
+              >
+                <Home size={18} />
+                Back to Website
+              </Link>
+            </div>
           </div>
         </div>
       </div>

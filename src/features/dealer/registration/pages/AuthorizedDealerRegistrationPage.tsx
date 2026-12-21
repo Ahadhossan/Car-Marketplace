@@ -48,15 +48,30 @@ export default function AuthorizedDealerRegistrationPage() {
 
   const [submitting, setSubmitting] = useState(false);
 
+  // Authentication guard.
   if (!currentDealer) {
     return (
       <Navigate
-        to="/customer/login"
+        to="/dealer/login"
         replace
         state={{
-          accountType: "dealer",
+          accountType: "authorized-dealer",
           from: "/dealer/dashboard/complete-registration/authorized-dealer",
         }}
+      />
+    );
+  }
+
+  // Category guard: showroom accounts cannot complete dealer registration.
+  if (currentDealer.registrationCategory !== "authorized-dealer") {
+    return (
+      <Navigate
+        to={
+          currentDealer.registrationCategory === "registered-showroom"
+            ? "/dealer/dashboard/complete-registration/registered-showroom"
+            : "/dealer/login"
+        }
+        replace
       />
     );
   }
@@ -64,19 +79,45 @@ export default function AuthorizedDealerRegistrationPage() {
   const handleDocumentChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
 
-    setAuthorizationDocuments(files.map((file) => file.name));
+    setAuthorizationDocuments((previous) => [
+      ...previous,
+      ...files.map((file) => file.name),
+    ]);
+
+    // Allow selecting the same file again.
+    event.target.value = "";
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (!businessName.trim() || !authorizedBrand.trim()) {
+    if (submitting) return;
+
+    if (
+      !businessName.trim() ||
+      !authorizedBrand.trim() ||
+      !licenseNumber.trim() ||
+      !address.trim() ||
+      !contactPerson.trim() ||
+      !phone.trim() ||
+      !email.trim()
+    ) {
       toast.error("Please complete all required business information.");
       return;
     }
 
-    if (!licenseNumber.trim() || !contactPerson.trim()) {
-      toast.error("Please provide your license and contact information.");
+    if (!/^01[3-9]\d{8}$/.test(phone.trim())) {
+      toast.error("Please enter a valid Bangladesh mobile number.");
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      toast.error("Please enter a valid business email address.");
+      return;
+    }
+
+    if (description.trim().length > 3000) {
+      toast.error("Business description cannot exceed 3000 characters.");
       return;
     }
 
@@ -84,6 +125,8 @@ export default function AuthorizedDealerRegistrationPage() {
       .split(",")
       .map((item) => item.trim())
       .filter(Boolean);
+
+    setSubmitting(true);
 
     const result = completeDealerRegistration({
       category: "authorized-dealer",
@@ -104,11 +147,11 @@ export default function AuthorizedDealerRegistrationPage() {
     });
 
     if (!result.success) {
+      setSubmitting(false);
       toast.error(result.message);
       return;
     }
 
-    setSubmitting(true);
     toast.success("Authorized Dealer registration submitted successfully.");
 
     navigate("/dealer/dashboard", { replace: true });
@@ -119,11 +162,11 @@ export default function AuthorizedDealerRegistrationPage() {
       {/* Header */}
       <div>
         <Link
-          to="/dealer/dashboard/complete-registration"
+          to="/dealer/dashboard"
           className="inline-flex items-center gap-2 text-sm text-[var(--muted)] transition hover:text-[var(--accent)]"
         >
           <ArrowLeft size={17} />
-          Back to Registration Categories
+          Back to Dashboard
         </Link>
 
         <div className="mt-5 flex items-start gap-3 sm:gap-4">
@@ -283,6 +326,7 @@ export default function AuthorizedDealerRegistrationPage() {
               <input
                 type="tel"
                 required
+                inputMode="numeric"
                 value={phone}
                 onChange={(event) => setPhone(event.target.value)}
                 placeholder="01XXXXXXXXX"
@@ -327,11 +371,16 @@ export default function AuthorizedDealerRegistrationPage() {
 
               <textarea
                 rows={4}
+                maxLength={3000}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
                 placeholder="Describe your dealership and business activities..."
                 className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)]"
               />
+
+              <p className="mt-1 text-right text-xs text-[var(--muted)]">
+                {description.length}/3000
+              </p>
             </div>
 
             <div>
@@ -378,7 +427,7 @@ export default function AuthorizedDealerRegistrationPage() {
             </span>
 
             <span className="mt-1 text-xs text-[var(--muted)]">
-              PDF, JPG, PNG or other supported files
+              PDF, JPG, PNG
             </span>
 
             <input
@@ -419,11 +468,11 @@ export default function AuthorizedDealerRegistrationPage() {
         {/* Submit */}
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
           <Link
-            to="/dealer/dashboard/complete-registration"
+            to="/dealer/dashboard"
             className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
           >
             <ArrowLeft size={17} />
-            Back
+            Back to Dashboard
           </Link>
 
           <button
@@ -431,7 +480,7 @@ export default function AuthorizedDealerRegistrationPage() {
             disabled={submitting}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Submit Registration
+            {submitting ? "Submitting..." : "Submit Registration"}
             <ArrowRight size={17} />
           </button>
         </div>

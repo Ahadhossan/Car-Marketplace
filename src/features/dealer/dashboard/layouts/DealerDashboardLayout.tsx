@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Link,
   NavLink,
@@ -25,21 +25,146 @@ import {
   Clock,
   XCircle,
   AlertCircle,
-  Package,
   Bike,
 } from "lucide-react";
 
 import { useDealerAuthStore } from "../../../../store/dealerAuthStore";
+import { useLanguage } from "../../../../i18n/useLanguage";
+
+type NavigationItem = {
+  label: string;
+  path: string;
+  icon: typeof LayoutDashboard;
+  end?: boolean;
+};
 
 function DealerDashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const navigate = useNavigate();
   const location = useLocation();
+  const { language } = useLanguage();
 
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
   const isAuthenticated = useDealerAuthStore((state) => state.isAuthenticated);
   const logoutDealer = useDealerAuthStore((state) => state.logoutDealer);
+
+  const isBangla = language === "bn";
+
+  const copy = useMemo(
+    () => ({
+      portal: {
+        authorized: isBangla
+          ? "অনুমোদিত ডিলার পোর্টাল"
+          : "Authorized Dealer Portal",
+        showroom: isBangla ? "শোরুম পোর্টাল" : "Showroom Portal",
+        dealer: isBangla ? "ডিলার পোর্টাল" : "Dealer Portal",
+      },
+
+      common: {
+        autoNest: "AutoNest",
+        logout: isBangla ? "লগআউট" : "Logout",
+        visitWebsite: isBangla ? "ওয়েবসাইট দেখুন" : "Visit Website",
+        businessName: isBangla ? "ব্যবসার নাম" : "Business Name",
+        email: isBangla ? "ইমেইল" : "Email",
+        accountType: isBangla ? "অ্যাকাউন্টের ধরন" : "Account Type",
+        status: isBangla ? "অবস্থা" : "Status",
+        dealerInformation: isBangla ? "ডিলারের তথ্য" : "Dealer Information",
+        authorizedDealer: isBangla ? "অনুমোদিত ডিলার" : "Authorized Dealer",
+        registeredShowroom: isBangla ? "নিবন্ধিত শোরুম" : "Registered Showroom",
+        notSelected: isBangla ? "নির্বাচন করা হয়নি" : "Not Selected",
+        dealerAccount: isBangla ? "ডিলার অ্যাকাউন্ট" : "Dealer Account",
+        dealer: isBangla ? "ডিলার" : "Dealer",
+        closeSidebar: isBangla ? "সাইডবার বন্ধ করুন" : "Close sidebar",
+        openNavigation: isBangla
+          ? "নেভিগেশন মেনু খুলুন"
+          : "Open navigation menu",
+        businessManagement: isBangla
+          ? "ব্যবসা ব্যবস্থাপনা"
+          : "Business Management",
+        manageBusiness: isBangla
+          ? "আপনার অটোমোটিভ ব্যবসা পরিচালনা করুন"
+          : "Manage your automotive business",
+        registrationSystem: isBangla
+          ? "AutoNest ডিলার নিবন্ধন ও যাচাইকরণ ব্যবস্থা"
+          : "AutoNest Dealer Registration & Verification System",
+      },
+
+      navigation: {
+        overview: isBangla ? "ওভারভিউ" : "Overview",
+        addNewCar: isBangla ? "নতুন গাড়ি যোগ করুন" : "Add New Car",
+        carInventory: isBangla ? "গাড়ির তালিকা" : "Car Inventory",
+        addNewMotorcycle: isBangla
+          ? "নতুন মোটরসাইকেল যোগ করুন"
+          : "Add New Motorcycle",
+        motorcycleListings: isBangla
+          ? "মোটরসাইকেলের তালিকা"
+          : "Motorcycle Listings",
+        addNewBicycle: isBangla ? "নতুন সাইকেল যোগ করুন" : "Add New Bicycle",
+        bicycleListings: isBangla ? "সাইকেলের তালিকা" : "Bicycle Listings",
+        inquiries: isBangla ? "লিড ও অনুসন্ধান" : "Leads & Inquiries",
+        carOffers: isBangla ? "গাড়ির অফার" : "Car Offers",
+        testDrives: isBangla ? "টেস্ট ড্রাইভ" : "Test Drives",
+        bookings: isBangla ? "বুকিং" : "Bookings",
+        authorization: isBangla ? "ব্র্যান্ড অনুমোদন" : "Brand Authorization",
+        documents: isBangla ? "ব্যবসার নথিপত্র" : "Business Documents",
+        promotions: isBangla ? "প্রমোশন" : "Promotions",
+        showroomProfile: isBangla ? "শোরুম প্রোফাইল" : "Showroom Profile",
+        businessProfile: isBangla ? "ব্যবসার প্রোফাইল" : "Business Profile",
+      },
+
+      registration: {
+        pendingTitle: isBangla
+          ? "নিবন্ধন পর্যালোচনাধীন"
+          : "Registration Under Review",
+        pendingDescription: isBangla
+          ? "আপনার ডিলার নিবন্ধন সফলভাবে জমা হয়েছে। আমাদের প্রশাসনিক দল আপনার ব্যবসার তথ্য ও নথিপত্র পর্যালোচনা করছে।"
+          : "Your dealer registration has been submitted successfully. Our administration team is reviewing your business information and documents.",
+        pendingBadge: isBangla ? "অনুমোদনের অপেক্ষায়" : "Pending Approval",
+        rejectedTitle: isBangla
+          ? "নিবন্ধন অনুমোদিত হয়নি"
+          : "Registration Not Approved",
+        rejectedDescription: isBangla
+          ? "দুঃখিত, আপনার ডিলার নিবন্ধন অনুমোদিত হয়নি। আবেদন সম্পর্কে আরও তথ্যের জন্য AutoNest সাপোর্টে যোগাযোগ করুন।"
+          : "Unfortunately, your dealer registration has not been approved. Please contact AutoNest support for more information about your application.",
+        rejectedBadge: isBangla
+          ? "নিবন্ধন প্রত্যাখ্যাত"
+          : "Registration Rejected",
+        suspendedTitle: isBangla
+          ? "অ্যাকাউন্ট স্থগিত করা হয়েছে"
+          : "Account Suspended",
+        suspendedDescription: isBangla
+          ? "আপনার ডিলার অ্যাকাউন্ট বর্তমানে স্থগিত রয়েছে। অ্যাকাউন্ট পুনরায় চালু করার বিষয়ে AutoNest প্রশাসনের সঙ্গে যোগাযোগ করুন।"
+          : "Your dealer account is currently suspended. Please contact AutoNest administration regarding account reactivation.",
+        suspendedBadge: isBangla ? "অ্যাকাউন্ট স্থগিত" : "Account Suspended",
+        incompleteTitle: isBangla
+          ? "নিবন্ধন সম্পন্ন করুন"
+          : "Complete Your Registration",
+        incompleteDescription: isBangla
+          ? "আপনার ডিলার অ্যাকাউন্টের নিবন্ধন অসম্পূর্ণ। ডিলার পোর্টালে প্রবেশের আগে ব্যবসার নিবন্ধন সম্পন্ন করুন।"
+          : "Your dealer account registration is incomplete. Please complete your business registration before accessing the Dealer Portal.",
+        incompleteBadge: isBangla
+          ? "নিবন্ধন অসম্পূর্ণ"
+          : "Registration Incomplete",
+        pendingNotice: isBangla
+          ? "AutoNest প্রশাসনিক দল আপনার নিবন্ধন অনুমোদন করার পর ডিলার ড্যাশবোর্ডে প্রবেশ করতে পারবেন।"
+          : "You will receive access to your Dealer Dashboard after your registration is approved by the AutoNest administration team.",
+        rejectedNotice: isBangla
+          ? "আপনার ড্যাশবোর্ডে প্রবেশাধিকার সীমাবদ্ধ। প্রত্যাখ্যানের কারণ ও পরবর্তী পদক্ষেপ জানতে প্রশাসনের সঙ্গে যোগাযোগ করুন।"
+          : "Your dashboard access is currently restricted. Contact the administration team to understand the rejection and the next steps.",
+        completeRegistration: isBangla
+          ? "নিবন্ধন সম্পন্ন করুন"
+          : "Complete Registration",
+        categoryRequired: isBangla
+          ? "অ্যাকাউন্টের ধরন নির্বাচন প্রয়োজন"
+          : "Account Category Required",
+        categoryDescription: isBangla
+          ? "আপনার অ্যাকাউন্টে বৈধ ডিলার বা শোরুম ক্যাটাগরি নেই। অনুগ্রহ করে AutoNest প্রশাসনের সঙ্গে যোগাযোগ করুন।"
+          : "Your account does not have a valid dealer or showroom category. Please contact AutoNest administration.",
+      },
+    }),
+    [isBangla],
+  );
 
   const closeSidebar = useCallback(() => {
     setSidebarOpen(false);
@@ -56,19 +181,25 @@ function DealerDashboardLayout() {
 
     window.addEventListener("keydown", handleKeyDown);
 
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [sidebarOpen, closeSidebar]);
 
   useEffect(() => {
     closeSidebar();
   }, [location.pathname, closeSidebar]);
 
-  // Authentication protection.
+  const handleLogout = () => {
+    logoutDealer();
+    closeSidebar();
+    navigate("/", { replace: true });
+  };
+
   if (!currentDealer || !isAuthenticated()) {
     return <Navigate to="/dealer/login" replace />;
   }
 
-  // Force password change after an admin password reset.
   if (
     currentDealer.mustChangePassword &&
     location.pathname !== "/dealer/change-password"
@@ -80,6 +211,7 @@ function DealerDashboardLayout() {
   const registrationStatus = currentDealer.registrationStatus;
 
   const isAuthorizedDealer = registrationCategory === "authorized-dealer";
+
   const isRegisteredShowroom = registrationCategory === "registered-showroom";
 
   const hasValidCategory = isAuthorizedDealer || isRegisteredShowroom;
@@ -87,55 +219,64 @@ function DealerDashboardLayout() {
   const isApproved = registrationStatus === "approved";
   const isPending = registrationStatus === "pending";
   const isRejected = registrationStatus === "rejected";
+  const isSuspended = registrationStatus === "suspended";
 
   const isCompletingRegistration =
     registrationStatus == null &&
     location.pathname.startsWith("/dealer/dashboard/complete-registration");
 
   const portalTitle = isAuthorizedDealer
-    ? "Authorized Dealer Portal"
+    ? copy.portal.authorized
     : isRegisteredShowroom
-      ? "Showroom Portal"
-      : "Dealer Portal";
+      ? copy.portal.showroom
+      : copy.portal.dealer;
 
-  const handleLogout = () => {
-    logoutDealer();
-    closeSidebar();
-    navigate("/", { replace: true });
+  const getStatusInfo = () => {
+    if (isPending) {
+      return {
+        icon: Clock,
+        title: copy.registration.pendingTitle,
+        description: copy.registration.pendingDescription,
+        badge: copy.registration.pendingBadge,
+        badgeClass: "bg-amber-500/10 text-amber-600",
+        iconClass: "bg-amber-500/10 text-amber-600",
+      };
+    }
+
+    if (isRejected) {
+      return {
+        icon: XCircle,
+        title: copy.registration.rejectedTitle,
+        description: copy.registration.rejectedDescription,
+        badge: copy.registration.rejectedBadge,
+        badgeClass: "bg-red-500/10 text-red-500",
+        iconClass: "bg-red-500/10 text-red-500",
+      };
+    }
+
+    if (isSuspended) {
+      return {
+        icon: AlertCircle,
+        title: copy.registration.suspendedTitle,
+        description: copy.registration.suspendedDescription,
+        badge: copy.registration.suspendedBadge,
+        badgeClass: "bg-red-500/10 text-red-500",
+        iconClass: "bg-red-500/10 text-red-500",
+      };
+    }
+
+    return {
+      icon: AlertCircle,
+      title: copy.registration.incompleteTitle,
+      description: copy.registration.incompleteDescription,
+      badge: copy.registration.incompleteBadge,
+      badgeClass: "bg-blue-500/10 text-blue-600",
+      iconClass: "bg-blue-500/10 text-blue-600",
+    };
   };
 
-  // Registration status protection.
   if (!isApproved && !isCompletingRegistration) {
-    const statusInfo = isPending
-      ? {
-          icon: Clock,
-          title: "Registration Under Review",
-          description:
-            "Your dealer registration has been submitted successfully. Our administration team is reviewing your business information and documents.",
-          badge: "Pending Approval",
-          badgeClass: "bg-amber-500/10 text-amber-600",
-          iconClass: "bg-amber-500/10 text-amber-600",
-        }
-      : isRejected
-        ? {
-            icon: XCircle,
-            title: "Registration Not Approved",
-            description:
-              "Unfortunately, your dealer registration has not been approved. Please contact AutoNest support for more information about your application.",
-            badge: "Registration Rejected",
-            badgeClass: "bg-red-500/10 text-red-500",
-            iconClass: "bg-red-500/10 text-red-500",
-          }
-        : {
-            icon: AlertCircle,
-            title: "Complete Your Registration",
-            description:
-              "Your dealer account registration is incomplete. Please complete your business registration before accessing the Dealer Portal.",
-            badge: "Registration Incomplete",
-            badgeClass: "bg-blue-500/10 text-blue-600",
-            iconClass: "bg-blue-500/10 text-blue-600",
-          };
-
+    const statusInfo = getStatusInfo();
     const StatusIcon = statusInfo.icon;
 
     return (
@@ -149,8 +290,9 @@ function DealerDashboardLayout() {
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)]">
                 <CarFront size={24} />
               </div>
+
               <span className="text-2xl font-bold tracking-tight">
-                AutoNest
+                {copy.common.autoNest}
               </span>
             </Link>
 
@@ -178,37 +320,49 @@ function DealerDashboardLayout() {
 
             <div className="mt-8 rounded-2xl border border-[var(--border)] bg-[var(--surface-secondary)] p-5 text-left">
               <p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-                Dealer Information
+                {copy.common.dealerInformation}
               </p>
 
               <div className="mt-4 space-y-3">
                 <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-[var(--muted)]">Business Name</span>
+                  <span className="text-[var(--muted)]">
+                    {copy.common.businessName}
+                  </span>
+
                   <span className="text-right font-semibold">
                     {currentDealer.businessName}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-[var(--muted)]">Email</span>
+                  <span className="text-[var(--muted)]">
+                    {copy.common.email}
+                  </span>
+
                   <span className="break-all text-right font-medium">
                     {currentDealer.email}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-[var(--muted)]">Account Type</span>
+                  <span className="text-[var(--muted)]">
+                    {copy.common.accountType}
+                  </span>
+
                   <span className="text-right font-semibold">
                     {isAuthorizedDealer
-                      ? "Authorized Dealer"
+                      ? copy.common.authorizedDealer
                       : isRegisteredShowroom
-                        ? "Registered Showroom"
-                        : "Not Selected"}
+                        ? copy.common.registeredShowroom
+                        : copy.common.notSelected}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-[var(--muted)]">Status</span>
+                  <span className="text-[var(--muted)]">
+                    {copy.common.status}
+                  </span>
+
                   <span className="font-semibold">{statusInfo.badge}</span>
                 </div>
               </div>
@@ -217,9 +371,9 @@ function DealerDashboardLayout() {
             {isPending && (
               <div className="mt-6 flex gap-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 text-left">
                 <Clock className="mt-0.5 shrink-0 text-amber-600" size={20} />
+
                 <p className="text-sm leading-6 text-[var(--muted)]">
-                  You will receive access to your Dealer Dashboard after your
-                  registration is approved by the AutoNest administration team.
+                  {copy.registration.pendingNotice}
                 </p>
               </div>
             )}
@@ -227,10 +381,9 @@ function DealerDashboardLayout() {
             {isRejected && (
               <div className="mt-6 flex gap-3 rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-left">
                 <XCircle className="mt-0.5 shrink-0 text-red-500" size={20} />
+
                 <p className="text-sm leading-6 text-[var(--muted)]">
-                  Your dashboard access is currently restricted. Contact the
-                  administration team to understand the rejection and the next
-                  steps.
+                  {copy.registration.rejectedNotice}
                 </p>
               </div>
             )}
@@ -240,7 +393,7 @@ function DealerDashboardLayout() {
                 to="/dealer/dashboard/complete-registration"
                 className="mt-6 inline-flex items-center justify-center rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
               >
-                Complete Registration
+                {copy.registration.completeRegistration}
               </Link>
             )}
 
@@ -249,7 +402,7 @@ function DealerDashboardLayout() {
                 to="/"
                 className="rounded-xl border border-[var(--border)] px-6 py-3 text-sm font-semibold transition hover:bg-[var(--surface-secondary)]"
               >
-                Visit Website
+                {copy.common.visitWebsite}
               </Link>
 
               <button
@@ -258,31 +411,31 @@ function DealerDashboardLayout() {
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-500 px-6 py-3 text-sm font-semibold text-white transition hover:bg-red-600"
               >
                 <LogOut size={17} />
-                Logout
+                {copy.common.logout}
               </button>
             </div>
           </div>
 
           <p className="mt-6 text-center text-xs text-[var(--muted)]">
-            AutoNest Dealer Registration & Verification System
+            {copy.common.registrationSystem}
           </p>
         </div>
       </div>
     );
   }
 
-  // Approved registration must have a recognized account category.
   if (isApproved && !hasValidCategory) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--background)] px-4 text-[var(--text)]">
         <div className="w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
           <AlertCircle size={40} className="mx-auto text-amber-500" />
 
-          <h1 className="mt-4 text-xl font-bold">Account Category Required</h1>
+          <h1 className="mt-4 text-xl font-bold">
+            {copy.registration.categoryRequired}
+          </h1>
 
           <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-            Your account does not have a valid dealer or showroom category.
-            Please contact AutoNest administration.
+            {copy.registration.categoryDescription}
           </p>
 
           <button
@@ -290,65 +443,126 @@ function DealerDashboardLayout() {
             onClick={handleLogout}
             className="mt-6 rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)]"
           >
-            Logout
+            {copy.common.logout}
           </button>
         </div>
       </div>
     );
   }
 
-  // Only expose implemented navigation routes.
-  const navigationItems = [
+  /*
+   * Category-based route protection.
+   *
+   * Authorized Dealer:
+   * - Can access Business Profile.
+   * - Cannot access Showroom Profile.
+   *
+   * Registered Showroom:
+   * - Can access Showroom Profile.
+   * - Cannot access Brand Authorization or Business Profile.
+   */
+  if (isApproved && isRegisteredShowroom) {
+    const showroomForbiddenRoutes = [
+      "/dealer/dashboard/authorization",
+      "/dealer/dashboard/profile",
+    ];
+
+    const isForbiddenRoute = showroomForbiddenRoutes.some(
+      (route) =>
+        location.pathname === route ||
+        location.pathname.startsWith(`${route}/`),
+    );
+
+    if (isForbiddenRoute) {
+      return <Navigate to="/dealer/dashboard/showroom-profile" replace />;
+    }
+  }
+
+  if (
+    isApproved &&
+    isAuthorizedDealer &&
+    (location.pathname === "/dealer/dashboard/showroom-profile" ||
+      location.pathname.startsWith("/dealer/dashboard/showroom-profile/"))
+  ) {
+    return <Navigate to="/dealer/dashboard/profile" replace />;
+  }
+
+  /*
+   * Permission policy:
+   *
+   * Authorized Dealer:
+   * - New and Used Cars
+   * - New and Used Motorcycles
+   * - New and Used Bicycles
+   *
+   * Registered Showroom:
+   * - New Cars
+   * - New Motorcycles
+   * - New Bicycles
+   *
+   * Used inventory management is not exposed to Showrooms.
+   */
+  const navigationItems: NavigationItem[] = [
     {
-      label: "Overview",
+      label: copy.navigation.overview,
       path: "/dealer/dashboard",
       icon: LayoutDashboard,
       end: true,
     },
     {
-      label: "Add New Car",
+      label: copy.navigation.addNewCar,
       path: "/dealer/dashboard/add-new-car",
       icon: PlusCircle,
     },
     {
-      label: "Car Inventory",
+      label: copy.navigation.carInventory,
       path: "/dealer/dashboard/inventory",
       icon: CarFront,
     },
     {
-      label: "Add New Motorcycle",
+      label: copy.navigation.addNewMotorcycle,
       path: "/dealer/dashboard/add-motorcycle",
       icon: Bike,
     },
     {
-      label: "Motorcycle Listings",
+      label: copy.navigation.motorcycleListings,
       path: "/dealer/dashboard/motorcycles",
       icon: Bike,
     },
     {
-      label: "Leads & Inquiries",
+      label: copy.navigation.addNewBicycle,
+      path: "/dealer/dashboard/add-bicycle",
+      icon: PlusCircle,
+    },
+    {
+      label: copy.navigation.bicycleListings,
+      path: "/dealer/dashboard/bicycles",
+      icon: Bike,
+    },
+    {
+      label: copy.navigation.inquiries,
       path: "/dealer/dashboard/inquiries",
       icon: MessageSquare,
     },
     {
-      label: "Car Offers",
+      label: copy.navigation.carOffers,
       path: "/dealer/dashboard/car-offers",
       icon: Tag,
     },
     {
-      label: "Test Drives",
+      label: copy.navigation.testDrives,
       path: "/dealer/dashboard/test-drives",
       icon: CalendarDays,
     },
     {
-      label: "Bookings",
+      label: copy.navigation.bookings,
       path: "/dealer/dashboard/bookings",
       icon: CalendarDays,
     },
     ...(isAuthorizedDealer
       ? [
           {
-            label: "Brand Authorization",
+            label: copy.navigation.authorization,
             path: "/dealer/dashboard/authorization",
             icon: ShieldCheck,
           },
@@ -357,19 +571,21 @@ function DealerDashboardLayout() {
     ...(isRegisteredShowroom
       ? [
           {
-            label: "Business Documents",
+            label: copy.navigation.documents,
             path: "/dealer/dashboard/documents",
             icon: FileText,
           },
         ]
       : []),
     {
-      label: "Promotions",
+      label: copy.navigation.promotions,
       path: "/dealer/dashboard/promotions",
       icon: Tag,
     },
     {
-      label: isRegisteredShowroom ? "Showroom Profile" : "Business Profile",
+      label: isRegisteredShowroom
+        ? copy.navigation.showroomProfile
+        : copy.navigation.businessProfile,
       path: isRegisteredShowroom
         ? "/dealer/dashboard/showroom-profile"
         : "/dealer/dashboard/profile",
@@ -379,7 +595,6 @@ function DealerDashboardLayout() {
 
   const sidebarContent = (
     <>
-      {/* Brand */}
       <div className="flex h-20 shrink-0 items-center justify-between border-b border-[var(--border)] px-5">
         <Link
           to="/dealer/dashboard"
@@ -391,7 +606,10 @@ function DealerDashboardLayout() {
           </div>
 
           <div>
-            <h2 className="text-lg font-bold tracking-tight">AutoNest</h2>
+            <h2 className="text-lg font-bold tracking-tight">
+              {copy.common.autoNest}
+            </h2>
+
             <p className="text-xs text-[var(--muted)]">{portalTitle}</p>
           </div>
         </Link>
@@ -400,13 +618,12 @@ function DealerDashboardLayout() {
           type="button"
           onClick={closeSidebar}
           className="rounded-lg p-2 text-[var(--muted)] transition hover:bg-[var(--surface-secondary)] lg:hidden"
-          aria-label="Close sidebar"
+          aria-label={copy.common.closeSidebar}
         >
           <X size={20} />
         </button>
       </div>
 
-      {/* Dealer Information */}
       <div className="shrink-0 border-b border-[var(--border)] p-4">
         <div className="flex items-center gap-3 rounded-xl bg-[var(--surface-secondary)] p-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-foreground)]">
@@ -415,27 +632,29 @@ function DealerDashboardLayout() {
 
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">
-              {currentDealer.businessName || "Dealer Account"}
+              {currentDealer.businessName || copy.common.dealerAccount}
             </p>
 
             <p className="truncate text-xs text-[var(--muted)]">
-              {currentDealer.email || "Dealer"}
+              {currentDealer.email || copy.common.dealer}
             </p>
 
             <p className="mt-1 truncate text-[10px] font-medium text-[var(--accent)]">
-              {isAuthorizedDealer ? "Authorized Dealer" : "Registered Showroom"}
+              {isAuthorizedDealer
+                ? copy.common.authorizedDealer
+                : copy.common.registeredShowroom}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Navigation */}
       <nav
-        aria-label="Dealer dashboard navigation"
+        id="mobile-dealer-navigation"
+        aria-label={copy.navigation.overview}
         className="flex-1 space-y-1 overflow-y-auto p-3"
       >
         <p className="px-3 pb-2 pt-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--muted)]">
-          Business Management
+          {copy.common.businessManagement}
         </p>
 
         {navigationItems.map((item) => {
@@ -470,7 +689,6 @@ function DealerDashboardLayout() {
         })}
       </nav>
 
-      {/* Logout */}
       <div className="shrink-0 border-t border-[var(--border)] p-3">
         <button
           type="button"
@@ -478,7 +696,7 @@ function DealerDashboardLayout() {
           className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-red-500 transition-colors hover:bg-red-500/10"
         >
           <LogOut size={19} />
-          Logout
+          {copy.common.logout}
         </button>
       </div>
     </>
@@ -486,28 +704,26 @@ function DealerDashboardLayout() {
 
   return (
     <div className="min-h-screen bg-[var(--background)] text-[var(--text)]">
-      {/* Desktop Sidebar */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-[var(--border)] bg-[var(--surface)] lg:flex">
         {sidebarContent}
       </aside>
 
-      {/* Mobile Sidebar Overlay */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] lg:hidden"
           onClick={closeSidebar}
         >
           <aside
+            id="mobile-dealer-navigation-panel"
             className="flex h-full w-[min(290px,85vw)] flex-col border-r border-[var(--border)] bg-[var(--surface)] shadow-2xl"
             onClick={(event) => event.stopPropagation()}
-            aria-label="Mobile dealer navigation"
+            aria-label={copy.navigation.overview}
           >
             {sidebarContent}
           </aside>
         </div>
       )}
 
-      {/* Main Content */}
       <div className="min-h-screen min-w-0 lg:pl-64">
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[var(--border)] bg-[var(--surface)]/95 px-4 backdrop-blur-md sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
@@ -515,17 +731,18 @@ function DealerDashboardLayout() {
               type="button"
               onClick={() => setSidebarOpen(true)}
               className="rounded-lg p-2 transition hover:bg-[var(--surface-secondary)] lg:hidden"
-              aria-label="Open navigation menu"
+              aria-label={copy.common.openNavigation}
               aria-expanded={sidebarOpen}
-              aria-controls="mobile-dealer-navigation"
+              aria-controls="mobile-dealer-navigation-panel"
             >
               <Menu size={22} />
             </button>
 
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">{portalTitle}</p>
+
               <p className="hidden text-xs text-[var(--muted)] sm:block">
-                Manage your automotive business
+                {copy.common.manageBusiness}
               </p>
             </div>
           </div>
@@ -534,7 +751,7 @@ function DealerDashboardLayout() {
             to="/"
             className="shrink-0 text-xs font-medium text-[var(--muted)] transition-colors hover:text-[var(--text)] sm:text-sm"
           >
-            Visit Website
+            {copy.common.visitWebsite}
           </Link>
         </header>
 

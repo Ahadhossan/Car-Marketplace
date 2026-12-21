@@ -124,7 +124,7 @@ export default function DealerChangePasswordPage() {
 
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">
-                  {currentDealer.name}
+                  {currentDealer.businessName}
                 </p>
                 <p className="truncate text-xs text-[var(--muted)]">
                   {currentDealer.email}

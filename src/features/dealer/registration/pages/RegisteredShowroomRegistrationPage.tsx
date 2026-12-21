@@ -60,14 +60,37 @@ export default function RegisteredShowroomRegistrationPage() {
 
   const [submitting, setSubmitting] = useState(false);
 
+  // Authentication guard
   if (!currentDealer) {
     return (
       <Navigate
-        to="/customer/login"
+        to="/showroom/login"
         replace
         state={{
-          accountType: "dealer",
+          accountType: "registered-showroom",
           from: "/dealer/dashboard/complete-registration/registered-showroom",
+        }}
+      />
+    );
+  }
+
+  // Registration category guard
+  if (currentDealer.registrationCategory !== "registered-showroom") {
+    if (currentDealer.registrationCategory === "authorized-dealer") {
+      return (
+        <Navigate
+          to="/dealer/dashboard/complete-registration/authorized-dealer"
+          replace
+        />
+      );
+    }
+
+    return (
+      <Navigate
+        to="/showroom/login"
+        replace
+        state={{
+          accountType: "registered-showroom",
         }}
       />
     );
@@ -110,6 +133,8 @@ export default function RegisteredShowroomRegistrationPage() {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
+    if (submitting) return;
+
     if (
       !showroomName.trim() ||
       !licenseNumber.trim() ||
@@ -122,6 +147,21 @@ export default function RegisteredShowroomRegistrationPage() {
       return;
     }
 
+    if (!/^01[3-9]\d{8}$/.test(phone.trim())) {
+      toast.error("Please enter a valid Bangladesh mobile number.");
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      toast.error("Please enter a valid email address.");
+      return;
+    }
+
+    if (description.trim().length > 3000) {
+      toast.error("Description cannot exceed 3000 characters.");
+      return;
+    }
+
     const parsedSpecialties = specialties
       .split(",")
       .map((item) => item.trim())
@@ -129,29 +169,34 @@ export default function RegisteredShowroomRegistrationPage() {
 
     setSubmitting(true);
 
-    const result = completeDealerRegistration({
-      category: "registered-showroom",
-      businessName: showroomName.trim(),
-      address: address.trim(),
-      phone: phone.trim(),
-      email: email.trim(),
-      licenseNumber: licenseNumber.trim(),
-      contactPerson: contactPerson.trim(),
-      description: description.trim(),
-      specialties: parsedSpecialties,
-      showroomPhotos,
-      businessDocuments,
-    });
+    try {
+      const result = completeDealerRegistration({
+        category: "registered-showroom",
+        businessName: showroomName.trim(),
+        address: address.trim(),
+        phone: phone.trim(),
+        email: email.trim(),
+        licenseNumber: licenseNumber.trim(),
+        contactPerson: contactPerson.trim(),
+        description: description.trim(),
+        specialties: parsedSpecialties,
+        showroomPhotos,
+        businessDocuments,
+      });
 
-    if (!result.success) {
+      if (!result.success) {
+        toast.error(result.message);
+        setSubmitting(false);
+        return;
+      }
+
+      toast.success("Showroom registration submitted successfully.");
+
+      navigate("/dealer/dashboard", { replace: true });
+    } catch {
+      toast.error("Registration could not be submitted. Please try again.");
       setSubmitting(false);
-      toast.error(result.message);
-      return;
     }
-
-    toast.success("Showroom registration submitted successfully.");
-
-    navigate("/dealer/dashboard", { replace: true });
   };
 
   return (
@@ -159,11 +204,11 @@ export default function RegisteredShowroomRegistrationPage() {
       {/* Header */}
       <div>
         <Link
-          to="/dealer/dashboard/complete-registration"
+          to="/dealer/dashboard"
           className="inline-flex items-center gap-2 text-sm text-[var(--muted)] transition hover:text-[var(--accent)]"
         >
           <ArrowLeft size={17} />
-          Back to Registration Categories
+          Back to Dashboard
         </Link>
 
         <div className="mt-5 flex items-start gap-3 sm:gap-4">
@@ -349,11 +394,16 @@ export default function RegisteredShowroomRegistrationPage() {
 
               <textarea
                 rows={4}
+                maxLength={3000}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
                 placeholder="Tell customers about your showroom..."
                 className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)]"
               />
+
+              <p className="mt-1 text-right text-xs text-[var(--muted)]">
+                {description.length}/3000
+              </p>
             </div>
 
             <div>
@@ -511,15 +561,14 @@ export default function RegisteredShowroomRegistrationPage() {
 
           <p className="mt-3 text-xs leading-5 text-[var(--muted)]">
             Demo mode: only selected file names are saved locally. Actual file
-            storage and document verification will be implemented through
-            backend integration.
+            storage and document verification require backend integration.
           </p>
         </section>
 
         {/* Submit */}
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
           <Link
-            to="/dealer/dashboard/complete-registration"
+            to="/dealer/dashboard"
             className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
           >
             <ArrowLeft size={17} />
@@ -531,7 +580,7 @@ export default function RegisteredShowroomRegistrationPage() {
             disabled={submitting}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Submit Registration
+            {submitting ? "Submitting..." : "Submit Registration"}
             <ArrowRight size={17} />
           </button>
         </div>
