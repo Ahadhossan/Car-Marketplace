@@ -5,6 +5,8 @@ import { ArrowRight, CarFront, Clock3, MapPin } from "lucide-react";
 import { newCars as demoNewCars } from "../../../data/newCars";
 import { usedCars as demoUsedCars } from "../../../data/usedCars";
 
+import { useLanguage } from "../../../i18n/useLanguage";
+
 import {
   isDealerEligibleForPublicListings,
   useDealerAuthStore,
@@ -26,8 +28,34 @@ type RecentlyViewedItem = {
 
 const MAX_RECENTLY_VIEWED = 3;
 
-const formatPrice = (price: number) =>
-  `৳ ${new Intl.NumberFormat("en-IN").format(price)}`;
+const translations = {
+  en: {
+    eyebrow: "Your Browsing History",
+    title: "Recently Viewed Cars",
+    description:
+      "Pick up where you left off and revisit cars you recently explored.",
+    newCar: "New Car",
+    usedCar: "Used Car",
+    viewDetails: "View Details",
+    bangladesh: "Bangladesh",
+    viewVehicle: "View {title}",
+  },
+  bn: {
+    eyebrow: "আপনার ব্রাউজিং ইতিহাস",
+    title: "সম্প্রতি দেখা গাড়ি",
+    description: "আগে যে গাড়িগুলো দেখেছেন, সেগুলো আবার সহজেই খুঁজে দেখুন।",
+    newCar: "নতুন গাড়ি",
+    usedCar: "ব্যবহৃত গাড়ি",
+    viewDetails: "বিস্তারিত দেখুন",
+    bangladesh: "বাংলাদেশ",
+    viewVehicle: "{title} দেখুন",
+  },
+} as const;
+
+const formatPrice = (price: number, language: "en" | "bn") =>
+  `৳ ${new Intl.NumberFormat(language === "bn" ? "bn-BD" : "en-BD").format(
+    price,
+  )}`;
 
 const getViewedTimestamp = (value: string): number => {
   const timestamp = new Date(value).getTime();
@@ -36,6 +64,11 @@ const getViewedTimestamp = (value: string): number => {
 };
 
 function RecentlyViewedCars() {
+  const { language } = useLanguage();
+
+  const currentLanguage = language === "bn" ? "bn" : "en";
+  const t = translations[currentLanguage];
+
   const recentlyViewed = useRecentlyViewedStore(
     (state) => state.recentlyViewed,
   );
@@ -106,12 +139,18 @@ function RecentlyViewedCars() {
     });
 
     // --------------------------------------------------
-    // 4. Identify registered New Car inventory.
+    // 4. Identify registered inventory.
     // --------------------------------------------------
 
     const registeredNewCarIds = new Set(storeNewCars.map((car) => car.id));
 
     const registeredNewCarSlugs = new Set(storeNewCars.map((car) => car.slug));
+
+    const registeredUsedCarIds = new Set(storeUsedCars.map((car) => car.id));
+
+    const registeredUsedCarSlugs = new Set(
+      storeUsedCars.map((car) => car.slug),
+    );
 
     // --------------------------------------------------
     // 5. Resolve and validate recently viewed vehicles.
@@ -122,22 +161,33 @@ function RecentlyViewedCars() {
     recentlyViewed.forEach((item) => {
       if (!item.slug) return;
 
+      const viewedTimestamp = getViewedTimestamp(item.viewedAt);
+
+      // Invalid viewing dates are excluded.
+      if (!viewedTimestamp) return;
+
+      // ------------------------------------------------
+      // New Cars
+      // ------------------------------------------------
+
       if (item.type === "new") {
         const car = newCarMap.get(item.slug);
 
         if (!car) return;
 
-        // Exclude deleted inventory.
         if (deletedNewCarIds.has(car.id) || deletedNewCarSlugs.has(car.slug)) {
           return;
         }
 
-        // Only available vehicles with valid stock.
         if (
           car.status !== "available" ||
           !Number.isFinite(car.stock) ||
           car.stock <= 0
         ) {
+          return;
+        }
+
+        if (!Number.isFinite(car.price) || car.price <= 0) {
           return;
         }
 
@@ -149,16 +199,13 @@ function RecentlyViewedCars() {
         if (isRegisteredInventory) {
           if (!car.dealerId) return;
 
-          const dealer = dealers.find((item) => item.id === car.dealerId);
+          const dealer = dealers.find(
+            (dealerItem) => dealerItem.id === car.dealerId,
+          );
 
           if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
             return;
           }
-        }
-
-        // Exclude invalid prices.
-        if (!Number.isFinite(car.price) || car.price <= 0) {
-          return;
         }
 
         resolvedCars.push({
@@ -169,12 +216,15 @@ function RecentlyViewedCars() {
         return;
       }
 
+      // ------------------------------------------------
+      // Used Cars
+      // ------------------------------------------------
+
       if (item.type === "used") {
         const car = usedCarMap.get(item.slug);
 
         if (!car) return;
 
-        // Exclude deleted inventory.
         if (
           deletedUsedCarIds.has(car.id) ||
           deletedUsedCarSlugs.has(car.slug)
@@ -182,14 +232,46 @@ function RecentlyViewedCars() {
           return;
         }
 
-        // Only publicly available vehicles.
-        if (car.status !== "available") {
+        if (
+          car.status !== "available" ||
+          !Number.isFinite(car.price) ||
+          car.price <= 0
+        ) {
           return;
         }
 
-        // Exclude invalid prices.
-        if (!Number.isFinite(car.price) || car.price <= 0) {
-          return;
+        // Registered inventory requires seller eligibility.
+        const isRegisteredInventory =
+          registeredUsedCarIds.has(car.id) ||
+          registeredUsedCarSlugs.has(car.slug);
+
+        if (isRegisteredInventory) {
+          // Individual customer listings are eligible.
+          if (car.sellerType === "individual") {
+            resolvedCars.push({
+              ...item,
+              car,
+            });
+
+            return;
+          }
+
+          // Only authorized dealers can publish used cars.
+          if (car.sellerType !== "dealer" || !car.sellerId) {
+            return;
+          }
+
+          const dealer = dealers.find(
+            (dealerItem) => dealerItem.id === car.sellerId,
+          );
+
+          if (
+            !dealer ||
+            dealer.registrationCategory !== "authorized-dealer" ||
+            !isDealerEligibleForPublicListings(dealer)
+          ) {
+            return;
+          }
         }
 
         resolvedCars.push({
@@ -201,7 +283,6 @@ function RecentlyViewedCars() {
 
     // --------------------------------------------------
     // 6. Sort by latest viewed date.
-    // Invalid dates are placed at the end.
     // --------------------------------------------------
 
     return resolvedCars
@@ -228,15 +309,15 @@ function RecentlyViewedCars() {
         <div className="mb-8">
           <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--accent)]">
             <Clock3 size={17} />
-            <span>Your Browsing History</span>
+            <span>{t.eyebrow}</span>
           </div>
 
           <h2 className="text-2xl font-bold text-[var(--text)] sm:text-3xl">
-            Recently Viewed Cars
+            {t.title}
           </h2>
 
           <p className="mt-2 max-w-xl text-sm leading-6 text-[var(--muted)]">
-            Pick up where you left off and revisit cars you recently explored.
+            {t.description}
           </p>
         </div>
 
@@ -259,7 +340,7 @@ function RecentlyViewedCars() {
                 {/* Vehicle Image */}
                 <Link
                   to={detailLink}
-                  aria-label={`View ${car.title}`}
+                  aria-label={t.viewVehicle.replace("{title}", car.title)}
                   className="relative block h-48 overflow-hidden bg-[var(--background)]"
                 >
                   {car.images?.[0] ? (
@@ -280,7 +361,7 @@ function RecentlyViewedCars() {
                   )}
 
                   <span className="absolute left-3 top-3 rounded-full bg-black/70 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm">
-                    {isNewCar ? "New Car" : "Used Car"}
+                    {isNewCar ? t.newCar : t.usedCar}
                   </span>
                 </Link>
 
@@ -291,7 +372,7 @@ function RecentlyViewedCars() {
                   </h3>
 
                   <p className="mt-2 text-lg font-bold text-[var(--accent)]">
-                    {formatPrice(car.price)}
+                    {formatPrice(car.price, currentLanguage)}
                   </p>
 
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
@@ -299,7 +380,7 @@ function RecentlyViewedCars() {
                       <MapPin size={14} className="shrink-0" />
 
                       <span className="truncate">
-                        {car.location || "Bangladesh"}
+                        {car.location || t.bangladesh}
                       </span>
                     </div>
 
@@ -313,7 +394,7 @@ function RecentlyViewedCars() {
                     to={detailLink}
                     className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-3 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
                   >
-                    View Details
+                    {t.viewDetails}
                     <ArrowRight size={16} />
                   </Link>
                 </div>

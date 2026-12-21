@@ -4,9 +4,14 @@ import { ArrowRight, CarFront, Sparkles } from "lucide-react";
 
 import { usedCars as demoUsedCars } from "../../../data/usedCars";
 import { useUsedCarStore } from "../../../store/usedCarStore";
+import {
+  isDealerEligibleForPublicListings,
+  useDealerAuthStore,
+} from "../../../store/dealerAuthStore";
 
 import type { UsedCar } from "../../../types/usedCar";
 import CarCard from "./CarCard";
+import { useLanguage } from "../../../i18n/useLanguage";
 
 const MAX_FEATURED_CARS = 3;
 
@@ -18,24 +23,63 @@ function getCreatedAtTimestamp(date?: string): number {
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
+const translations = {
+  en: {
+    badge: "Pre-Owned Collection",
+    headingFirst: "Featured Used",
+    headingSecond: "Cars",
+    description:
+      "Discover quality pre-owned vehicles from trusted individual sellers and authorized dealers across Bangladesh. Find your next car with confidence.",
+    showing: "Showing",
+    viewAll: "View All Cars",
+    emptyTitle: "No Used Cars Available",
+    emptyDescription:
+      "We are always looking for quality vehicles. New listings will appear here as soon as they become available.",
+    explore: "Explore Used Cars",
+  },
+  bn: {
+    badge: "ব্যবহৃত গাড়ির কালেকশন",
+    headingFirst: "নির্বাচিত ব্যবহৃত",
+    headingSecond: "গাড়ি",
+    description:
+      "বাংলাদেশের বিশ্বস্ত ব্যক্তিগত বিক্রেতা ও অনুমোদিত ডিলারদের মানসম্মত ব্যবহৃত গাড়ি দেখুন। আত্মবিশ্বাসের সঙ্গে আপনার পরবর্তী গাড়িটি খুঁজে নিন।",
+    showing: "দেখানো হচ্ছে",
+    viewAll: "সব গাড়ি দেখুন",
+    emptyTitle: "কোনো ব্যবহৃত গাড়ি পাওয়া যায়নি",
+    emptyDescription:
+      "আমরা সবসময় মানসম্মত গাড়ির তালিকা যুক্ত করছি। নতুন গাড়ির বিজ্ঞাপন পাওয়া গেলে এখানে দেখানো হবে।",
+    explore: "ব্যবহৃত গাড়ি দেখুন",
+  },
+};
+
 function FeaturedCars() {
+  const { language } = useLanguage();
+  const t = translations[language === "bn" ? "bn" : "en"];
+
   const storeCars = useUsedCarStore((state) => state.cars);
   const deletedCars = useUsedCarStore((state) => state.deletedCars);
+  const dealers = useDealerAuthStore((state) => state.dealers);
 
   const featuredCars = useMemo(() => {
-    const carMap = new Map<string, UsedCar>();
+    const carMap = new Map<string, { car: UsedCar; isDemo: boolean }>();
 
     // Add static demo inventory.
     demoUsedCars.forEach((car) => {
       if (car.slug) {
-        carMap.set(car.slug, car);
+        carMap.set(car.slug, {
+          car,
+          isDemo: true,
+        });
       }
     });
 
     // Store records override demo records with the same slug.
     storeCars.forEach((car) => {
       if (car.slug) {
-        carMap.set(car.slug, car);
+        carMap.set(car.slug, {
+          car,
+          isDemo: false,
+        });
       }
     });
 
@@ -44,21 +88,50 @@ function FeaturedCars() {
 
     const deletedCarSlugs = new Set(deletedCars.map((item) => item.car.slug));
 
-    // Keep only publicly available, non-deleted cars.
     return Array.from(carMap.values())
-      .filter(
-        (car) =>
-          car.status === "available" &&
-          !deletedCarIds.has(car.id) &&
-          !deletedCarSlugs.has(car.slug),
-      )
+      .filter(({ car, isDemo }) => {
+        // Exclude deleted listings.
+        if (deletedCarIds.has(car.id) || deletedCarSlugs.has(car.slug)) {
+          return false;
+        }
+
+        // Only available listings are public.
+        if (car.status !== "available") {
+          return false;
+        }
+
+        // Static demo inventory remains publicly visible.
+        if (isDemo) {
+          return true;
+        }
+
+        // Individual customer listings are publicly eligible.
+        if (car.sellerType === "individual") {
+          return true;
+        }
+
+        // Dealer listings require an eligible authorized dealer.
+        if (car.sellerType === "dealer") {
+          const dealer = dealers.find((item) => item.id === car.sellerId);
+
+          return Boolean(
+            dealer &&
+            dealer.registrationCategory === "authorized-dealer" &&
+            isDealerEligibleForPublicListings(dealer),
+          );
+        }
+
+        // Unknown seller types are not publicly displayed.
+        return false;
+      })
+      .map(({ car }) => car)
       .sort(
         (a, b) =>
           getCreatedAtTimestamp(b.createdAt) -
           getCreatedAtTimestamp(a.createdAt),
       )
       .slice(0, MAX_FEATURED_CARS);
-  }, [storeCars, deletedCars]);
+  }, [storeCars, deletedCars, dealers]);
 
   return (
     <section
@@ -85,7 +158,7 @@ function FeaturedCars() {
               <Sparkles size={14} className="text-[var(--accent)]" />
 
               <span className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--accent)]">
-                Pre-Owned Collection
+                {t.badge}
               </span>
             </div>
 
@@ -94,13 +167,12 @@ function FeaturedCars() {
               id="featured-used-cars-heading"
               className="font-heading text-3xl font-extrabold tracking-tight text-[var(--text)] sm:text-4xl lg:text-5xl"
             >
-              Featured Used <span className="text-[var(--accent)]">Cars</span>
+              {t.headingFirst}{" "}
+              <span className="text-[var(--accent)]">{t.headingSecond}</span>
             </h2>
 
             <p className="mt-4 max-w-xl text-sm leading-7 text-[var(--muted)] sm:text-base">
-              Discover quality pre-owned vehicles from trusted individual
-              sellers and dealers across Bangladesh. Find your next car with
-              confidence.
+              {t.description}
             </p>
           </div>
 
@@ -110,7 +182,7 @@ function FeaturedCars() {
               <CarFront size={17} className="text-[var(--accent)]" />
 
               <span className="text-sm font-semibold text-[var(--text)]">
-                Showing {featuredCars.length}
+                {t.showing} {featuredCars.length}
               </span>
             </div>
 
@@ -118,7 +190,8 @@ function FeaturedCars() {
               to="/cars"
               className="group inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-black shadow-lg shadow-[var(--accent)]/10 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-[var(--accent)]/20"
             >
-              View All Cars
+              {t.viewAll}
+
               <ArrowRight
                 size={17}
                 className="transition-transform duration-300 group-hover:translate-x-1"
@@ -142,19 +215,18 @@ function FeaturedCars() {
             </div>
 
             <h3 className="mt-5 text-xl font-bold text-[var(--text)]">
-              No Used Cars Available
+              {t.emptyTitle}
             </h3>
 
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[var(--muted)]">
-              We are always looking for quality vehicles. New listings will
-              appear here as soon as they become available.
+              {t.emptyDescription}
             </p>
 
             <Link
               to="/cars"
               className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-[var(--accent)] transition hover:gap-3"
             >
-              Explore Used Cars
+              {t.explore}
               <ArrowRight size={17} />
             </Link>
           </div>

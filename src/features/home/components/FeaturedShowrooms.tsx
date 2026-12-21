@@ -13,6 +13,7 @@ import {
 import { useNewCarStore } from "../../../store/newCarStore";
 
 import type { NewCar } from "../../../types/newCar";
+import { useLanguage } from "../../../i18n/useLanguage";
 
 interface FeaturedShowroom {
   id: string;
@@ -23,7 +24,39 @@ interface FeaturedShowroom {
   location: string;
   address: string;
   verified: boolean;
+  availableCars: number;
 }
+
+const translations = {
+  en: {
+    trustedPartners: "Trusted Business Partners",
+    heading: "Featured Showrooms",
+    description:
+      "Explore verified showrooms and discover their available new car collections.",
+    viewAll: "View All Showrooms",
+    verified: "Verified",
+    bangladesh: "Bangladesh",
+    availableCars: "Available New Cars",
+    viewShowroom: "View Showroom",
+    showroomAria: (name: string) => `View ${name} showroom`,
+    showroomAlt: (name: string) => `${name} showroom`,
+    logoAlt: (name: string) => `${name} logo`,
+  },
+  bn: {
+    trustedPartners: "বিশ্বস্ত ব্যবসায়িক অংশীদার",
+    heading: "বিশেষ শোরুমসমূহ",
+    description:
+      "যাচাইকৃত শোরুমগুলো ঘুরে দেখুন এবং তাদের উপলব্ধ নতুন গাড়ির সংগ্রহ আবিষ্কার করুন।",
+    viewAll: "সব শোরুম দেখুন",
+    verified: "যাচাইকৃত",
+    bangladesh: "বাংলাদেশ",
+    availableCars: "উপলব্ধ নতুন গাড়ি",
+    viewShowroom: "শোরুম দেখুন",
+    showroomAria: (name: string) => `${name} শোরুম দেখুন`,
+    showroomAlt: (name: string) => `${name} শোরুম`,
+    logoAlt: (name: string) => `${name} লোগো`,
+  },
+} as const;
 
 const slugify = (value: string) =>
   value
@@ -33,16 +66,16 @@ const slugify = (value: string) =>
     .replace(/^-|-$/g, "");
 
 function FeaturedShowrooms() {
+  const { language } = useLanguage();
+  const copy = language === "bn" ? translations.bn : translations.en;
+
   const registeredDealers = useDealerAuthStore((state) => state.dealers);
 
   const storeNewCars = useNewCarStore((state) => state.cars);
   const deletedNewCars = useNewCarStore((state) => state.deletedCars);
 
   const showrooms = useMemo(() => {
-    // --------------------------------------------------
     // 1. Resolve eligible demo showrooms.
-    // --------------------------------------------------
-
     const demoShowrooms: FeaturedShowroom[] = demoDealers
       .filter(
         (dealer) =>
@@ -60,12 +93,10 @@ function FeaturedShowrooms() {
         location: dealer.location || "",
         address: dealer.address || "",
         verified: true,
+        availableCars: 0,
       }));
 
-    // --------------------------------------------------
     // 2. Resolve eligible registered showrooms.
-    // --------------------------------------------------
-
     const registeredShowrooms: FeaturedShowroom[] = registeredDealers
       .filter(
         (dealer) =>
@@ -76,7 +107,6 @@ function FeaturedShowrooms() {
       )
       .map((dealer) => {
         const shortId = dealer.id.replace(/^dealer-/, "");
-
         const generatedSlug = slugify(dealer.businessName);
 
         return {
@@ -88,14 +118,11 @@ function FeaturedShowrooms() {
           location: dealer.address?.split(",").slice(-2).join(",").trim() || "",
           address: dealer.address || "",
           verified: true,
+          availableCars: 0,
         };
       });
 
-    // --------------------------------------------------
-    // 3. Merge showrooms.
-    // Registered showroom data overrides demo by ID.
-    // --------------------------------------------------
-
+    // 3. Merge showrooms. Registered records override demo by ID.
     const showroomMap = new Map<string, FeaturedShowroom>();
 
     demoShowrooms.forEach((showroom) => {
@@ -106,47 +133,29 @@ function FeaturedShowrooms() {
       showroomMap.set(showroom.id, showroom);
     });
 
-    // --------------------------------------------------
     // 4. Build deleted inventory lookup.
-    // --------------------------------------------------
-
     const deletedCarIds = new Set(deletedNewCars.map((item) => item.car.id));
 
     const deletedCarSlugs = new Set(
       deletedNewCars.map((item) => item.car.slug),
     );
 
-    // --------------------------------------------------
     // 5. Merge demo and store inventory.
     // Store records override demo records by slug.
-    // --------------------------------------------------
-
     const carMap = new Map<string, NewCar>();
 
-    demoNewCars.forEach((car) => {
+    [...demoNewCars, ...storeNewCars].forEach((car) => {
       if (car.slug) {
         carMap.set(car.slug, car);
       }
     });
 
-    storeNewCars.forEach((car) => {
-      if (car.slug) {
-        carMap.set(car.slug, car);
-      }
-    });
-
-    // --------------------------------------------------
     // 6. Identify registered inventory.
-    // --------------------------------------------------
-
     const registeredCarIds = new Set(storeNewCars.map((car) => car.id));
 
     const registeredCarSlugs = new Set(storeNewCars.map((car) => car.slug));
 
-    // --------------------------------------------------
     // 7. Resolve publicly available New Cars.
-    // --------------------------------------------------
-
     const availableNewCars = Array.from(carMap.values()).filter((car) => {
       if (
         !car.id ||
@@ -160,29 +169,23 @@ function FeaturedShowrooms() {
         return false;
       }
 
-      // Registered inventory must belong to an eligible dealer.
       const isRegisteredInventory =
         registeredCarIds.has(car.id) || registeredCarSlugs.has(car.slug);
 
-      if (isRegisteredInventory) {
-        if (!car.dealerId) return false;
-
-        const dealer = registeredDealers.find(
-          (item) => item.id === car.dealerId,
-        );
-
-        if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
-          return false;
-        }
+      // Demo inventory remains publicly discoverable.
+      if (!isRegisteredInventory) {
+        return true;
       }
 
-      return true;
+      // Registered inventory must belong to an eligible dealer.
+      if (!car.dealerId) return false;
+
+      const dealer = registeredDealers.find((item) => item.id === car.dealerId);
+
+      return Boolean(dealer && isDealerEligibleForPublicListings(dealer));
     });
 
-    // --------------------------------------------------
     // 8. Count available inventory per showroom.
-    // --------------------------------------------------
-
     const carCountMap = new Map<string, number>();
 
     availableNewCars.forEach((car) => {
@@ -191,11 +194,7 @@ function FeaturedShowrooms() {
       carCountMap.set(car.dealerId, (carCountMap.get(car.dealerId) || 0) + 1);
     });
 
-    // --------------------------------------------------
     // 9. Rank showrooms and return top 3.
-    // Hide showrooms without available inventory.
-    // --------------------------------------------------
-
     return Array.from(showroomMap.values())
       .map((showroom) => ({
         ...showroom,
@@ -219,16 +218,15 @@ function FeaturedShowrooms() {
           <div>
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--accent)]">
               <Store size={17} />
-              <span>Trusted Business Partners</span>
+              <span>{copy.trustedPartners}</span>
             </div>
 
             <h2 className="text-2xl font-bold text-[var(--text)] sm:text-3xl">
-              Featured Showrooms
+              {copy.heading}
             </h2>
 
             <p className="mt-2 max-w-xl text-sm leading-6 text-[var(--muted)]">
-              Explore verified showrooms and discover their available new car
-              collections.
+              {copy.description}
             </p>
           </div>
 
@@ -236,7 +234,7 @@ function FeaturedShowrooms() {
             to="/showrooms"
             className="inline-flex w-fit items-center gap-2 text-sm font-semibold text-[var(--accent)] transition hover:gap-3"
           >
-            View All Showrooms
+            {copy.viewAll}
             <ArrowRight size={17} />
           </Link>
         </div>
@@ -250,14 +248,14 @@ function FeaturedShowrooms() {
             >
               {/* Cover Image */}
               <Link
-                to={`/dealers/${showroom.slug}`}
-                aria-label={`View ${showroom.name} showroom`}
+                to={`/showrooms/${showroom.slug}`}
+                aria-label={copy.showroomAria(showroom.name)}
                 className="relative block h-44 overflow-hidden bg-[var(--background)]"
               >
                 {showroom.coverImage ? (
                   <img
                     src={showroom.coverImage}
-                    alt={`${showroom.name} showroom`}
+                    alt={copy.showroomAlt(showroom.name)}
                     loading="lazy"
                     onError={(event) => {
                       event.currentTarget.style.display = "none";
@@ -273,7 +271,7 @@ function FeaturedShowrooms() {
                 {showroom.verified && (
                   <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-sm">
                     <BadgeCheck size={14} />
-                    Verified
+                    {copy.verified}
                   </span>
                 )}
               </Link>
@@ -286,7 +284,7 @@ function FeaturedShowrooms() {
                     /^(https?:\/\/|\/)/i.test(showroom.logo) ? (
                       <img
                         src={showroom.logo}
-                        alt={`${showroom.name} logo`}
+                        alt={copy.logoAlt(showroom.name)}
                         loading="lazy"
                         onError={(event) => {
                           event.currentTarget.style.display = "none";
@@ -310,7 +308,7 @@ function FeaturedShowrooms() {
                       <MapPin size={13} />
 
                       <span className="truncate">
-                        {showroom.location || "Bangladesh"}
+                        {showroom.location || copy.bangladesh}
                       </span>
                     </div>
                   </div>
@@ -320,7 +318,7 @@ function FeaturedShowrooms() {
                 <div className="mb-5 flex items-center justify-between border-t border-[var(--border)] pt-4">
                   <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
                     <CarFront size={17} />
-                    <span>Available New Cars</span>
+                    <span>{copy.availableCars}</span>
                   </div>
 
                   <span className="text-sm font-bold text-[var(--text)]">
@@ -329,10 +327,10 @@ function FeaturedShowrooms() {
                 </div>
 
                 <Link
-                  to={`/dealers/${showroom.slug}`}
+                  to={`/showrooms/${showroom.slug}`}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[var(--accent-foreground)] transition hover:opacity-90"
                 >
-                  View Showroom
+                  {copy.viewShowroom}
                   <ArrowRight size={16} />
                 </Link>
               </div>

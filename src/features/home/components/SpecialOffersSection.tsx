@@ -27,15 +27,77 @@ import { usePromotionStore } from "../../../store/promotionStore";
 import type { NewCar } from "../../../types/newCar";
 import type { UsedCar } from "../../../types/usedCar";
 import type { Promotion } from "../../../store/promotionStore";
+import { useLanguage } from "../../../i18n/useLanguage";
+
+// --------------------------------------------------
+// TRANSLATIONS
+// --------------------------------------------------
+
+const translations = {
+  en: {
+    badge: "Limited Time Deals",
+    headingFirst: "Special Offers",
+    headingSecond: "& Promotions",
+    description:
+      "Discover exclusive deals, exciting discounts and special offers from our authorized dealers and registered showrooms across Bangladesh.",
+    activeOffers: "Active Offers",
+    ends: "Ends",
+    validUntil: "Valid until",
+    active: "Active",
+    relatedVehicle: "Related Vehicle",
+    specialOfferPrice: "Special Offer Price",
+    bookNow: "Book Now",
+    viewCarDetails: "View Car Details",
+    contactDealer: "Contact the dealer for more details about this offer.",
+    discount: "DISCOUNT OFFER",
+    specialPrice: "SPECIAL PRICE",
+    emi: "EMI OFFER",
+    freeAccessories: "FREE ACCESSORIES",
+    exchange: "EXCHANGE OFFER",
+    other: "SPECIAL OFFER",
+    percentageOff: "OFF",
+    amountOff: "OFF",
+    locale: "en-BD",
+  },
+  bn: {
+    badge: "সীমিত সময়ের অফার",
+    headingFirst: "বিশেষ অফার",
+    headingSecond: "ও প্রমোশন",
+    description:
+      "বাংলাদেশের অনুমোদিত ডিলার ও নিবন্ধিত শোরুমের বিশেষ ছাড়, আকর্ষণীয় ডিল এবং অফারগুলো আবিষ্কার করুন।",
+    activeOffers: "সক্রিয় অফার",
+    ends: "শেষ হবে",
+    validUntil: "মেয়াদ শেষ",
+    active: "সক্রিয়",
+    relatedVehicle: "সংশ্লিষ্ট গাড়ি",
+    specialOfferPrice: "বিশেষ অফার মূল্য",
+    bookNow: "এখনই বুক করুন",
+    viewCarDetails: "গাড়ির বিস্তারিত দেখুন",
+    contactDealer:
+      "এই অফার সম্পর্কে বিস্তারিত জানতে ডিলারের সঙ্গে যোগাযোগ করুন।",
+    discount: "ডিসকাউন্ট অফার",
+    specialPrice: "বিশেষ মূল্য",
+    emi: "ইএমআই অফার",
+    freeAccessories: "ফ্রি অ্যাক্সেসরিজ",
+    exchange: "এক্সচেঞ্জ অফার",
+    other: "বিশেষ অফার",
+    percentageOff: "ছাড়",
+    amountOff: "ছাড়",
+    locale: "en-BD",
+  },
+};
 
 // --------------------------------------------------
 // DATE HELPERS
 // --------------------------------------------------
 
 const getTodayDate = (): string => {
-  const today = new Date();
-
-  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 };
 
 const isValidDate = (value?: string): boolean => {
@@ -65,12 +127,16 @@ const isPromotionDateValid = (promotion: Promotion, today: string): boolean => {
   return promotion.startDate <= today && promotion.endDate >= today;
 };
 
-const formatDate = (date: string): string =>
-  new Date(`${date}T00:00:00`).toLocaleDateString("en-BD", {
+const formatDate = (date: string, locale: string): string => {
+  const [year, month, day] = date.split("-").map(Number);
+
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: "Asia/Dhaka",
     day: "2-digit",
     month: "short",
     year: "numeric",
-  });
+  }).format(new Date(Date.UTC(year, month - 1, day, 12)));
+};
 
 // --------------------------------------------------
 // PRICE HELPERS
@@ -80,10 +146,13 @@ const isPositiveFiniteNumber = (value: number | undefined): value is number => {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 };
 
-const formatPrice = (price?: number): string | null => {
+const formatPrice = (
+  price: number | undefined,
+  locale: string,
+): string | null => {
   if (!isPositiveFiniteNumber(price)) return null;
 
-  return `৳ ${price.toLocaleString("en-BD")}`;
+  return `৳ ${price.toLocaleString(locale)}`;
 };
 
 // --------------------------------------------------
@@ -95,7 +164,11 @@ interface DiscountInfo {
   type: "percentage" | "amount";
 }
 
-const getDiscountInfo = (promotion: Promotion): DiscountInfo | null => {
+const getDiscountInfo = (
+  promotion: Promotion,
+  t: (typeof translations)["en"],
+  locale: string,
+): DiscountInfo | null => {
   if (promotion.type !== "discount") return null;
 
   const value = promotion.discountValue ?? promotion.discountPercentage;
@@ -110,18 +183,18 @@ const getDiscountInfo = (promotion: Promotion): DiscountInfo | null => {
     if (value > 100) return null;
 
     return {
-      label: `${value}% OFF`,
+      label: `${value}% ${t.percentageOff}`,
       type: "percentage",
     };
   }
 
   if (discountType === "amount") {
-    const formattedPrice = formatPrice(value);
+    const formattedPrice = formatPrice(value, locale);
 
     if (!formattedPrice) return null;
 
     return {
-      label: `${formattedPrice} OFF`,
+      label: `${formattedPrice} ${t.amountOff}`,
       type: "amount",
     };
   }
@@ -145,7 +218,7 @@ const isPromotionContentValid = (promotion: Promotion): boolean => {
   }
 
   if (promotion.type === "discount") {
-    return getDiscountInfo(promotion) !== null;
+    return getDiscountInfo(promotion, translations.en, "en-BD") !== null;
   }
 
   if (promotion.type === "special-price") {
@@ -170,17 +243,20 @@ const isPromotionContentValid = (promotion: Promotion): boolean => {
 // OFFER LABEL
 // --------------------------------------------------
 
-const getOfferTypeLabel = (type: string): string => {
+const getOfferTypeLabel = (
+  type: string,
+  t: (typeof translations)["en"],
+): string => {
   const labels: Record<string, string> = {
-    discount: "DISCOUNT OFFER",
-    "special-price": "SPECIAL PRICE",
-    emi: "EMI OFFER",
-    "free-accessories": "FREE ACCESSORIES",
-    exchange: "EXCHANGE OFFER",
-    other: "SPECIAL OFFER",
+    discount: t.discount,
+    "special-price": t.specialPrice,
+    emi: t.emi,
+    "free-accessories": t.freeAccessories,
+    exchange: t.exchange,
+    other: t.other,
   };
 
-  return labels[type] ?? "SPECIAL OFFER";
+  return labels[type] ?? t.other;
 };
 
 // --------------------------------------------------
@@ -274,6 +350,11 @@ interface ValidPromotion {
 // --------------------------------------------------
 
 export default function SpecialOffersSection() {
+  const { language } = useLanguage();
+
+  const t = translations[language === "bn" ? "bn" : "en"];
+  const locale = t.locale;
+
   const allPromotions = usePromotionStore((state) => state.promotions);
 
   const storeNewCars = useNewCarStore((state) => state.cars);
@@ -297,17 +378,23 @@ export default function SpecialOffersSection() {
     // MERGE NEW CARS
     // ------------------------------------------------
 
-    const newCarMap = new Map<string, NewCar>();
+    const newCarMap = new Map<string, { car: NewCar; isDemo: boolean }>();
 
     demoNewCars.forEach((car) => {
       if (car.slug) {
-        newCarMap.set(car.slug, car);
+        newCarMap.set(car.slug, {
+          car,
+          isDemo: true,
+        });
       }
     });
 
     storeNewCars.forEach((car) => {
       if (car.slug) {
-        newCarMap.set(car.slug, car);
+        newCarMap.set(car.slug, {
+          car,
+          isDemo: false,
+        });
       }
     });
 
@@ -315,17 +402,23 @@ export default function SpecialOffersSection() {
     // MERGE USED CARS
     // ------------------------------------------------
 
-    const usedCarMap = new Map<string, UsedCar>();
+    const usedCarMap = new Map<string, { car: UsedCar; isDemo: boolean }>();
 
     demoUsedCars.forEach((car) => {
       if (car.slug) {
-        usedCarMap.set(car.slug, car);
+        usedCarMap.set(car.slug, {
+          car,
+          isDemo: true,
+        });
       }
     });
 
     storeUsedCars.forEach((car) => {
       if (car.slug) {
-        usedCarMap.set(car.slug, car);
+        usedCarMap.set(car.slug, {
+          car,
+          isDemo: false,
+        });
       }
     });
 
@@ -348,21 +441,13 @@ export default function SpecialOffersSection() {
     );
 
     // ------------------------------------------------
-    // REGISTERED NEW CAR INVENTORY
-    // ------------------------------------------------
-
-    const registeredNewCarIds = new Set(storeNewCars.map((car) => car.id));
-
-    const registeredNewCarSlugs = new Set(storeNewCars.map((car) => car.slug));
-
-    // ------------------------------------------------
     // PUBLIC NEW CAR LOOKUPS
     // ------------------------------------------------
 
     const publicNewCarsBySlug = new Map<string, NewCar>();
     const publicNewCarsById = new Map<string, NewCar>();
 
-    newCarMap.forEach((car) => {
+    newCarMap.forEach(({ car, isDemo }) => {
       if (
         !car.id ||
         !car.slug ||
@@ -375,15 +460,13 @@ export default function SpecialOffersSection() {
         return;
       }
 
-      const isRegisteredInventory =
-        registeredNewCarIds.has(car.id) || registeredNewCarSlugs.has(car.slug);
-
-      if (isRegisteredInventory) {
+      // Demo inventory remains publicly visible.
+      if (!isDemo) {
         if (!car.dealerId) return;
 
         const dealer = dealersById.get(car.dealerId);
 
-        if (!isDealerEligibleForPublicListings(dealer)) {
+        if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
           return;
         }
       }
@@ -399,7 +482,7 @@ export default function SpecialOffersSection() {
     const publicUsedCarsBySlug = new Map<string, UsedCar>();
     const publicUsedCarsById = new Map<string, UsedCar>();
 
-    usedCarMap.forEach((car) => {
+    usedCarMap.forEach(({ car, isDemo }) => {
       if (
         !car.id ||
         !car.slug ||
@@ -407,6 +490,35 @@ export default function SpecialOffersSection() {
         deletedUsedCarSlugs.has(car.slug) ||
         car.status !== "available"
       ) {
+        return;
+      }
+
+      // Demo inventory remains publicly visible.
+      if (!isDemo) {
+        // Individual customer listings are eligible.
+        if (car.sellerType === "individual") {
+          publicUsedCarsBySlug.set(car.slug, car);
+          publicUsedCarsById.set(car.id, car);
+          return;
+        }
+
+        // Only eligible authorized dealers can publish used cars.
+        if (car.sellerType === "dealer") {
+          const dealer = dealersById.get(car.sellerId);
+
+          if (
+            !dealer ||
+            dealer.registrationCategory !== "authorized-dealer" ||
+            !isDealerEligibleForPublicListings(dealer)
+          ) {
+            return;
+          }
+
+          publicUsedCarsBySlug.set(car.slug, car);
+          publicUsedCarsById.set(car.id, car);
+        }
+
+        // Registered showrooms and unknown seller types are excluded.
         return;
       }
 
@@ -441,7 +553,7 @@ export default function SpecialOffersSection() {
       // Promotion owner must be an eligible dealer.
       const dealer = dealersById.get(promotion.dealerId);
 
-      if (!isDealerEligibleForPublicListings(dealer)) {
+      if (!dealer || !isDealerEligibleForPublicListings(dealer)) {
         return result;
       }
 
@@ -499,7 +611,7 @@ export default function SpecialOffersSection() {
               <Flame size={15} className="text-[var(--accent)]" />
 
               <span className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--accent)]">
-                Limited Time Deals
+                {t.badge}
               </span>
             </div>
 
@@ -507,14 +619,12 @@ export default function SpecialOffersSection() {
               id="special-offers-heading"
               className="font-heading text-3xl font-extrabold tracking-tight text-[var(--text)] sm:text-4xl lg:text-5xl"
             >
-              Special Offers{" "}
-              <span className="text-[var(--accent)]">& Promotions</span>
+              {t.headingFirst}{" "}
+              <span className="text-[var(--accent)]">{t.headingSecond}</span>
             </h2>
 
             <p className="mt-4 max-w-xl text-sm leading-7 text-[var(--muted)] sm:text-base">
-              Discover exclusive deals, exciting discounts and special offers
-              from our authorized dealers and registered showrooms across
-              Bangladesh.
+              {t.description}
             </p>
           </div>
 
@@ -530,7 +640,7 @@ export default function SpecialOffersSection() {
               </p>
 
               <p className="text-xs font-medium text-[var(--muted)]">
-                Active Offers
+                {t.activeOffers}
               </p>
             </div>
           </div>
@@ -539,11 +649,13 @@ export default function SpecialOffersSection() {
         {/* Promotions Grid */}
         <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
           {promotions.map(({ promotion, vehicle }) => {
-            const discountInfo = getDiscountInfo(promotion);
-            const offerTypeLabel = getOfferTypeLabel(promotion.type);
+            const discountInfo = getDiscountInfo(promotion, t, locale);
 
-            const offerPrice = formatPrice(promotion.offerPrice);
-            const originalPrice = formatPrice(promotion.originalPrice);
+            const offerTypeLabel = getOfferTypeLabel(promotion.type, t);
+
+            const offerPrice = formatPrice(promotion.offerPrice, locale);
+
+            const originalPrice = formatPrice(promotion.originalPrice, locale);
 
             const hasSpecialPrice =
               promotion.type === "special-price" && offerPrice !== null;
@@ -602,7 +714,7 @@ export default function SpecialOffersSection() {
                   {/* Expiry Badge */}
                   <div className="absolute bottom-4 right-4 inline-flex items-center gap-2 rounded-lg border border-white/15 bg-black/65 px-3 py-2 text-xs font-semibold text-white backdrop-blur-md">
                     <Clock size={13} />
-                    Ends {formatDate(promotion.endDate)}
+                    {t.ends} {formatDate(promotion.endDate, locale)}
                   </div>
 
                   <div className="absolute bottom-4 left-4 flex h-10 w-10 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white backdrop-blur-md">
@@ -630,7 +742,7 @@ export default function SpecialOffersSection() {
                     </p>
                   </div>
 
-                  {/* Related Car */}
+                  {/* Related Vehicle */}
                   {vehicle && (
                     <div className="mt-5 flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)]/70 p-3">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)]/10">
@@ -639,7 +751,7 @@ export default function SpecialOffersSection() {
 
                       <div className="min-w-0">
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                          Related Vehicle
+                          {t.relatedVehicle}
                         </p>
 
                         <p className="truncate text-sm font-bold text-[var(--text)]">
@@ -654,7 +766,7 @@ export default function SpecialOffersSection() {
                     <div className="mt-5 flex flex-wrap items-end gap-3 border-t border-[var(--border)] pt-5">
                       <div>
                         <p className="mb-1 text-xs font-medium text-[var(--muted)]">
-                          Special Offer Price
+                          {t.specialOfferPrice}
                         </p>
 
                         <span className="text-2xl font-extrabold tracking-tight text-[var(--text)]">
@@ -674,12 +786,15 @@ export default function SpecialOffersSection() {
                   <div className="mt-5 flex items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
                     <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--muted)]">
                       <CalendarDays size={15} className="shrink-0" />
-                      <span>Valid until {formatDate(promotion.endDate)}</span>
+
+                      <span>
+                        {t.validUntil} {formatDate(promotion.endDate, locale)}
+                      </span>
                     </div>
 
                     <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1.5 text-[11px] font-bold text-emerald-500">
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                      Active
+                      {t.active}
                     </span>
                   </div>
 
@@ -691,7 +806,8 @@ export default function SpecialOffersSection() {
                           to={bookingPath}
                           className="group/button inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3.5 text-sm font-bold text-[var(--accent-foreground)] shadow-lg shadow-[var(--accent)]/10 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-[var(--accent)]/20"
                         >
-                          Book Now
+                          {t.bookNow}
+
                           <ArrowRight
                             size={17}
                             className="transition-transform duration-300 group-hover/button:translate-x-1"
@@ -702,7 +818,7 @@ export default function SpecialOffersSection() {
                           to={detailsPath}
                           className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-3 text-sm font-semibold text-[var(--text)] transition-all duration-300 hover:border-[var(--accent)]/40 hover:bg-[var(--surface-secondary)]"
                         >
-                          View Car Details
+                          {t.viewCarDetails}
                           <ArrowRight size={16} />
                         </Link>
                       </>
@@ -711,13 +827,13 @@ export default function SpecialOffersSection() {
                         to={detailsPath}
                         className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-4 py-3.5 text-sm font-semibold text-[var(--text)] transition-all duration-300 hover:border-[var(--accent)]/40 hover:bg-[var(--surface-secondary)]"
                       >
-                        View Car Details
+                        {t.viewCarDetails}
                         <ArrowRight size={16} />
                       </Link>
                     ) : (
                       <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-secondary)] px-4 py-4 text-center">
                         <p className="text-xs font-medium text-[var(--muted)]">
-                          Contact the dealer for more details about this offer.
+                          {t.contactDealer}
                         </p>
                       </div>
                     )}
