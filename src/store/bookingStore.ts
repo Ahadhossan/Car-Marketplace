@@ -14,6 +14,7 @@ import {
   useDealerAuthStore,
 } from "./dealerAuthStore";
 import { useCustomerAuthStore } from "./customerAuthStore";
+import { useAdminAuthStore } from "./adminAuthStore";
 import { newCars } from "../data/newCars";
 
 interface BookingActor {
@@ -22,10 +23,38 @@ interface BookingActor {
   role: BookingActorRole;
 }
 
+export type AddBookingFailureReason =
+  | "authentication-failed"
+  | "invalid-booking"
+  | "booking-expired"
+  | "inventory-unavailable"
+  | "duplicate-id"
+  | "duplicate-reference"
+  | "slot-conflict";
+
+export type AddBookingResult =
+  | {
+      success: true;
+      booking: CarBooking;
+    }
+  | {
+      success: false;
+      reason: AddBookingFailureReason;
+    };
+
 interface BookingState {
   bookings: CarBooking[];
 
+  /**
+   * Backward-compatible action.
+   * Returns true when the booking is added, otherwise false.
+   */
   addBooking: (booking: CarBooking) => boolean;
+
+  /**
+   * Result-based action for callers that need a specific failure reason.
+   */
+  addBookingWithResult: (booking: CarBooking) => AddBookingResult;
   expireBookings: () => void;
 
   approveBooking: (bookingId: string, admin: BookingActor) => boolean;
@@ -59,6 +88,12 @@ interface BookingState {
 
 const BOOKING_EXPIRY_HOURS = 24;
 const BOOKING_EXPIRY_MS = BOOKING_EXPIRY_HOURS * 60 * 60 * 1000;
+const CANCELLATION_REQUEST_TIMEOUT_HOURS = 48;
+const CANCELLATION_APPROVAL_TIMEOUT_HOURS = 24;
+const CANCELLATION_REQUEST_TIMEOUT_MS =
+  CANCELLATION_REQUEST_TIMEOUT_HOURS * 60 * 60 * 1000;
+const CANCELLATION_APPROVAL_TIMEOUT_MS =
+  CANCELLATION_APPROVAL_TIMEOUT_HOURS * 60 * 60 * 1000;
 
 const MAX_CANCELLATION_REASON_LENGTH = 500;
 const MAX_REVIEW_NOTE_LENGTH = 500;
@@ -167,7 +202,7 @@ function isAllowedBookingTime(value: string): boolean {
   );
 }
 
-function isValidBookingDate(value: string): boolean {
+function isValidCalendarBookingDate(value: string): boolean {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
   }
@@ -175,15 +210,15 @@ function isValidBookingDate(value: string): boolean {
   const [year, month, day] = value.split("-").map(Number);
   const parsedDate = new Date(Date.UTC(year, month - 1, day));
 
-  if (
-    parsedDate.getUTCFullYear() !== year ||
-    parsedDate.getUTCMonth() !== month - 1 ||
-    parsedDate.getUTCDate() !== day
-  ) {
-    return false;
-  }
+  return (
+    parsedDate.getUTCFullYear() === year &&
+    parsedDate.getUTCMonth() === month - 1 &&
+    parsedDate.getUTCDate() === day
+  );
+}
 
-  return value >= getDhakaDateTime().date;
+function isValidBookingDate(value: string): boolean {
+  return isValidCalendarBookingDate(value) && value >= getDhakaDateTime().date;
 }
 
 function isFutureBookingSlot(
@@ -240,6 +275,14 @@ function hasAvailableStock(stock: number): boolean {
   return Number.isFinite(stock) && Number.isInteger(stock) && stock > 0;
 }
 
+function isValidBangladeshPhone(value: string): boolean {
+  return /^01[3-9]\d{8}$/.test(value.trim());
+}
+
+/* -------------------------------------------------------------------------- */
+/* Authentication helpers                                                     */
+/* -------------------------------------------------------------------------- */
+
 function getAuthenticatedCustomerId(): string | null {
   const auth = useCustomerAuthStore.getState();
   const customer = auth.currentCustomer;
@@ -275,6 +318,24 @@ function getAuthenticatedCustomer() {
 
 function isAuthenticatedCustomer(actor: BookingActor): boolean {
   return actor.role === "customer" && getAuthenticatedCustomerId() === actor.id;
+}
+
+function getAuthenticatedAdmin() {
+  const auth = useAdminAuthStore.getState();
+
+  if (!auth.isAuthenticated || !auth.currentAdmin) {
+    return null;
+  }
+
+  return auth.currentAdmin;
+}
+
+function isAuthenticatedAdmin(actor: BookingActor): boolean {
+  if (actor.role !== "admin") return false;
+
+  const admin = getAuthenticatedAdmin();
+
+  return Boolean(admin && admin.id === actor.id);
 }
 
 /**
@@ -399,8 +460,18 @@ function getTrustedActorName(actor: BookingActor): string | null {
     return dealer.businessName;
   }
 
-  return actor.name.trim();
+  if (actor.role === "admin") {
+    const admin = getAuthenticatedAdmin();
+
+    return admin?.id === actor.id ? admin.name : null;
+  }
+
+  return null;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Inventory validation                                                       */
+/* -------------------------------------------------------------------------- */
 
 function isRegisteredDealerApproved(dealerId: string | undefined): boolean {
   if (!dealerId) return false;
@@ -454,7 +525,11 @@ function hasAvailableNewCarInventory(booking: CarBooking): boolean {
       registeredCar.slug !== booking.carSlug ||
       registeredCar.dealerId !== booking.dealerId ||
       (registeredCar.listingStatus ?? "active") !== "active" ||
-      !hasAvailableStock(registeredCar.stock)
+      !hasAvailableStock(registeredCar.stock) ||
+      registeredCar.title !== booking.carTitle ||
+      registeredCar.variant !== booking.variant ||
+      registeredCar.price !== booking.price ||
+      registeredCar.dealerName !== booking.dealerName
     ) {
       return false;
     }
@@ -473,7 +548,11 @@ function hasAvailableNewCarInventory(booking: CarBooking): boolean {
     demoCar &&
     (demoCar.listingStatus ?? "active") === "active" &&
     hasAvailableStock(demoCar.stock) &&
-    demoCar.dealerVerified === true,
+    demoCar.dealerVerified === true &&
+    demoCar.title === booking.carTitle &&
+    demoCar.variant === booking.variant &&
+    demoCar.price === booking.price &&
+    demoCar.dealerName === booking.dealerName,
   );
 }
 
@@ -513,7 +592,10 @@ function hasAvailableUsedCarInventory(booking: CarBooking): boolean {
     car.status !== "available" ||
     car.sellerId !== booking.sellerId ||
     car.sellerName !== booking.sellerName ||
-    car.sellerType !== booking.sellerType
+    car.sellerType !== booking.sellerType ||
+    car.title !== booking.carTitle ||
+    car.variant !== booking.variant ||
+    car.price !== booking.price
   ) {
     return false;
   }
@@ -554,6 +636,10 @@ function getBookingSellerId(booking: CarBooking): string {
     : booking.dealerId || booking.sellerId || "";
 }
 
+/* -------------------------------------------------------------------------- */
+/* Booking slot validation                                                    */
+/* -------------------------------------------------------------------------- */
+
 function hasBookingConflict(
   bookings: CarBooking[],
   newBooking: CarBooking,
@@ -573,6 +659,7 @@ function hasBookingConflict(
 
   return bookings.some((existing) => {
     if (existing.id === newBooking.id) return false;
+
     if (getBookingSellerId(existing) !== sellerId) return false;
 
     if (
@@ -596,6 +683,10 @@ function hasBookingConflict(
     return true;
   });
 }
+
+/* -------------------------------------------------------------------------- */
+/* Persisted data validation                                                  */
+/* -------------------------------------------------------------------------- */
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -645,7 +736,8 @@ function isValidCancellationRequest(value: unknown): boolean {
 
   if (
     request.reviewedByName !== undefined &&
-    typeof request.reviewedByName !== "string"
+    (typeof request.reviewedByName !== "string" ||
+      !request.reviewedByName.trim())
   ) {
     return false;
   }
@@ -658,9 +750,46 @@ function isValidCancellationRequest(value: unknown): boolean {
     return false;
   }
 
+  if (request.status === "pending") {
+    if (
+      request.reviewedAt !== undefined ||
+      request.reviewedById !== undefined ||
+      request.reviewedByName !== undefined ||
+      request.reviewNote !== undefined ||
+      request.finalCancelledAt !== undefined
+    ) {
+      return false;
+    }
+  }
+
+  if (request.status === "approved") {
+    if (
+      !isValidDate(request.reviewedAt) ||
+      typeof request.reviewedById !== "string" ||
+      !request.reviewedById.trim() ||
+      typeof request.reviewedByName !== "string" ||
+      !request.reviewedByName.trim()
+    ) {
+      return false;
+    }
+  }
+
+  if (request.status === "rejected") {
+    if (
+      !isValidDate(request.reviewedAt) ||
+      typeof request.reviewedById !== "string" ||
+      !request.reviewedById.trim() ||
+      typeof request.reviewedByName !== "string" ||
+      !request.reviewedByName.trim() ||
+      request.finalCancelledAt !== undefined
+    ) {
+      return false;
+    }
+  }
+
   if (
     request.finalCancelledAt !== undefined &&
-    !isValidDate(request.finalCancelledAt)
+    (request.status !== "approved" || !isValidDate(request.finalCancelledAt))
   ) {
     return false;
   }
@@ -704,6 +833,14 @@ function isValidPersistedBooking(value: unknown): value is CarBooking {
     return false;
   }
 
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(booking.email.trim())) {
+    return false;
+  }
+
+  if (!isValidBangladeshPhone(booking.phone)) {
+    return false;
+  }
+
   if (
     !VALID_BOOKING_STATUSES.includes(
       booking.status as (typeof VALID_BOOKING_STATUSES)[number],
@@ -720,13 +857,32 @@ function isValidPersistedBooking(value: unknown): value is CarBooking {
     return false;
   }
 
-  if (booking.expiresAt !== undefined && !isValidDate(booking.expiresAt)) {
+  if (booking.expiresAt !== undefined) {
+    if (
+      !isValidDate(booking.expiresAt) ||
+      Date.parse(booking.expiresAt) < Date.parse(booking.createdAt)
+    ) {
+      return false;
+    }
+  }
+
+  if (
+    booking.message !== undefined &&
+    (typeof booking.message !== "string" || booking.message.length > 3000)
+  ) {
     return false;
   }
 
   if (
-    booking.cancellationRequest !== undefined &&
-    !isValidCancellationRequest(booking.cancellationRequest)
+    booking.customerId !== undefined &&
+    (typeof booking.customerId !== "string" || !booking.customerId.trim())
+  ) {
+    return false;
+  }
+
+  if (
+    booking.bookedByName !== undefined &&
+    (typeof booking.bookedByName !== "string" || !booking.bookedByName.trim())
   ) {
     return false;
   }
@@ -745,6 +901,102 @@ function isValidPersistedBooking(value: unknown): value is CarBooking {
     return false;
   }
 
+  if (
+    (booking.bookedById === undefined) !==
+    (booking.bookedByRole === undefined)
+  ) {
+    return false;
+  }
+
+  if (
+    booking.bookedById !== undefined &&
+    (booking.bookedByRole !== "customer" ||
+      booking.customerId !== booking.bookedById)
+  ) {
+    return false;
+  }
+
+  if (booking.customerId === undefined && booking.bookedByRole === "customer") {
+    return false;
+  }
+
+  if (
+    booking.sellerId !== undefined &&
+    (typeof booking.sellerId !== "string" || !booking.sellerId.trim())
+  ) {
+    return false;
+  }
+
+  if (
+    booking.sellerName !== undefined &&
+    (typeof booking.sellerName !== "string" || !booking.sellerName.trim())
+  ) {
+    return false;
+  }
+
+  if (
+    booking.sellerType !== undefined &&
+    !["individual", "dealer"].includes(booking.sellerType)
+  ) {
+    return false;
+  }
+
+  if (
+    booking.carType === "used" &&
+    (!booking.sellerId?.trim() ||
+      !booking.sellerName?.trim() ||
+      !booking.sellerType ||
+      booking.dealerId !== booking.sellerId ||
+      booking.dealerName !== booking.sellerName)
+  ) {
+    return false;
+  }
+
+  if (
+    booking.carType === "new" &&
+    (booking.sellerId !== undefined ||
+      booking.sellerName !== undefined ||
+      booking.sellerType !== undefined)
+  ) {
+    return false;
+  }
+
+  if (
+    !isValidCalendarBookingDate(booking.preferredDate) ||
+    !isAllowedBookingTime(booking.preferredTime)
+  ) {
+    return false;
+  }
+
+  if (
+    booking.cancellationRequest !== undefined &&
+    !isValidCancellationRequest(booking.cancellationRequest)
+  ) {
+    return false;
+  }
+
+  if (
+    booking.status === "cancellation-requested" &&
+    booking.cancellationRequest?.status !== "pending"
+  ) {
+    return false;
+  }
+
+  if (
+    booking.status === "cancellation-approved" &&
+    booking.cancellationRequest?.status !== "approved"
+  ) {
+    return false;
+  }
+
+  if (
+    booking.status === "cancelled" &&
+    booking.cancellationRequest?.status === "approved" &&
+    !booking.cancellationRequest.finalCancelledAt
+  ) {
+    return false;
+  }
+
   return true;
 }
 
@@ -758,13 +1010,14 @@ function normalizePersistedBookings(value: unknown): CarBooking[] {
   for (const item of value) {
     if (!isValidPersistedBooking(item)) continue;
 
+    const normalizedId = item.id.trim();
     const normalizedReference = item.reference.trim().toLowerCase();
 
-    if (ids.has(item.id) || references.has(normalizedReference)) {
+    if (ids.has(normalizedId) || references.has(normalizedReference)) {
       continue;
     }
 
-    ids.add(item.id);
+    ids.add(normalizedId);
     references.add(normalizedReference);
     result.push(item);
   }
@@ -772,31 +1025,48 @@ function normalizePersistedBookings(value: unknown): CarBooking[] {
   return result;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Booking store                                                              */
+/* -------------------------------------------------------------------------- */
+
 export const useBookingStore = create<BookingState>()(
   persist(
     (set, get) => ({
       bookings: [],
 
       addBooking: (booking) => {
-        if (!booking || typeof booking !== "object") return false;
+        return get().addBookingWithResult(booking).success;
+      },
 
-        const customerId = getAuthenticatedCustomerId();
+      addBookingWithResult: (booking) => {
+        if (!booking || typeof booking !== "object") {
+          return { success: false, reason: "invalid-booking" };
+        }
 
-        if (!customerId) return false;
+        const authenticatedCustomer = getAuthenticatedCustomer();
+        const customerId = authenticatedCustomer?.id ?? null;
+
+        if (!customerId || !authenticatedCustomer) {
+          return { success: false, reason: "authentication-failed" };
+        }
 
         if (
           booking.bookedByRole !== "customer" ||
           booking.customerId !== customerId ||
-          booking.bookedById !== customerId ||
-          !booking.id?.trim() ||
-          !booking.reference?.trim()
+          booking.bookedById !== customerId
         ) {
-          return false;
+          return { success: false, reason: "authentication-failed" };
+        }
+
+        if (!booking.id?.trim() || !booking.reference?.trim()) {
+          return { success: false, reason: "invalid-booking" };
         }
 
         const carType = booking.carType ?? "new";
 
-        if (carType !== "new" && carType !== "used") return false;
+        if (carType !== "new" && carType !== "used") {
+          return { success: false, reason: "invalid-booking" };
+        }
 
         if (
           !booking.carId?.trim() ||
@@ -804,36 +1074,45 @@ export const useBookingStore = create<BookingState>()(
           !booking.dealerId?.trim() ||
           !booking.dealerName?.trim() ||
           !booking.customerName?.trim() ||
-          !booking.phone?.trim() ||
-          !booking.email?.trim()
+          booking.customerName.trim().length > 100 ||
+          !isValidBangladeshPhone(booking.phone) ||
+          !booking.email?.trim() ||
+          booking.email.trim().length > 254 ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(booking.email.trim()) ||
+          (booking.message !== undefined && booking.message.length > 3000)
         ) {
-          return false;
+          return { success: false, reason: "invalid-booking" };
         }
 
         if (
           booking.status !== "pending" ||
           !isFutureBookingSlot(booking.preferredDate, booking.preferredTime)
         ) {
-          return false;
+          return { success: false, reason: "invalid-booking" };
         }
 
-        if (!isValidDate(booking.createdAt)) return false;
+        if (!isValidDate(booking.createdAt)) {
+          return { success: false, reason: "invalid-booking" };
+        }
 
         const createdAt = Date.parse(booking.createdAt);
 
         if (createdAt > Date.now() + MAX_FUTURE_CLOCK_SKEW_MS) {
-          return false;
+          return { success: false, reason: "invalid-booking" };
         }
 
         const expiresAt = new Date(createdAt + BOOKING_EXPIRY_MS).toISOString();
 
-        if (Date.now() >= Date.parse(expiresAt)) return false;
+        if (Date.now() >= Date.parse(expiresAt)) {
+          return { success: false, reason: "booking-expired" };
+        }
 
         const normalizedBooking: CarBooking = {
           ...booking,
           carType,
           customerId,
           bookedById: customerId,
+          bookedByName: authenticatedCustomer.fullName,
           bookedByRole: "customer",
           expiresAt,
         };
@@ -846,45 +1125,75 @@ export const useBookingStore = create<BookingState>()(
             booking.dealerId !== booking.sellerId ||
             booking.dealerName !== booking.sellerName
           ) {
-            return false;
+            return { success: false, reason: "invalid-booking" };
           }
+        } else if (
+          booking.sellerId !== undefined ||
+          booking.sellerName !== undefined ||
+          booking.sellerType !== undefined
+        ) {
+          return { success: false, reason: "invalid-booking" };
         }
 
-        if (!hasAvailableInventory(normalizedBooking)) return false;
+        if (!hasAvailableInventory(normalizedBooking)) {
+          return { success: false, reason: "inventory-unavailable" };
+        }
 
-        let success = false;
+        // Release expired booking/cancellation holds before checking slot conflicts.
+        get().expireBookings();
+
+        let result: AddBookingResult = {
+          success: false,
+          reason: "invalid-booking",
+        };
 
         set((state) => {
+          const normalizedId = normalizedBooking.id.trim();
           const normalizedReference = normalizedBooking.reference
             .trim()
             .toLowerCase();
 
-          const duplicate = state.bookings.some(
-            (item) =>
-              item.id === normalizedBooking.id ||
-              item.reference.trim().toLowerCase() === normalizedReference,
+          const duplicateId = state.bookings.some(
+            (item) => item.id.trim() === normalizedId,
           );
 
-          if (
-            duplicate ||
-            hasBookingConflict(state.bookings, normalizedBooking)
-          ) {
+          if (duplicateId) {
+            result = { success: false, reason: "duplicate-id" };
             return state;
           }
 
-          success = true;
+          const duplicateReference = state.bookings.some(
+            (item) =>
+              item.reference.trim().toLowerCase() === normalizedReference,
+          );
+
+          if (duplicateReference) {
+            result = { success: false, reason: "duplicate-reference" };
+            return state;
+          }
+
+          if (hasBookingConflict(state.bookings, normalizedBooking)) {
+            result = { success: false, reason: "slot-conflict" };
+            return state;
+          }
+
+          result = {
+            success: true,
+            booking: normalizedBooking,
+          };
 
           return {
             bookings: [normalizedBooking, ...state.bookings],
           };
         });
 
-        return success;
+        return result;
       },
 
       expireBookings: () => {
         set((state) => {
           let changed = false;
+          const now = Date.now();
 
           const bookings = state.bookings.map((booking) => {
             if (
@@ -892,11 +1201,56 @@ export const useBookingStore = create<BookingState>()(
               isExpired(booking)
             ) {
               changed = true;
+              return { ...booking, status: "expired" as const };
+            }
 
-              return {
-                ...booking,
-                status: "expired" as const,
-              };
+            if (booking.status === "cancellation-requested") {
+              const request = booking.cancellationRequest;
+              const requestedAt = request?.requestedAt
+                ? Date.parse(request.requestedAt)
+                : Number.NaN;
+
+              if (
+                request?.status === "pending" &&
+                Number.isFinite(requestedAt) &&
+                now - requestedAt >= CANCELLATION_REQUEST_TIMEOUT_MS
+              ) {
+                changed = true;
+
+                return {
+                  ...booking,
+                  status: isExpired(booking)
+                    ? ("expired" as const)
+                    : (request.previousBookingStatus ?? "pending"),
+                  // The single-request schema cannot retain a timed-out request
+                  // without falsely attributing an admin review to it.
+                  cancellationRequest: undefined,
+                };
+              }
+            }
+
+            if (booking.status === "cancellation-approved") {
+              const request = booking.cancellationRequest;
+              const reviewedAt = request?.reviewedAt
+                ? Date.parse(request.reviewedAt)
+                : Number.NaN;
+
+              if (
+                request?.status === "approved" &&
+                Number.isFinite(reviewedAt) &&
+                now - reviewedAt >= CANCELLATION_APPROVAL_TIMEOUT_MS
+              ) {
+                changed = true;
+
+                return {
+                  ...booking,
+                  status: "cancelled" as const,
+                  cancellationRequest: {
+                    ...request,
+                    finalCancelledAt: new Date(now).toISOString(),
+                  },
+                };
+              }
             }
 
             return booking;
@@ -907,7 +1261,7 @@ export const useBookingStore = create<BookingState>()(
       },
 
       approveBooking: (bookingId, admin) => {
-        if (!isValidActor(admin) || admin.role !== "admin") {
+        if (!isValidActor(admin) || !isAuthenticatedAdmin(admin)) {
           return false;
         }
 
@@ -935,7 +1289,7 @@ export const useBookingStore = create<BookingState>()(
       },
 
       adminCancelBooking: (bookingId, admin) => {
-        if (!isValidActor(admin) || admin.role !== "admin") {
+        if (!isValidActor(admin) || !isAuthenticatedAdmin(admin)) {
           return false;
         }
 
@@ -943,7 +1297,10 @@ export const useBookingStore = create<BookingState>()(
 
         set((state) => ({
           bookings: state.bookings.map((booking) => {
-            if (booking.id !== bookingId || booking.status !== "pending") {
+            if (
+              booking.id !== bookingId ||
+              !ACTIVE_BOOKING_STATUSES.includes(booking.status)
+            ) {
               return booking;
             }
 
@@ -953,7 +1310,11 @@ export const useBookingStore = create<BookingState>()(
 
             success = true;
 
-            return { ...booking, status: "cancelled" };
+            return {
+              ...booking,
+              status: "cancelled",
+              cancellationRequest: undefined,
+            };
           }),
         }));
 
@@ -961,7 +1322,7 @@ export const useBookingStore = create<BookingState>()(
       },
 
       adminReactivateBooking: (bookingId, admin) => {
-        if (!isValidActor(admin) || admin.role !== "admin") {
+        if (!isValidActor(admin) || !isAuthenticatedAdmin(admin)) {
           return false;
         }
 
@@ -986,6 +1347,10 @@ export const useBookingStore = create<BookingState>()(
             };
 
             if (
+              !isFutureBookingSlot(
+                reactivated.preferredDate,
+                reactivated.preferredTime,
+              ) ||
               !hasAvailableInventory(reactivated) ||
               hasBookingConflict(state.bookings, reactivated)
             ) {
@@ -1074,13 +1439,17 @@ export const useBookingStore = create<BookingState>()(
       ) => {
         if (
           !isValidActor(admin) ||
-          admin.role !== "admin" ||
+          !isAuthenticatedAdmin(admin) ||
           !["approved", "rejected"].includes(decision) ||
           typeof reviewNote !== "string" ||
           reviewNote.trim().length > MAX_REVIEW_NOTE_LENGTH
         ) {
           return false;
         }
+
+        const trustedAdminName = getTrustedActorName(admin);
+
+        if (!trustedAdminName) return false;
 
         let success = false;
 
@@ -1111,7 +1480,7 @@ export const useBookingStore = create<BookingState>()(
                   status: "approved",
                   reviewedAt,
                   reviewedById: admin.id,
-                  reviewedByName: admin.name.trim(),
+                  reviewedByName: trustedAdminName,
                   reviewNote: reviewNote.trim(),
                 },
               };
@@ -1131,7 +1500,7 @@ export const useBookingStore = create<BookingState>()(
                 status: "rejected",
                 reviewedAt,
                 reviewedById: admin.id,
-                reviewedByName: admin.name.trim(),
+                reviewedByName: trustedAdminName,
                 reviewNote: reviewNote.trim(),
               },
             };
@@ -1149,6 +1518,8 @@ export const useBookingStore = create<BookingState>()(
         if (!isValidActor(actor) || actor.role === "admin") {
           return false;
         }
+
+        get().expireBookings();
 
         let success = false;
 
@@ -1187,6 +1558,10 @@ export const useBookingStore = create<BookingState>()(
         return success;
       },
 
+      /* -------------------------------------------------------------------- */
+      /* Booking lookup                                                        */
+      /* -------------------------------------------------------------------- */
+
       getBookingByReference: (reference) => {
         const customerId = getAuthenticatedCustomerId();
 
@@ -1194,9 +1569,11 @@ export const useBookingStore = create<BookingState>()(
 
         get().expireBookings();
 
+        const normalizedReference = reference.trim().toLowerCase();
+
         return get().bookings.find(
           (booking) =>
-            booking.reference === reference &&
+            booking.reference.trim().toLowerCase() === normalizedReference &&
             booking.customerId === customerId &&
             wasBookedBy(booking, {
               id: customerId,
@@ -1269,7 +1646,11 @@ export const useBookingStore = create<BookingState>()(
           if (!dealer || dealer.id !== accountId) return [];
 
           if (role !== getExpectedDealerRole(dealer)) return [];
-        } else if (role !== "admin") {
+        } else if (role === "admin") {
+          const admin = getAuthenticatedAdmin();
+
+          if (!admin || admin.id !== accountId) return [];
+        } else {
           return [];
         }
 
@@ -1283,13 +1664,24 @@ export const useBookingStore = create<BookingState>()(
             return true;
           }
 
-          return (
+          if (
             role === "customer" &&
             !booking.bookedById &&
             (booking.bookedByRole === undefined ||
               booking.bookedByRole === "customer") &&
             booking.customerId === accountId
-          );
+          ) {
+            return true;
+          }
+
+          if (role === "dealer" || role === "showroom") {
+            return (
+              booking.dealerId === accountId || booking.sellerId === accountId
+            );
+          }
+
+          // Admin can view all bookings after session validation.
+          return role === "admin";
         });
       },
     }),

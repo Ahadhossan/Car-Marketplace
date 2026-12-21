@@ -78,6 +78,12 @@ export interface NewCar {
   interiorColor: string;
 
   stock: number;
+
+  // Whether the dealer accepts price offers.
+  // Optional for backward compatibility with existing persisted records
+  // and demo data; only an explicit true enables offers.
+  negotiable?: boolean;
+
   warranty: string;
   description: string;
   features: string[];

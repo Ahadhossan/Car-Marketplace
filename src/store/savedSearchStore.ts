@@ -5,12 +5,14 @@ import type {
   CreateSavedSearchData,
   NewCarSearchFilters,
   NewMotorcycleSearchFilters,
+  NewBicycleSearchFilters,
   SavedSearch,
   SavedSearchFilters,
   SavedSearchMarketplace,
   UpdateSavedSearchData,
   UsedCarSearchFilters,
   UsedMotorcycleSearchFilters,
+  UsedBicycleSearchFilters,
 } from "../types/savedSearch";
 
 interface SavedSearchState {
@@ -33,6 +35,10 @@ interface SavedSearchState {
 
   clearCustomerSavedSearches: (customerId: string) => void;
 }
+
+// --------------------------------------------------
+// Filter keys
+// --------------------------------------------------
 
 const NEW_CAR_FILTER_KEYS: (keyof NewCarSearchFilters)[] = [
   "search",
@@ -103,6 +109,53 @@ const USED_MOTORCYCLE_FILTER_KEYS: (keyof UsedMotorcycleSearchFilters)[] = [
   "availability",
 ];
 
+const NEW_BICYCLE_FILTER_KEYS: (keyof NewBicycleSearchFilters)[] = [
+  "search",
+  "brand",
+  "model",
+  "bicycleType",
+  "frameMaterial",
+  "brakeType",
+  "suspension",
+  "wheelSize",
+  "minGearCount",
+  "maxGearCount",
+  "isElectric",
+  "district",
+  "city",
+  "area",
+  "minPrice",
+  "maxPrice",
+  "sort",
+  "availability",
+];
+
+const USED_BICYCLE_FILTER_KEYS: (keyof UsedBicycleSearchFilters)[] = [
+  "search",
+  "brand",
+  "model",
+  "bicycleType",
+  "frameMaterial",
+  "brakeType",
+  "suspension",
+  "wheelSize",
+  "minGearCount",
+  "maxGearCount",
+  "isElectric",
+  "condition",
+  "district",
+  "city",
+  "area",
+  "minPrice",
+  "maxPrice",
+  "sort",
+  "availability",
+];
+
+// --------------------------------------------------
+// Validation helpers
+// --------------------------------------------------
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -112,7 +165,9 @@ function isValidMarketplace(value: unknown): value is SavedSearchMarketplace {
     value === "new" ||
     value === "used" ||
     value === "new-motorcycle" ||
-    value === "used-motorcycle"
+    value === "used-motorcycle" ||
+    value === "new-bicycle" ||
+    value === "used-bicycle"
   );
 }
 
@@ -133,6 +188,10 @@ function createId(existingIds: Set<string>): string {
 
   return id;
 }
+
+// --------------------------------------------------
+// Filter normalization
+// --------------------------------------------------
 
 function normalizeFilters(
   marketplace: SavedSearchMarketplace,
@@ -159,6 +218,14 @@ function normalizeFilters(
 
     case "used-motorcycle":
       keys = USED_MOTORCYCLE_FILTER_KEYS;
+      break;
+
+    case "new-bicycle":
+      keys = NEW_BICYCLE_FILTER_KEYS;
+      break;
+
+    case "used-bicycle":
+      keys = USED_BICYCLE_FILTER_KEYS;
       break;
 
     default:
@@ -188,8 +255,14 @@ function areSameFilters(
   return JSON.stringify(first) === JSON.stringify(second);
 }
 
+// --------------------------------------------------
+// Persisted data normalization
+// --------------------------------------------------
+
 function normalizePersistedSearches(value: unknown): SavedSearch[] {
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value)) {
+    return [];
+  }
 
   const normalizedSearches: SavedSearch[] = [];
   const existingIds = new Set<string>();
@@ -220,7 +293,9 @@ function normalizePersistedSearches(value: unknown): SavedSearch[] {
       item.filters as SavedSearchFilters,
     );
 
-    if (!filters) continue;
+    if (!filters) {
+      continue;
+    }
 
     const now = new Date().toISOString();
 
@@ -244,10 +319,18 @@ function normalizePersistedSearches(value: unknown): SavedSearch[] {
   return normalizedSearches;
 }
 
+// --------------------------------------------------
+// Store
+// --------------------------------------------------
+
 export const useSavedSearchStore = create<SavedSearchState>()(
   persist(
     (set, get) => ({
       savedSearches: [],
+
+      // ----------------------------------------------
+      // Add saved search
+      // ----------------------------------------------
 
       addSavedSearch: (customerId, data) => {
         if (typeof customerId !== "string" || !isRecord(data)) {
@@ -277,7 +360,9 @@ export const useSavedSearchStore = create<SavedSearchState>()(
           data.filters as SavedSearchFilters,
         );
 
-        if (!filters) return null;
+        if (!filters) {
+          return null;
+        }
 
         const existing = get().savedSearches.find(
           (item) =>
@@ -286,7 +371,9 @@ export const useSavedSearchStore = create<SavedSearchState>()(
             areSameFilters(item.filters, filters),
         );
 
-        if (existing) return existing;
+        if (existing) {
+          return existing;
+        }
 
         const now = new Date().toISOString();
 
@@ -308,6 +395,10 @@ export const useSavedSearchStore = create<SavedSearchState>()(
 
         return newSearch;
       },
+
+      // ----------------------------------------------
+      // Update saved search
+      // ----------------------------------------------
 
       updateSavedSearch: (customerId, savedSearchId, data) => {
         if (
@@ -331,12 +422,16 @@ export const useSavedSearchStore = create<SavedSearchState>()(
             item.customerId === normalizedCustomerId,
         );
 
-        if (!existing) return false;
+        if (!existing) {
+          return false;
+        }
 
         let nextName = existing.name;
 
         if (data.name !== undefined) {
-          if (typeof data.name !== "string") return false;
+          if (typeof data.name !== "string") {
+            return false;
+          }
 
           nextName = data.name.trim();
 
@@ -353,7 +448,9 @@ export const useSavedSearchStore = create<SavedSearchState>()(
               )
             : existing.filters;
 
-        if (!nextFilters) return false;
+        if (!nextFilters) {
+          return false;
+        }
 
         const duplicate = get().savedSearches.some(
           (item) =>
@@ -363,7 +460,9 @@ export const useSavedSearchStore = create<SavedSearchState>()(
             areSameFilters(item.filters, nextFilters),
         );
 
-        if (duplicate) return false;
+        if (duplicate) {
+          return false;
+        }
 
         set((state) => ({
           savedSearches: state.savedSearches.map((item) =>
@@ -381,6 +480,10 @@ export const useSavedSearchStore = create<SavedSearchState>()(
 
         return true;
       },
+
+      // ----------------------------------------------
+      // Remove saved search
+      // ----------------------------------------------
 
       removeSavedSearch: (customerId, savedSearchId) => {
         if (
@@ -403,7 +506,9 @@ export const useSavedSearchStore = create<SavedSearchState>()(
             item.customerId === normalizedCustomerId,
         );
 
-        if (!existing) return false;
+        if (!existing) {
+          return false;
+        }
 
         set((state) => ({
           savedSearches: state.savedSearches.filter(
@@ -417,6 +522,10 @@ export const useSavedSearchStore = create<SavedSearchState>()(
 
         return true;
       },
+
+      // ----------------------------------------------
+      // Get customer saved searches
+      // ----------------------------------------------
 
       getCustomerSavedSearches: (customerId) => {
         if (typeof customerId !== "string" || !customerId.trim()) {
@@ -435,12 +544,20 @@ export const useSavedSearchStore = create<SavedSearchState>()(
           );
       },
 
+      // ----------------------------------------------
+      // Clear customer saved searches
+      // ----------------------------------------------
+
       clearCustomerSavedSearches: (customerId) => {
-        if (typeof customerId !== "string") return;
+        if (typeof customerId !== "string") {
+          return;
+        }
 
         const normalizedCustomerId = customerId.trim();
 
-        if (!normalizedCustomerId) return;
+        if (!normalizedCustomerId) {
+          return;
+        }
 
         set((state) => ({
           savedSearches: state.savedSearches.filter(

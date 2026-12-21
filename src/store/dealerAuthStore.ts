@@ -152,11 +152,17 @@ type DealerProfileUpdateData = Omit<
 interface DealerAuthState {
   dealers: Dealer[];
   currentDealer: LoggedInDealer | null;
-
   isAuthenticated: () => boolean;
 
-  registerDealer: (data: DealerRegisterData) => DealerActionResponse;
-  loginDealer: (data: DealerLoginData) => DealerActionResponse;
+  registerDealer: (
+    data: DealerRegisterData,
+    category?: DealerRegistrationCategory,
+  ) => DealerActionResponse;
+
+  loginDealer: (
+    data: DealerLoginData,
+    expectedCategory?: DealerRegistrationCategory,
+  ) => DealerActionResponse;
 
   completeDealerRegistration: (
     data: DealerRegistrationData,
@@ -166,12 +172,14 @@ interface DealerAuthState {
 
   approveDealer: (dealerId: string) => DealerActionResponse;
   rejectDealer: (dealerId: string, reason?: string) => DealerActionResponse;
+
   setDealerAccountStatus: (
     dealerId: string,
     status: DealerAccountStatus,
   ) => DealerActionResponse;
 
   suspendDealer: (dealerId: string, reason?: string) => DealerActionResponse;
+
   resetDealerPasswordByAdmin: (
     dealerId: string,
     temporaryPassword: string,
@@ -210,6 +218,7 @@ const normalizeSlug = (value: string): string =>
 
 const createDealerSlug = (businessName: string, dealerId: string): string => {
   const businessSlug = normalizeSlug(businessName) || "dealer";
+
   return `${businessSlug}-${normalizeSlug(dealerId)}`;
 };
 
@@ -229,6 +238,7 @@ const createUniqueDealerId = (dealers: Dealer[]): string => {
 
 const getDealerWithoutPassword = (dealer: Dealer): LoggedInDealer => {
   const { password: _password, ...safeDealer } = dealer;
+
   return safeDealer;
 };
 
@@ -299,8 +309,13 @@ function normalizeWebsiteUrl(value: unknown): string | undefined {
   try {
     const url = new URL(withProtocol);
 
-    if (!["http:", "https:"].includes(url.protocol)) return undefined;
-    if (!url.hostname.includes(".")) return undefined;
+    if (!["http:", "https:"].includes(url.protocol)) {
+      return undefined;
+    }
+
+    if (!url.hostname.includes(".")) {
+      return undefined;
+    }
 
     return url.toString().replace(/\/$/, "");
   } catch {
@@ -338,7 +353,10 @@ export function normalizeContactPrivacy(
   value: unknown,
 ): ContactPrivacySettings {
   if (!isPlainObject(value)) {
-    return { showPhone: false, showWhatsApp: false };
+    return {
+      showPhone: false,
+      showWhatsApp: false,
+    };
   }
 
   return {
@@ -409,6 +427,7 @@ function normalizeDealer(value: unknown): Dealer | null {
     ...dealer,
 
     id,
+
     slug:
       normalizeSlug(typeof dealer.slug === "string" ? dealer.slug : "") ||
       createDealerSlug(businessName, id),
@@ -458,8 +477,11 @@ function normalizeDealer(value: unknown): Dealer | null {
         : undefined,
 
     rejectionReason: normalizeOptionalString(dealer.rejectionReason, 500),
+
     licenseNumber: normalizeOptionalString(dealer.licenseNumber, 100),
+
     contactPerson: normalizeOptionalString(dealer.contactPerson, 100),
+
     description: normalizeOptionalString(dealer.description, 3000),
 
     specialties: normalizeStringArray(dealer.specialties),
@@ -624,13 +646,18 @@ function resolveCurrentDealer(
 
   const dealer = dealers.find((item) => item.id === currentDealer.id);
 
-  if (!dealer || !isDealerAllowedToLogin(dealer)) return null;
+  if (!dealer || !isDealerAllowedToLogin(dealer)) {
+    return null;
+  }
 
   return getDealerWithoutPassword(dealer);
 }
 
 function actionError(message: string): DealerActionResponse {
-  return { success: false, message };
+  return {
+    success: false,
+    message,
+  };
 }
 
 // --------------------------------------------------
@@ -643,7 +670,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
       dealers: [],
       currentDealer: null,
 
-      // READ ONLY AUTHENTICATION CHECK
+      // ----------------------------------------------
+      // AUTHENTICATION CHECK
+      // ----------------------------------------------
+
       isAuthenticated: () => {
         const state = get();
 
@@ -656,10 +686,17 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         return Boolean(dealer && isDealerAllowedToLogin(dealer));
       },
 
-      // REGISTER DEALER ACCOUNT
-      registerDealer: (data) => {
+      // ----------------------------------------------
+      // REGISTER DEALER / SHOWROOM ACCOUNT
+      // ----------------------------------------------
+
+      registerDealer: (data, category = "authorized-dealer") => {
         if (!isPlainObject(data)) {
           return actionError("Invalid registration information.");
+        }
+
+        if (!isValidRegistrationCategory(category)) {
+          return actionError("Invalid business category.");
         }
 
         const businessName =
@@ -711,19 +748,26 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         const newDealer: Dealer = {
           id,
           slug: createDealerSlug(businessName, id),
+
           businessName,
           email,
           phone,
           password: data.password,
           address,
+
           createdAt: new Date().toISOString(),
+
+          // Account category is assigned at account creation.
+          registrationCategory: category,
 
           accountStatus: "active",
           mustChangePassword: false,
           passwordResetAt: null,
           passwordChangedAt: null,
 
-          contactPrivacy: { ...DEFAULT_CONTACT_PRIVACY },
+          contactPrivacy: {
+            ...DEFAULT_CONTACT_PRIVACY,
+          },
         };
 
         set((state) => ({
@@ -732,12 +776,18 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         return {
           success: true,
-          message: "Dealer account created successfully.",
+          message:
+            category === "authorized-dealer"
+              ? "Authorized Dealer account created successfully."
+              : "Registered Showroom account created successfully.",
         };
       },
 
-      // DEALER LOGIN
-      loginDealer: (data) => {
+      // ----------------------------------------------
+      // CATEGORY-SPECIFIC LOGIN
+      // ----------------------------------------------
+
+      loginDealer: (data, expectedCategory) => {
         if (
           !isPlainObject(data) ||
           typeof data.email !== "string" ||
@@ -749,6 +799,13 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           return actionError("Please enter your email and password.");
         }
 
+        if (
+          expectedCategory !== undefined &&
+          !isValidRegistrationCategory(expectedCategory)
+        ) {
+          return actionError("Invalid account category.");
+        }
+
         const email = normalizeEmail(data.email);
 
         const dealer = get().dealers.find(
@@ -758,18 +815,31 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         );
 
         if (!dealer) {
-          return actionError("Invalid dealer email or password.");
+          return actionError("Invalid email or password.");
+        }
+
+        // Strict category verification.
+        // An account without a category cannot use either portal.
+        if (
+          expectedCategory &&
+          dealer.registrationCategory !== expectedCategory
+        ) {
+          return actionError(
+            expectedCategory === "authorized-dealer"
+              ? "This account is not registered as an Authorized Dealer."
+              : "This account is not registered as a Registered Showroom.",
+          );
         }
 
         if ((dealer.accountStatus ?? "active") !== "active") {
           return actionError(
-            "Your dealer account is inactive. Please contact AutoNest administration.",
+            "Your account is inactive. Please contact AutoNest administration.",
           );
         }
 
         if (dealer.registrationStatus === "suspended") {
           return actionError(
-            "Your dealer account is suspended. Please contact AutoNest administration.",
+            "Your account is suspended. Please contact AutoNest administration.",
           );
         }
 
@@ -781,11 +851,14 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           success: true,
           message: dealer.mustChangePassword
             ? "Login successful. Please change your temporary password."
-            : "Dealer login successful.",
+            : "Login successful.",
         };
       },
 
-      // COMPLETE DEALER REGISTRATION
+      // ----------------------------------------------
+      // COMPLETE DEALER / SHOWROOM REGISTRATION
+      // ----------------------------------------------
+
       completeDealerRegistration: (data) => {
         const currentDealer = get().currentDealer;
 
@@ -815,7 +888,16 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const validationError = validateRegistrationData(data);
 
-        if (validationError) return actionError(validationError);
+        if (validationError) {
+          return actionError(validationError);
+        }
+
+        // Prevent switching between Dealer and Showroom categories.
+        if (existingDealer.registrationCategory !== data.category) {
+          return actionError(
+            "The selected registration category does not match your account type.",
+          );
+        }
 
         const businessName = data.businessName.trim();
         const address = data.address.trim();
@@ -841,15 +923,20 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           email,
 
           district: normalizeOptionalString(data.district, 100),
+
           city: normalizeOptionalString(data.city, 100),
+
           area: normalizeOptionalString(data.area, 100),
 
           businessHours: normalizeBusinessHours(data.businessHours),
 
           website: normalizeWebsiteUrl(data.website),
+
           socialLinks: normalizeSocialLinks(data.socialLinks),
 
-          registrationCategory: data.category,
+          // Keep the original account category.
+          registrationCategory: existingDealer.registrationCategory,
+
           registrationStatus: "pending",
           registrationCompletedAt: new Date().toISOString(),
 
@@ -862,10 +949,13 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           specialties: normalizeStringArray(data.specialties),
 
           logo: normalizeOptionalString(data.logo, 2000),
+
           coverImage: normalizeOptionalString(data.coverImage, 2000),
 
           showroomPhotos: normalizeStringArray(data.showroomPhotos),
+
           businessDocuments: normalizeStringArray(data.businessDocuments),
+
           authorizationDocuments: normalizeStringArray(
             data.authorizationDocuments,
           ),
@@ -879,6 +969,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           dealers: state.dealers.map((dealer) =>
             dealer.id === existingDealer.id ? updatedDealer : dealer,
           ),
+
           currentDealer: getDealerWithoutPassword(updatedDealer),
         }));
 
@@ -888,7 +979,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // UPDATE DEALER PROFILE
+      // ----------------------------------------------
+      // UPDATE DEALER / SHOWROOM PROFILE
+      // ----------------------------------------------
+
       updateDealerProfile: (data) => {
         const currentDealer = get().currentDealer;
 
@@ -1105,6 +1199,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           dealers: state.dealers.map((item) =>
             item.id === dealer.id ? updatedDealer : item,
           ),
+
           currentDealer: getDealerWithoutPassword(updatedDealer),
         }));
 
@@ -1114,11 +1209,16 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // ADMIN: APPROVE DEALER
+      // ----------------------------------------------
+      // ADMIN: APPROVE DEALER / SHOWROOM
+      // ----------------------------------------------
+
       approveDealer: (dealerId) => {
         const dealer = get().dealers.find((item) => item.id === dealerId);
 
-        if (!dealer) return actionError("Dealer application not found.");
+        if (!dealer) {
+          return actionError("Dealer application not found.");
+        }
 
         if (!dealer.registrationCompletedAt || !dealer.registrationCategory) {
           return actionError("Dealer has not completed registration.");
@@ -1147,8 +1247,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const updatedDealer: Dealer = {
           ...dealer,
+
           registrationStatus: "approved",
           rejectionReason: undefined,
+
           contactPrivacy: normalizeContactPrivacy(dealer.contactPrivacy),
         };
 
@@ -1156,6 +1258,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           dealers: state.dealers.map((item) =>
             item.id === dealerId ? updatedDealer : item,
           ),
+
           currentDealer:
             state.currentDealer?.id === dealerId
               ? getDealerWithoutPassword(updatedDealer)
@@ -1168,11 +1271,16 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // ADMIN: REJECT DEALER
+      // ----------------------------------------------
+      // ADMIN: REJECT DEALER / SHOWROOM
+      // ----------------------------------------------
+
       rejectDealer: (dealerId, reason) => {
         const dealer = get().dealers.find((item) => item.id === dealerId);
 
-        if (!dealer) return actionError("Dealer application not found.");
+        if (!dealer) {
+          return actionError("Dealer application not found.");
+        }
 
         if (!dealer.registrationCategory) {
           return actionError("Dealer has not completed registration.");
@@ -1194,11 +1302,14 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const updatedDealer: Dealer = {
           ...dealer,
+
           registrationStatus: "rejected",
+
           rejectionReason:
             typeof reason === "string" && reason.trim()
               ? reason.trim().slice(0, 500)
               : "Please contact AutoNest administration.",
+
           contactPrivacy: normalizeContactPrivacy(dealer.contactPrivacy),
         };
 
@@ -1206,6 +1317,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           dealers: state.dealers.map((item) =>
             item.id === dealerId ? updatedDealer : item,
           ),
+
           currentDealer:
             state.currentDealer?.id === dealerId
               ? getDealerWithoutPassword(updatedDealer)
@@ -1218,11 +1330,16 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
-      // ADMIN: SUSPEND DEALER
+      // ----------------------------------------------
+      // ADMIN: SUSPEND DEALER / SHOWROOM
+      // ----------------------------------------------
+
       suspendDealer: (dealerId, reason) => {
         const dealer = get().dealers.find((item) => item.id === dealerId);
 
-        if (!dealer) return actionError("Dealer account not found.");
+        if (!dealer) {
+          return actionError("Dealer account not found.");
+        }
 
         if (dealer.registrationStatus !== "approved") {
           return actionError("Only approved dealers can be suspended.");
@@ -1230,7 +1347,9 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const updatedDealer: Dealer = {
           ...dealer,
+
           registrationStatus: "suspended",
+
           rejectionReason:
             typeof reason === "string" && reason.trim()
               ? reason.trim().slice(0, 500)
@@ -1241,6 +1360,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           dealers: state.dealers.map((item) =>
             item.id === dealerId ? updatedDealer : item,
           ),
+
           currentDealer:
             state.currentDealer?.id === dealerId ? null : state.currentDealer,
         }));
@@ -1251,7 +1371,9 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
+      // ----------------------------------------------
       // ADMIN: ACTIVATE / DEACTIVATE
+      // ----------------------------------------------
 
       setDealerAccountStatus: (dealerId, status) => {
         if (!isValidAccountStatus(status)) {
@@ -1286,7 +1408,9 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const updatedDealer: Dealer = {
           ...dealer,
+
           accountStatus: status,
+
           contactPrivacy: normalizeContactPrivacy(dealer.contactPrivacy),
         };
 
@@ -1294,6 +1418,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           dealers: state.dealers.map((item) =>
             item.id === dealerId ? updatedDealer : item,
           ),
+
           currentDealer:
             state.currentDealer?.id === dealerId
               ? status === "inactive"
@@ -1311,11 +1436,16 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
+      // ----------------------------------------------
       // ADMIN: RESET DEALER PASSWORD
+      // ----------------------------------------------
+
       resetDealerPasswordByAdmin: (dealerId, temporaryPassword) => {
         const dealer = get().dealers.find((item) => item.id === dealerId);
 
-        if (!dealer) return actionError("Dealer account not found.");
+        if (!dealer) {
+          return actionError("Dealer account not found.");
+        }
 
         if (!isValidPassword(temporaryPassword)) {
           return actionError(
@@ -1327,6 +1457,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const updatedDealer: Dealer = {
           ...dealer,
+
           password: temporaryPassword,
           mustChangePassword: true,
           passwordResetAt: now,
@@ -1336,6 +1467,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           dealers: state.dealers.map((item) =>
             item.id === dealerId ? updatedDealer : item,
           ),
+
           currentDealer:
             state.currentDealer?.id === dealerId
               ? {
@@ -1353,7 +1485,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
+      // ----------------------------------------------
       // DEALER: CHANGE PASSWORD
+      // ----------------------------------------------
+
       changeDealerPassword: (data) => {
         const currentDealer = get().currentDealer;
 
@@ -1374,7 +1509,9 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           (item) => item.id === currentDealer.id,
         );
 
-        if (!dealer) return actionError("Dealer account not found.");
+        if (!dealer) {
+          return actionError("Dealer account not found.");
+        }
 
         if (
           !dealer.mustChangePassword &&
@@ -1403,6 +1540,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
 
         const updatedDealer: Dealer = {
           ...dealer,
+
           password: data.newPassword,
           mustChangePassword: false,
           passwordChangedAt: now,
@@ -1413,6 +1551,7 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           dealers: state.dealers.map((item) =>
             item.id === dealer.id ? updatedDealer : item,
           ),
+
           currentDealer: getDealerWithoutPassword(updatedDealer),
         }));
 
@@ -1422,7 +1561,10 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         };
       },
 
+      // ----------------------------------------------
       // SAFE DEALER LOOKUP
+      // ----------------------------------------------
+
       getDealerById: (dealerId) => {
         if (typeof dealerId !== "string" || !dealerId) {
           return undefined;
@@ -1447,14 +1589,20 @@ export const useDealerAuthStore = create<DealerAuthState>()(
         return dealer ? getDealerWithoutPassword(dealer) : undefined;
       },
 
+      // ----------------------------------------------
       // LOGOUT
+      // ----------------------------------------------
+
       logoutDealer: () => {
-        set({ currentDealer: null });
+        set({
+          currentDealer: null,
+        });
       },
     }),
 
     {
       name: "autonest-dealer-auth",
+
       storage: createJSONStorage(() => localStorage),
 
       partialize: (state) => ({
@@ -1472,17 +1620,23 @@ export const useDealerAuthStore = create<DealerAuthState>()(
           : [];
 
         const dealersById = new Map<string, Dealer>();
+
         const dealersByEmail = new Set<string>();
 
         for (const item of persistedDealers) {
           const dealer = normalizeDealer(item);
 
           if (!dealer) continue;
-          if (dealersById.has(dealer.id)) continue;
+
+          if (dealersById.has(dealer.id)) {
+            continue;
+          }
 
           const email = normalizeEmail(dealer.email);
 
-          if (dealersByEmail.has(email)) continue;
+          if (dealersByEmail.has(email)) {
+            continue;
+          }
 
           dealersById.set(dealer.id, dealer);
           dealersByEmail.add(email);

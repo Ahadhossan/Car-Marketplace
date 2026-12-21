@@ -9,6 +9,8 @@ import type {
   MotorcycleSellerVerificationStatus,
 } from "../types/motorcycle";
 
+import { demoMotorcycles } from "../data/motorcycles";
+
 import { useCustomerAuthStore } from "./customerAuthStore";
 
 import {
@@ -108,19 +110,6 @@ const editableFields: (keyof Motorcycle)[] = [
 // AUTHENTICATED SELLER
 // --------------------------------------------------
 
-/**
- * Resolve the currently authenticated seller.
- *
- * New motorcycles:
- * - Authorized Dealers
- * - Registered Showrooms
- *
- * Used motorcycles:
- * - Individual Customers
- * - Authorized Dealers
- *
- * Registered Showrooms cannot publish used motorcycles.
- */
 function getActiveSeller(
   listingType: MotorcycleListingType,
 ): ActiveSeller | null {
@@ -177,7 +166,7 @@ function getActiveSeller(
     return null;
   }
 
-  // Individual sellers can publish used motorcycles only.
+  // Individual customers can publish used motorcycles only.
   if (listingType !== "used") {
     return null;
   }
@@ -319,7 +308,6 @@ function isValidMotorcycle(motorcycle: Motorcycle): boolean {
     return false;
   }
 
-  // Petrol and Hybrid motorcycles require engine capacity.
   if (
     motorcycle.fuel !== "Electric" &&
     !isValidPositiveNumber(motorcycle.engineCC)
@@ -459,13 +447,6 @@ function normalizeSlug(slug: string): string {
   return slug.trim().toLowerCase();
 }
 
-/**
- * Normalize a motorcycle.
- *
- * Newly submitted listings default to pending.
- * Availability is derived from stock.
- * A completed sale is preserved as sold.
- */
 function normalizeMotorcycle(value: unknown): Motorcycle | null {
   if (!value || typeof value !== "object") {
     return null;
@@ -628,6 +609,50 @@ function normalizeDeletedMotorcycles(value: unknown): DeletedMotorcycle[] {
   return result;
 }
 
+/**
+ * Add missing demo records without replacing persisted records.
+ *
+ * A demo motorcycle already present in active or deleted data
+ * will not be seeded again. This preserves user edits and
+ * prevents deleted demo records from reappearing after refresh.
+ */
+function mergeDemoMotorcycles(
+  persistedMotorcycles: Motorcycle[],
+  deletedMotorcycles: DeletedMotorcycle[],
+): Motorcycle[] {
+  const result = [...persistedMotorcycles];
+
+  const usedIds = new Set<string>();
+  const usedSlugs = new Set<string>();
+
+  for (const motorcycle of result) {
+    usedIds.add(motorcycle.id);
+    usedSlugs.add(normalizeSlug(motorcycle.slug));
+  }
+
+  for (const item of deletedMotorcycles) {
+    usedIds.add(item.motorcycle.id);
+    usedSlugs.add(normalizeSlug(item.motorcycle.slug));
+  }
+
+  const normalizedDemoMotorcycles = normalizeMotorcycles(demoMotorcycles);
+
+  for (const demoMotorcycle of normalizedDemoMotorcycles) {
+    const id = demoMotorcycle.id;
+    const slug = normalizeSlug(demoMotorcycle.slug);
+
+    if (usedIds.has(id) || usedSlugs.has(slug)) {
+      continue;
+    }
+
+    result.push(demoMotorcycle);
+    usedIds.add(id);
+    usedSlugs.add(slug);
+  }
+
+  return result;
+}
+
 // --------------------------------------------------
 // STORE
 // --------------------------------------------------
@@ -635,7 +660,7 @@ function normalizeDeletedMotorcycles(value: unknown): DeletedMotorcycle[] {
 export const useMotorcycleStore = create<MotorcycleState>()(
   persist(
     (set, get) => ({
-      motorcycles: [],
+      motorcycles: normalizeMotorcycles(demoMotorcycles),
       deletedMotorcycles: [],
 
       // ----------------------------------------------
@@ -760,7 +785,6 @@ export const useMotorcycleStore = create<MotorcycleState>()(
           };
         }
 
-        // Only permitted seller-editable fields are accepted.
         const safeUpdates: Partial<Motorcycle> = {};
 
         for (const field of editableFields) {
@@ -985,8 +1009,6 @@ export const useMotorcycleStore = create<MotorcycleState>()(
       getMotorcyclesBySellerId: (sellerId) => {
         const seller = getActiveSeller("used");
 
-        // Also permit an authenticated dealer/showroom
-        // to retrieve its own new inventory.
         const dealer = useDealerAuthStore.getState();
 
         const activeDealer = dealer.currentDealer?.id
@@ -1034,18 +1056,31 @@ export const useMotorcycleStore = create<MotorcycleState>()(
       name: "autonest-motorcycles",
       storage: createJSONStorage(() => localStorage),
 
-      // Normalize persisted inventory and remove duplicates.
+      // ----------------------------------------------
+      // SAFE PERSISTENCE + DEMO DATA SEEDING
+      // ----------------------------------------------
+
       merge: (persistedState, currentState) => {
         const persisted = persistedState as
           | PersistedMotorcycleState
           | undefined;
 
-        const motorcycles = normalizeMotorcycles(persisted?.motorcycles);
+        const persistedMotorcycles = normalizeMotorcycles(
+          persisted?.motorcycles,
+        );
 
         const deletedMotorcycles = normalizeDeletedMotorcycles(
           persisted?.deletedMotorcycles,
         );
 
+        // Preserve existing data and add only missing demo records.
+        const motorcycles = mergeDemoMotorcycles(
+          persistedMotorcycles,
+          deletedMotorcycles,
+        );
+
+        // Remove deleted records that conflict with active records
+        // or duplicate another deleted record.
         const activeIds = new Set(motorcycles.map((item) => item.id));
 
         const activeSlugs = new Set(

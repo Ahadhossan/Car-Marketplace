@@ -3,17 +3,31 @@ import { persist, createJSONStorage } from "zustand/middleware";
 
 import type {
   CarInquiry,
+  MotorcycleInquiry,
+  BicycleInquiry,
+  MarketplaceInquiry,
   InquiryStatus,
   InquiryDealerResponse,
 } from "../types/inquiry";
+
 import type { NewCar } from "../types/newCar";
+import type { Motorcycle } from "../types/motorcycle";
+import type { Bicycle } from "../types/bicycle";
 
 import { newCars as demoCars } from "../data/newCars";
 import { dealers as demoDealers } from "../data/dealers";
+import { demoMotorcycles } from "../data/motorcycles";
+import { demoBicycles } from "../data/bicycles";
 
 import { useCustomerAuthStore } from "./customerAuthStore";
 import { useDealerAuthStore } from "./dealerAuthStore";
 import { useNewCarStore } from "./newCarStore";
+import { useMotorcycleStore } from "./motorcycleStore";
+import { useBicycleStore } from "./bicycleStore";
+
+// --------------------------------------------------
+// STORE TYPES
+// --------------------------------------------------
 
 type InquiryActorRole = "customer" | "dealer" | "showroom" | "admin";
 
@@ -24,9 +38,9 @@ interface InquiryActor {
 }
 
 interface InquiryState {
-  inquiries: CarInquiry[];
+  inquiries: MarketplaceInquiry[];
 
-  addInquiry: (inquiry: CarInquiry) => boolean;
+  addInquiry: (inquiry: MarketplaceInquiry) => boolean;
 
   respondToInquiry: (
     inquiryId: string,
@@ -42,24 +56,24 @@ interface InquiryState {
 
   closeInquiry: (inquiryId: string, actor: InquiryActor) => boolean;
 
-  getInquiryById: (inquiryId: string) => CarInquiry | undefined;
-  getInquiryByReference: (reference: string) => CarInquiry | undefined;
+  getInquiryById: (inquiryId: string) => MarketplaceInquiry | undefined;
+  getInquiryByReference: (reference: string) => MarketplaceInquiry | undefined;
 
-  getInquiriesByCustomerId: (customerId: string) => CarInquiry[];
+  getInquiriesByCustomerId: (customerId: string) => MarketplaceInquiry[];
   getInquiriesByDealerId: (dealerId: string) => CarInquiry[];
+
+  getInquiriesBySellerId: (sellerId: string) => MarketplaceInquiry[];
 }
 
-interface InquiryCar {
+interface EligibleVehicle {
   id: string;
   slug: string;
   title: string;
   price: number;
-  images?: string[];
-  stock?: number;
-  status?: string;
-  listingStatus?: string;
-  dealerId: string;
-  dealerName?: string;
+  image?: string;
+  sellerId: string;
+  sellerName: string;
+  sellerType: "dealer" | "showroom" | "individual" | "shop";
 }
 
 interface DemoDealer {
@@ -69,15 +83,9 @@ interface DemoDealer {
   verified?: boolean;
 }
 
-interface EligibleInquiryCar {
-  id: string;
-  slug: string;
-  title: string;
-  price: number;
-  image?: string;
-  dealerId: string;
-  dealerName: string;
-}
+// --------------------------------------------------
+// CONSTANTS
+// --------------------------------------------------
 
 const MAX_MESSAGE_LENGTH = 3000;
 const MAX_RESPONSE_LENGTH = 3000;
@@ -109,7 +117,7 @@ const VALID_INQUIRY_STATUSES: InquiryStatus[] = [
 ];
 
 // --------------------------------------------------
-// Validation helpers
+// GENERAL VALIDATION
 // --------------------------------------------------
 
 function isNonEmptyString(value: unknown): value is string {
@@ -161,30 +169,52 @@ function isValidOptionalString(value: unknown, maxLength: number): boolean {
   );
 }
 
-function isValidInventoryCar(value: unknown): value is InquiryCar {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const car = value as Partial<InquiryCar>;
-
-  return Boolean(
-    isNonEmptyString(car.id) &&
-    isNonEmptyString(car.slug) &&
-    isNonEmptyString(car.title) &&
-    isNonEmptyString(car.dealerId) &&
-    typeof car.price === "number" &&
-    Number.isFinite(car.price) &&
-    car.price >= 0,
-  );
+function isValidPrice(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 // --------------------------------------------------
-// Authentication helpers
+// INQUIRY CATEGORY HELPERS
+// --------------------------------------------------
+
+function isCarInquiry(inquiry: MarketplaceInquiry): inquiry is CarInquiry {
+  return "carId" in inquiry;
+}
+
+function isMotorcycleInquiry(
+  inquiry: MarketplaceInquiry,
+): inquiry is MotorcycleInquiry {
+  return "motorcycleId" in inquiry;
+}
+
+function isBicycleInquiry(
+  inquiry: MarketplaceInquiry,
+): inquiry is BicycleInquiry {
+  return "bicycleId" in inquiry;
+}
+
+function getInquirySellerId(inquiry: MarketplaceInquiry): string {
+  if (isCarInquiry(inquiry)) {
+    return inquiry.dealerId;
+  }
+
+  return inquiry.sellerId;
+}
+
+function getInquirySellerName(inquiry: MarketplaceInquiry): string {
+  if (isCarInquiry(inquiry)) {
+    return inquiry.dealerName;
+  }
+
+  return inquiry.sellerName;
+}
+
+// --------------------------------------------------
+// AUTHENTICATION HELPERS
 // --------------------------------------------------
 
 /**
- * A dealer session blocks customer-only inquiry access.
+ * An active dealer session blocks customer-side inquiry creation.
  */
 function hasActiveDealerSession(): boolean {
   return Boolean(useDealerAuthStore.getState().currentDealer);
@@ -219,8 +249,7 @@ function getAuthenticatedCustomer() {
 }
 
 /**
- * Returns the currently authenticated, eligible dealer.
- * Used for dealer-side inquiry actions only.
+ * Returns an authenticated and eligible dealer.
  */
 function getAuthenticatedDealer() {
   const dealerState = useDealerAuthStore.getState();
@@ -251,10 +280,6 @@ function getAuthenticatedDealer() {
   };
 }
 
-/**
- * Validates a registered dealer independently of the active session.
- * Customer inquiry creation must not require the seller to be logged in.
- */
 function getApprovedRegisteredDealer(dealerId: string) {
   const dealerState = useDealerAuthStore.getState();
 
@@ -275,6 +300,7 @@ function getApprovedRegisteredDealer(dealerId: string) {
   return {
     id: dealer.id,
     businessName: dealer.businessName.trim(),
+    registrationCategory: dealer.registrationCategory,
   };
 }
 
@@ -307,42 +333,99 @@ function isAuthenticatedCustomerActor(actor: InquiryActor): boolean {
   return Boolean(customer && customer.id === actor.id);
 }
 
-function isInquirySeller(inquiry: CarInquiry, actor: InquiryActor): boolean {
-  return isAuthenticatedDealerActor(actor) && inquiry.dealerId === actor.id;
+// --------------------------------------------------
+// SELLER ACCESS
+// --------------------------------------------------
+
+function isInquirySeller(
+  inquiry: MarketplaceInquiry,
+  actor: InquiryActor,
+): boolean {
+  if (getInquirySellerId(inquiry) !== actor.id) {
+    return false;
+  }
+
+  if (isCarInquiry(inquiry)) {
+    return isAuthenticatedDealerActor(actor);
+  }
+
+  if (actor.role === "customer") {
+    return isAuthenticatedCustomerActor(actor);
+  }
+
+  return isAuthenticatedDealerActor(actor);
 }
 
-function isInquiryCustomer(inquiry: CarInquiry, actor: InquiryActor): boolean {
+function isInquiryCustomer(
+  inquiry: MarketplaceInquiry,
+  actor: InquiryActor,
+): boolean {
   return isAuthenticatedCustomerActor(actor) && inquiry.customerId === actor.id;
 }
 
-function canCurrentUserAccessInquiry(inquiry: CarInquiry): boolean {
+function canCurrentUserAccessInquiry(inquiry: MarketplaceInquiry): boolean {
   if (hasActiveDealerSession()) {
     const dealer = getAuthenticatedDealer();
 
-    return Boolean(dealer && inquiry.dealerId === dealer.id);
+    return Boolean(dealer && getInquirySellerId(inquiry) === dealer.id);
   }
 
   const customer = getAuthenticatedCustomer();
 
-  return Boolean(customer && inquiry.customerId === customer.id);
+  if (!customer) {
+    return false;
+  }
+
+  // Customer can access inquiries they sent.
+  if (inquiry.customerId === customer.id) {
+    return true;
+  }
+
+  // Individual customers can also receive inquiries
+  // for their own used Motorcycle/Bicycle listings.
+  if (!isCarInquiry(inquiry) && getInquirySellerId(inquiry) === customer.id) {
+    return true;
+  }
+
+  return false;
 }
 
 // --------------------------------------------------
-// Vehicle validation
+// CAR INVENTORY VALIDATION
 // --------------------------------------------------
 
-/**
- * Registered inventory is preferred.
- * If no registered inventory car exists, the demo dataset is checked.
- *
- * The seller's account is validated from dealerAuthStore.dealers,
- * not from currentDealer. This allows customers to inquire while
- * the seller is logged out.
- */
+interface InquiryCar {
+  id: string;
+  slug: string;
+  title: string;
+  price: number;
+  images?: string[];
+  stock?: number;
+  status?: string;
+  listingStatus?: string;
+  dealerId: string;
+}
+
+function isValidInventoryCar(value: unknown): value is InquiryCar {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const car = value as Partial<InquiryCar>;
+
+  return Boolean(
+    isNonEmptyString(car.id) &&
+    isNonEmptyString(car.slug) &&
+    isNonEmptyString(car.title) &&
+    isNonEmptyString(car.dealerId) &&
+    isValidPrice(car.price),
+  );
+}
+
 function getEligibleInquiryCar(
   carId: string,
   dealerId: string,
-): EligibleInquiryCar | null {
+): EligibleVehicle | null {
   const normalizedCarId = carId.trim();
   const normalizedDealerId = dealerId.trim();
 
@@ -350,24 +433,19 @@ function getEligibleInquiryCar(
     return null;
   }
 
-  // ----------------------------------------------
-  // 1. Registered dealer inventory
-  // ----------------------------------------------
-
+  // Registered inventory.
   const registeredCar = useNewCarStore.getState().getCarById(normalizedCarId);
 
   if (registeredCar) {
     const car = registeredCar as NewCar & InquiryCar;
-    const listingStatus = car.listingStatus ?? "active";
 
     if (
       car.id !== normalizedCarId ||
       car.dealerId !== normalizedDealerId ||
-      listingStatus !== "active" ||
+      (car.listingStatus ?? "active") !== "active" ||
+      !Number.isInteger(car.stock) ||
       car.stock <= 0 ||
       car.status !== "available" ||
-      !Number.isInteger(car.stock) ||
-      !Number.isFinite(car.stock) ||
       !isValidInventoryCar(car)
     ) {
       return null;
@@ -385,22 +463,22 @@ function getEligibleInquiryCar(
       title: car.title,
       price: car.price,
       image: car.images?.[0],
-      dealerId: dealer.id,
-      dealerName: dealer.businessName,
+      sellerId: dealer.id,
+      sellerName: dealer.businessName,
+      sellerType:
+        dealer.registrationCategory === "registered-showroom"
+          ? "showroom"
+          : "dealer",
     };
   }
 
-  // ----------------------------------------------
-  // 2. Demo inventory
-  // ----------------------------------------------
-
+  // Demo inventory.
   const demoCar = (demoCars as unknown as InquiryCar[]).find(
     (item) => item.id === normalizedCarId,
   );
 
   if (
     !demoCar ||
-    demoCar.id !== normalizedCarId ||
     demoCar.dealerId !== normalizedDealerId ||
     !isValidInventoryCar(demoCar) ||
     (demoCar.status !== undefined && demoCar.status !== "available") ||
@@ -420,10 +498,9 @@ function getEligibleInquiryCar(
     return null;
   }
 
-  const demoDealerName =
-    demoDealer.businessName?.trim() || demoDealer.name?.trim();
+  const dealerName = demoDealer.businessName?.trim() || demoDealer.name?.trim();
 
-  if (!isNonEmptyString(demoDealerName)) {
+  if (!isNonEmptyString(dealerName)) {
     return null;
   }
 
@@ -433,13 +510,208 @@ function getEligibleInquiryCar(
     title: demoCar.title,
     price: demoCar.price,
     image: demoCar.images?.[0],
-    dealerId: demoDealer.id,
-    dealerName: demoDealerName,
+    sellerId: demoDealer.id,
+    sellerName: dealerName,
+    sellerType: "dealer",
   };
 }
 
 // --------------------------------------------------
-// Status transition helper
+// MOTORCYCLE INVENTORY VALIDATION
+// --------------------------------------------------
+
+function isEligibleMotorcycle(motorcycle: Motorcycle): boolean {
+  return Boolean(
+    motorcycle &&
+    isNonEmptyString(motorcycle.id) &&
+    isNonEmptyString(motorcycle.slug) &&
+    isNonEmptyString(motorcycle.title) &&
+    isNonEmptyString(motorcycle.sellerId) &&
+    isNonEmptyString(motorcycle.sellerName) &&
+    isValidPrice(motorcycle.price) &&
+    motorcycle.price > 0 &&
+    motorcycle.status === "available" &&
+    motorcycle.listingStatus === "active" &&
+    Number.isInteger(motorcycle.stock) &&
+    motorcycle.stock > 0,
+  );
+}
+
+function getEligibleInquiryMotorcycle(
+  motorcycleId: string,
+  sellerId: string,
+): EligibleVehicle | null {
+  const id = motorcycleId.trim();
+  const normalizedSellerId = sellerId.trim();
+
+  if (!id || !normalizedSellerId) {
+    return null;
+  }
+
+  const registeredMotorcycle = useMotorcycleStore
+    .getState()
+    .getMotorcycleById(id);
+
+  if (registeredMotorcycle) {
+    if (
+      registeredMotorcycle.sellerId !== normalizedSellerId ||
+      !isEligibleMotorcycle(registeredMotorcycle)
+    ) {
+      return null;
+    }
+
+    if (registeredMotorcycle.sellerType === "individual") {
+      const customerState = useCustomerAuthStore.getState();
+
+      const seller = customerState.customers.find(
+        (item) =>
+          item.id === normalizedSellerId && item.accountStatus === "active",
+      );
+
+      if (!seller) {
+        return null;
+      }
+    } else {
+      const dealer = getApprovedRegisteredDealer(normalizedSellerId);
+
+      if (!dealer) {
+        return null;
+      }
+    }
+
+    return {
+      id: registeredMotorcycle.id,
+      slug: registeredMotorcycle.slug,
+      title: registeredMotorcycle.title,
+      price: registeredMotorcycle.price,
+      image: registeredMotorcycle.images?.[0],
+      sellerId: registeredMotorcycle.sellerId,
+      sellerName: registeredMotorcycle.sellerName,
+      sellerType: registeredMotorcycle.sellerType,
+    };
+  }
+
+  // Trusted demo seed inventory.
+  const demoMotorcycle = demoMotorcycles.find((item) => item.id === id);
+
+  if (
+    !demoMotorcycle ||
+    demoMotorcycle.sellerId !== normalizedSellerId ||
+    !isEligibleMotorcycle(demoMotorcycle)
+  ) {
+    return null;
+  }
+
+  return {
+    id: demoMotorcycle.id,
+    slug: demoMotorcycle.slug,
+    title: demoMotorcycle.title,
+    price: demoMotorcycle.price,
+    image: demoMotorcycle.images?.[0],
+    sellerId: demoMotorcycle.sellerId,
+    sellerName: demoMotorcycle.sellerName,
+    sellerType: demoMotorcycle.sellerType,
+  };
+}
+
+// --------------------------------------------------
+// BICYCLE INVENTORY VALIDATION
+// --------------------------------------------------
+
+function isEligibleBicycle(bicycle: Bicycle): boolean {
+  return Boolean(
+    bicycle &&
+    isNonEmptyString(bicycle.id) &&
+    isNonEmptyString(bicycle.slug) &&
+    isNonEmptyString(bicycle.title) &&
+    isNonEmptyString(bicycle.sellerId) &&
+    isNonEmptyString(bicycle.sellerName) &&
+    isValidPrice(bicycle.price) &&
+    bicycle.price > 0 &&
+    bicycle.status === "available" &&
+    bicycle.listingStatus === "active" &&
+    Number.isInteger(bicycle.stock) &&
+    bicycle.stock > 0,
+  );
+}
+
+function getEligibleInquiryBicycle(
+  bicycleId: string,
+  sellerId: string,
+): EligibleVehicle | null {
+  const id = bicycleId.trim();
+  const normalizedSellerId = sellerId.trim();
+
+  if (!id || !normalizedSellerId) {
+    return null;
+  }
+
+  const registeredBicycle = useBicycleStore.getState().getBicycleById(id);
+
+  if (registeredBicycle) {
+    if (
+      registeredBicycle.sellerId !== normalizedSellerId ||
+      !isEligibleBicycle(registeredBicycle)
+    ) {
+      return null;
+    }
+
+    if (registeredBicycle.sellerType === "individual") {
+      const customerState = useCustomerAuthStore.getState();
+
+      const seller = customerState.customers.find(
+        (item) =>
+          item.id === normalizedSellerId && item.accountStatus === "active",
+      );
+
+      if (!seller) {
+        return null;
+      }
+    } else {
+      const dealer = getApprovedRegisteredDealer(normalizedSellerId);
+
+      if (!dealer) {
+        return null;
+      }
+    }
+
+    return {
+      id: registeredBicycle.id,
+      slug: registeredBicycle.slug,
+      title: registeredBicycle.title,
+      price: registeredBicycle.price,
+      image: registeredBicycle.images?.[0],
+      sellerId: registeredBicycle.sellerId,
+      sellerName: registeredBicycle.sellerName,
+      sellerType: registeredBicycle.sellerType,
+    };
+  }
+
+  // Trusted demo seed inventory.
+  const demoBicycle = demoBicycles.find((item) => item.id === id);
+
+  if (
+    !demoBicycle ||
+    demoBicycle.sellerId !== normalizedSellerId ||
+    !isEligibleBicycle(demoBicycle)
+  ) {
+    return null;
+  }
+
+  return {
+    id: demoBicycle.id,
+    slug: demoBicycle.slug,
+    title: demoBicycle.title,
+    price: demoBicycle.price,
+    image: demoBicycle.images?.[0],
+    sellerId: demoBicycle.sellerId,
+    sellerName: demoBicycle.sellerName,
+    sellerType: demoBicycle.sellerType,
+  };
+}
+
+// --------------------------------------------------
+// STATUS TRANSITIONS
 // --------------------------------------------------
 
 function canTransitionStatus(
@@ -477,105 +749,158 @@ function canTransitionStatus(
 }
 
 // --------------------------------------------------
-// Persisted data validation
+// PERSISTED DATA VALIDATION
 // --------------------------------------------------
 
-function isPersistedInquiry(value: unknown): value is CarInquiry {
+function isValidCommonInquiry(value: unknown): boolean {
   if (!value || typeof value !== "object") {
     return false;
   }
 
-  const inquiry = value as Partial<CarInquiry>;
+  const item = value as Record<string, unknown>;
 
-  const requiredStrings: (keyof CarInquiry)[] = [
-    "id",
-    "referenceNumber",
-    "carId",
-    "carSlug",
-    "carTitle",
-    "customerId",
-    "customerName",
-    "customerEmail",
-    "customerPhone",
-    "dealerId",
-    "dealerName",
-    "message",
-    "createdAt",
-    "updatedAt",
-  ];
-
-  const hasRequiredStrings = requiredStrings.every((key) =>
-    isNonEmptyString(inquiry[key]),
+  return Boolean(
+    isNonEmptyString(item.id) &&
+    isNonEmptyString(item.referenceNumber) &&
+    isNonEmptyString(item.customerId) &&
+    isNonEmptyString(item.customerName) &&
+    isNonEmptyString(item.customerEmail) &&
+    isNonEmptyString(item.customerPhone) &&
+    isNonEmptyString(item.message) &&
+    isValidInquiryStatus(item.status) &&
+    isValidDate(item.createdAt) &&
+    isValidDate(item.updatedAt) &&
+    isValidPrice(item.carPrice ?? item.motorcyclePrice ?? item.bicyclePrice) &&
+    isValidEmail(item.customerEmail as string) &&
+    isValidBangladeshPhone(item.customerPhone as string) &&
+    (item.message as string).trim().length > 0 &&
+    (item.message as string).length <= MAX_MESSAGE_LENGTH &&
+    (item.subject === undefined ||
+      (typeof item.subject === "string" &&
+        item.subject.length <= MAX_SUBJECT_LENGTH)),
   );
+}
 
-  if (
-    !hasRequiredStrings ||
-    !isValidInquiryStatus(inquiry.status) ||
-    typeof inquiry.carPrice !== "number" ||
-    !Number.isFinite(inquiry.carPrice) ||
-    inquiry.carPrice < 0 ||
-    !isValidEmail(inquiry.customerEmail!) ||
-    !isValidBangladeshPhone(inquiry.customerPhone!) ||
-    !isValidDate(inquiry.createdAt) ||
-    !isValidDate(inquiry.updatedAt) ||
-    new Date(inquiry.updatedAt).getTime() <
-      new Date(inquiry.createdAt).getTime()
-  ) {
+function isValidDealerResponse(
+  value: unknown,
+  sellerId: string,
+): value is InquiryDealerResponse {
+  if (!value || typeof value !== "object") {
     return false;
   }
 
-  if (
-    !isValidOptionalString(inquiry.subject, MAX_SUBJECT_LENGTH) ||
-    !isValidOptionalString(inquiry.carImage, 10000) ||
-    inquiry.message!.length > MAX_MESSAGE_LENGTH
-  ) {
+  const response = value as Partial<InquiryDealerResponse>;
+
+  return Boolean(
+    isNonEmptyString(response.message) &&
+    response.message.length <= MAX_RESPONSE_LENGTH &&
+    isNonEmptyString(response.respondedById) &&
+    response.respondedById === sellerId &&
+    isNonEmptyString(response.respondedByName) &&
+    isValidDate(response.respondedAt),
+  );
+}
+
+function isPersistedInquiry(value: unknown): value is MarketplaceInquiry {
+  if (!isValidCommonInquiry(value)) {
     return false;
   }
 
-  if (inquiry.dealerResponse !== undefined) {
-    const response = inquiry.dealerResponse;
+  const item = value as Record<string, unknown>;
+
+  let sellerId: string;
+
+  if ("carId" in item) {
+    const car = item as unknown as CarInquiry;
 
     if (
-      !response ||
-      typeof response.message !== "string" ||
-      !response.message.trim() ||
-      response.message.length > MAX_RESPONSE_LENGTH ||
-      !isNonEmptyString(response.respondedById) ||
-      !isNonEmptyString(response.respondedByName) ||
-      !isValidDate(response.respondedAt)
+      !isNonEmptyString(car.carId) ||
+      !isNonEmptyString(car.carSlug) ||
+      !isNonEmptyString(car.carTitle) ||
+      !isNonEmptyString(car.dealerId) ||
+      !isNonEmptyString(car.dealerName) ||
+      !isValidPrice(car.carPrice)
     ) {
       return false;
     }
 
+    sellerId = car.dealerId;
+  } else if ("motorcycleId" in item) {
+    const motorcycle = item as unknown as MotorcycleInquiry;
+
     if (
-      response.respondedById !== inquiry.dealerId ||
-      inquiry.respondedAt !== response.respondedAt
+      motorcycle.category !== "motorcycle" ||
+      !isNonEmptyString(motorcycle.motorcycleId) ||
+      !isNonEmptyString(motorcycle.motorcycleSlug) ||
+      !isNonEmptyString(motorcycle.motorcycleTitle) ||
+      !isNonEmptyString(motorcycle.sellerId) ||
+      !isNonEmptyString(motorcycle.sellerName) ||
+      !isValidPrice(motorcycle.motorcyclePrice) ||
+      !["individual", "dealer", "showroom"].includes(motorcycle.sellerType)
     ) {
       return false;
     }
-  }
 
-  if (inquiry.respondedAt !== undefined && !isValidDate(inquiry.respondedAt)) {
+    sellerId = motorcycle.sellerId;
+  } else if ("bicycleId" in item) {
+    const bicycle = item as unknown as BicycleInquiry;
+
+    if (
+      bicycle.category !== "bicycle" ||
+      !isNonEmptyString(bicycle.bicycleId) ||
+      !isNonEmptyString(bicycle.bicycleSlug) ||
+      !isNonEmptyString(bicycle.bicycleTitle) ||
+      !isNonEmptyString(bicycle.sellerId) ||
+      !isNonEmptyString(bicycle.sellerName) ||
+      !isValidPrice(bicycle.bicyclePrice) ||
+      !["individual", "dealer", "shop", "showroom"].includes(bicycle.sellerType)
+    ) {
+      return false;
+    }
+
+    sellerId = bicycle.sellerId;
+  } else {
     return false;
   }
 
-  if (inquiry.closedAt !== undefined && !isValidDate(inquiry.closedAt)) {
+  if (
+    item.dealerResponse !== undefined &&
+    !isValidDealerResponse(item.dealerResponse, sellerId)
+  ) {
     return false;
   }
 
-  return true;
+  if (item.respondedAt !== undefined && !isValidDate(item.respondedAt)) {
+    return false;
+  }
+
+  if (item.closedAt !== undefined && !isValidDate(item.closedAt)) {
+    return false;
+  }
+
+  if (
+    item.status === "closed" &&
+    !isValidDate(item.closedAt ?? item.updatedAt)
+  ) {
+    return false;
+  }
+
+  return (
+    new Date(item.updatedAt as string).getTime() >=
+    new Date(item.createdAt as string).getTime()
+  );
 }
 
 /**
+ * Keeps valid legacy Car inquiries and new category inquiries.
  * Removes malformed records and duplicate IDs/references.
- * Older closed records without closedAt are retained and normalized.
  */
-function normalizePersistedInquiries(value: unknown): CarInquiry[] {
+function normalizePersistedInquiries(value: unknown): MarketplaceInquiry[] {
   if (!Array.isArray(value)) {
     return [];
   }
 
-  const inquiries: CarInquiry[] = [];
+  const inquiries: MarketplaceInquiry[] = [];
   const seenIds = new Set<string>();
   const seenReferences = new Set<string>();
 
@@ -598,25 +923,94 @@ function normalizePersistedInquiries(value: unknown): CarInquiry[] {
       ...item,
       id,
       referenceNumber: item.referenceNumber.trim(),
-      carId: item.carId.trim(),
-      carSlug: item.carSlug.trim(),
       customerId: item.customerId.trim(),
-      dealerId: item.dealerId.trim(),
+      customerName: item.customerName.trim(),
       customerEmail: item.customerEmail.trim().toLowerCase(),
+      customerPhone: item.customerPhone.trim(),
       subject: item.subject?.trim() || undefined,
       message: item.message.trim(),
       closedAt:
         item.status === "closed"
           ? item.closedAt || item.updatedAt
           : item.closedAt,
-    });
+    } as MarketplaceInquiry);
   }
 
   return inquiries;
 }
 
 // --------------------------------------------------
-// Store
+// TRUSTED INQUIRY CREATION
+// --------------------------------------------------
+
+function createTrustedInquiry(
+  inquiry: MarketplaceInquiry,
+  customer: NonNullable<ReturnType<typeof getAuthenticatedCustomer>>,
+  vehicle: EligibleVehicle,
+): MarketplaceInquiry {
+  const createdAt = new Date(inquiry.createdAt).toISOString();
+
+  const common = {
+    id: inquiry.id.trim(),
+    referenceNumber: inquiry.referenceNumber.trim(),
+
+    customerId: customer.id,
+    customerName: customer.fullName.trim(),
+    customerEmail: customer.email.trim().toLowerCase(),
+    customerPhone: customer.phone.trim(),
+
+    subject: inquiry.subject?.trim() || undefined,
+    message: inquiry.message.trim(),
+
+    status: "new" as const,
+    createdAt,
+    updatedAt: createdAt,
+  };
+
+  if (isCarInquiry(inquiry)) {
+    return {
+      ...common,
+      carId: vehicle.id,
+      carSlug: vehicle.slug,
+      carTitle: vehicle.title,
+      carImage: vehicle.image,
+      carPrice: vehicle.price,
+      dealerId: vehicle.sellerId,
+      dealerName: vehicle.sellerName,
+    };
+  }
+
+  if (isMotorcycleInquiry(inquiry)) {
+    return {
+      ...common,
+      category: "motorcycle",
+      motorcycleId: vehicle.id,
+      motorcycleSlug: vehicle.slug,
+      motorcycleTitle: vehicle.title,
+      motorcycleImage: vehicle.image,
+      motorcyclePrice: vehicle.price,
+      sellerId: vehicle.sellerId,
+      sellerName: vehicle.sellerName,
+      sellerType: vehicle.sellerType as MotorcycleInquiry["sellerType"],
+    };
+  }
+
+  return {
+    ...common,
+    category: "bicycle",
+    bicycleId: vehicle.id,
+    bicycleSlug: vehicle.slug,
+    bicycleTitle: vehicle.title,
+    bicycleImage: vehicle.image,
+    bicyclePrice: vehicle.price,
+    sellerId: vehicle.sellerId,
+    sellerName: vehicle.sellerName,
+    sellerType: vehicle.sellerType as BicycleInquiry["sellerType"],
+  };
+}
+
+// --------------------------------------------------
+// STORE
 // --------------------------------------------------
 
 export const useInquiryStore = create<InquiryState>()(
@@ -625,7 +1019,7 @@ export const useInquiryStore = create<InquiryState>()(
       inquiries: [],
 
       // ----------------------------------------------
-      // Create Inquiry
+      // CREATE INQUIRY
       // ----------------------------------------------
 
       addInquiry: (inquiry) => {
@@ -646,16 +1040,8 @@ export const useInquiryStore = create<InquiryState>()(
         if (
           !isNonEmptyString(inquiry.id) ||
           !isNonEmptyString(inquiry.referenceNumber) ||
-          !isNonEmptyString(inquiry.carId) ||
           !isNonEmptyString(inquiry.customerId) ||
-          !isNonEmptyString(inquiry.dealerId) ||
-          typeof inquiry.message !== "string" ||
-          !inquiry.message.trim()
-        ) {
-          return false;
-        }
-
-        if (
+          !isNonEmptyString(inquiry.message) ||
           inquiry.customerId.trim() !== customer.id ||
           inquiry.message.trim().length > MAX_MESSAGE_LENGTH ||
           !isValidOptionalString(inquiry.subject, MAX_SUBJECT_LENGTH) ||
@@ -671,13 +1057,6 @@ export const useInquiryStore = create<InquiryState>()(
           return false;
         }
 
-        // Vehicle and seller information come from trusted inventory.
-        const car = getEligibleInquiryCar(inquiry.carId, inquiry.dealerId);
-
-        if (!car) {
-          return false;
-        }
-
         if (
           !isValidDate(inquiry.createdAt) ||
           new Date(inquiry.createdAt).getTime() >
@@ -686,36 +1065,52 @@ export const useInquiryStore = create<InquiryState>()(
           return false;
         }
 
-        const createdAt = new Date(inquiry.createdAt).toISOString();
+        let vehicle: EligibleVehicle | null = null;
 
-        const newInquiry: CarInquiry = {
-          id: inquiry.id.trim(),
-          referenceNumber: inquiry.referenceNumber.trim(),
+        if (isCarInquiry(inquiry)) {
+          if (
+            !isNonEmptyString(inquiry.carId) ||
+            !isNonEmptyString(inquiry.dealerId)
+          ) {
+            return false;
+          }
 
-          // Trusted vehicle snapshot.
-          carId: car.id,
-          carSlug: car.slug,
-          carTitle: car.title,
-          carImage: car.image,
-          carPrice: car.price,
+          vehicle = getEligibleInquiryCar(inquiry.carId, inquiry.dealerId);
+        } else if (isMotorcycleInquiry(inquiry)) {
+          if (
+            inquiry.category !== "motorcycle" ||
+            !isNonEmptyString(inquiry.motorcycleId) ||
+            !isNonEmptyString(inquiry.sellerId)
+          ) {
+            return false;
+          }
 
-          // Trusted customer snapshot.
-          customerId: customer.id,
-          customerName: customer.fullName.trim(),
-          customerEmail: customer.email.trim().toLowerCase(),
-          customerPhone: customer.phone.trim(),
+          vehicle = getEligibleInquiryMotorcycle(
+            inquiry.motorcycleId,
+            inquiry.sellerId,
+          );
+        } else if (isBicycleInquiry(inquiry)) {
+          if (
+            inquiry.category !== "bicycle" ||
+            !isNonEmptyString(inquiry.bicycleId) ||
+            !isNonEmptyString(inquiry.sellerId)
+          ) {
+            return false;
+          }
 
-          // Trusted seller snapshot.
-          dealerId: car.dealerId,
-          dealerName: car.dealerName,
+          vehicle = getEligibleInquiryBicycle(
+            inquiry.bicycleId,
+            inquiry.sellerId,
+          );
+        } else {
+          return false;
+        }
 
-          subject: inquiry.subject?.trim() || undefined,
-          message: inquiry.message.trim(),
+        if (!vehicle) {
+          return false;
+        }
 
-          status: "new",
-          createdAt,
-          updatedAt: createdAt,
-        };
+        const newInquiry = createTrustedInquiry(inquiry, customer, vehicle);
 
         let success = false;
 
@@ -742,22 +1137,15 @@ export const useInquiryStore = create<InquiryState>()(
       },
 
       // ----------------------------------------------
-      // Dealer Response
+      // SELLER RESPONSE
       // ----------------------------------------------
 
       respondToInquiry: (inquiryId, actor, message) => {
         if (
           !isNonEmptyString(inquiryId) ||
           !isValidActor(actor) ||
-          !isAuthenticatedDealerActor(actor) ||
           typeof message !== "string"
         ) {
-          return false;
-        }
-
-        const dealer = getAuthenticatedDealer();
-
-        if (!dealer) {
           return false;
         }
 
@@ -781,11 +1169,12 @@ export const useInquiryStore = create<InquiryState>()(
             }
 
             const respondedAt = new Date().toISOString();
+            const sellerName = getInquirySellerName(inquiry);
 
             const response: InquiryDealerResponse = {
               message: trimmedMessage,
-              respondedById: dealer.id,
-              respondedByName: dealer.businessName,
+              respondedById: actor.id,
+              respondedByName: sellerName,
               respondedAt,
             };
 
@@ -805,14 +1194,14 @@ export const useInquiryStore = create<InquiryState>()(
       },
 
       // ----------------------------------------------
-      // Update Inquiry Status
+      // UPDATE INQUIRY STATUS
       // ----------------------------------------------
 
       updateInquiryStatus: (inquiryId, actor, status) => {
         if (
           !isNonEmptyString(inquiryId) ||
           !isValidActor(actor) ||
-          !isAuthenticatedDealerActor(actor) ||
+          !isValidInquiryStatus(status) ||
           !SELLER_STATUSES.includes(status)
         ) {
           return false;
@@ -850,7 +1239,7 @@ export const useInquiryStore = create<InquiryState>()(
       },
 
       // ----------------------------------------------
-      // Close Inquiry
+      // CLOSE INQUIRY
       // ----------------------------------------------
 
       closeInquiry: (inquiryId, actor) => {
@@ -895,7 +1284,7 @@ export const useInquiryStore = create<InquiryState>()(
       },
 
       // ----------------------------------------------
-      // Get Inquiry By ID
+      // GET BY ID
       // ----------------------------------------------
 
       getInquiryById: (inquiryId) => {
@@ -915,7 +1304,7 @@ export const useInquiryStore = create<InquiryState>()(
       },
 
       // ----------------------------------------------
-      // Get Inquiry By Reference
+      // GET BY REFERENCE
       // ----------------------------------------------
 
       getInquiryByReference: (reference) => {
@@ -937,7 +1326,7 @@ export const useInquiryStore = create<InquiryState>()(
       },
 
       // ----------------------------------------------
-      // Get Customer Inquiries
+      // CUSTOMER INQUIRIES
       // ----------------------------------------------
 
       getInquiriesByCustomerId: (customerId) => {
@@ -957,7 +1346,7 @@ export const useInquiryStore = create<InquiryState>()(
       },
 
       // ----------------------------------------------
-      // Get Dealer Inquiries
+      // EXISTING CAR DEALER INQUIRIES
       // ----------------------------------------------
 
       getInquiriesByDealerId: (dealerId) => {
@@ -972,7 +1361,38 @@ export const useInquiryStore = create<InquiryState>()(
         }
 
         return get().inquiries.filter(
-          (inquiry) => inquiry.dealerId === dealer.id,
+          (inquiry): inquiry is CarInquiry =>
+            isCarInquiry(inquiry) && inquiry.dealerId === dealer.id,
+        );
+      },
+
+      // ----------------------------------------------
+      // ALL CATEGORY SELLER INQUIRIES
+      // ----------------------------------------------
+
+      getInquiriesBySellerId: (sellerId) => {
+        if (!isNonEmptyString(sellerId)) {
+          return [];
+        }
+
+        const normalizedSellerId = sellerId.trim();
+
+        if (hasActiveDealerSession()) {
+          const dealer = getAuthenticatedDealer();
+
+          if (!dealer || dealer.id !== normalizedSellerId) {
+            return [];
+          }
+        } else {
+          const customer = getAuthenticatedCustomer();
+
+          if (!customer || customer.id !== normalizedSellerId) {
+            return [];
+          }
+        }
+
+        return get().inquiries.filter(
+          (inquiry) => getInquirySellerId(inquiry) === normalizedSellerId,
         );
       },
     }),

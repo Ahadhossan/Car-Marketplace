@@ -1,3 +1,6 @@
+import type { MotorcycleSellerType } from "./motorcycle";
+import type { BicycleSellerType } from "./bicycle";
+
 export type InquiryStatus =
   | "new"
   | "contacted"
@@ -12,38 +15,84 @@ export interface InquiryDealerResponse {
   respondedAt: string;
 }
 
-export interface CarInquiry {
+export interface InquiryCustomerSnapshot {
+  customerId: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+}
+
+export interface InquiryWorkflow {
   id: string;
   referenceNumber: string;
 
-  // Vehicle reference and snapshot
+  subject?: string;
+  message: string;
+
+  status: InquiryStatus;
+  dealerResponse?: InquiryDealerResponse;
+
+  createdAt: string;
+  updatedAt: string;
+  respondedAt?: string;
+  closedAt?: string;
+}
+
+/**
+ * Existing Car inquiry.
+ * Existing fields are preserved for compatibility.
+ */
+export interface CarInquiry extends InquiryWorkflow, InquiryCustomerSnapshot {
   carId: string;
   carSlug: string;
   carTitle: string;
   carImage?: string;
   carPrice: number;
 
-  // Customer information
-  customerId: string;
-  customerName: string;
-  customerEmail: string;
-  customerPhone: string;
-
-  // Dealer information
   dealerId: string;
   dealerName: string;
-
-  // Inquiry details
-  subject?: string;
-  message: string;
-
-  // Workflow
-  status: InquiryStatus;
-  dealerResponse?: InquiryDealerResponse;
-
-  // Timestamps
-  createdAt: string;
-  updatedAt: string;
-  respondedAt?: string;
-  closedAt?: string;
 }
+
+/**
+ * Motorcycle marketplace inquiry.
+ */
+export interface MotorcycleInquiry
+  extends InquiryWorkflow, InquiryCustomerSnapshot {
+  category: "motorcycle";
+
+  motorcycleId: string;
+  motorcycleSlug: string;
+  motorcycleTitle: string;
+  motorcycleImage?: string;
+  motorcyclePrice: number;
+
+  sellerId: string;
+  sellerName: string;
+  sellerType: MotorcycleSellerType;
+}
+
+/**
+ * Bicycle marketplace inquiry.
+ */
+export interface BicycleInquiry
+  extends InquiryWorkflow, InquiryCustomerSnapshot {
+  category: "bicycle";
+
+  bicycleId: string;
+  bicycleSlug: string;
+  bicycleTitle: string;
+  bicycleImage?: string;
+  bicyclePrice: number;
+
+  sellerId: string;
+  sellerName: string;
+  sellerType: BicycleSellerType;
+}
+
+/**
+ * Unified marketplace inquiry type.
+ */
+export type MarketplaceInquiry =
+  | CarInquiry
+  | MotorcycleInquiry
+  | BicycleInquiry;

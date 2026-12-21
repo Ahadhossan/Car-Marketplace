@@ -14,9 +14,17 @@ interface WishlistState {
 
   addToWishlist: (item: WishlistItem) => boolean;
 
-  removeFromWishlist: (itemId: string, type: WishlistItemType) => void;
+  removeFromWishlist: (
+    itemId: string,
+    type: WishlistItemType,
+    category?: WishlistCategory,
+  ) => void;
 
-  isInWishlist: (itemId: string, type: WishlistItemType) => boolean;
+  isInWishlist: (
+    itemId: string,
+    type: WishlistItemType,
+    category?: WishlistCategory,
+  ) => boolean;
 
   getCustomerWishlist: () => WishlistItem[];
 
@@ -25,15 +33,13 @@ interface WishlistState {
   clearWishlist: () => void;
 }
 
-const CAR_TYPES = ["new", "used"];
-
-const MOTORCYCLE_TYPES = ["new-motorcycle", "used-motorcycle"];
+const WISHLIST_VERSION = 4;
 
 const getCurrentCustomerId = (): string | null => {
   const authState = useCustomerAuthStore.getState();
   const currentCustomer = authState.currentCustomer;
 
-  if (!currentCustomer) {
+  if (!currentCustomer || !authState.isAuthenticated()) {
     return null;
   }
 
@@ -41,69 +47,270 @@ const getCurrentCustomerId = (): string | null => {
     (item) => item.id === currentCustomer.id,
   );
 
-  if (!customer || customer.accountStatus !== "active") {
-    return null;
-  }
+  return customer?.accountStatus === "active" ? customer.id : null;
+};
 
-  return customer.id;
+// --------------------------------------------------
+// Category and identity helpers
+// --------------------------------------------------
+
+const getCategoryFromType = (type: WishlistItemType): WishlistCategory => {
+  switch (type) {
+    case "new":
+    case "used":
+      return "car";
+
+    case "new-motorcycle":
+    case "used-motorcycle":
+      return "motorcycle";
+
+    case "new-bicycle":
+    case "used-bicycle":
+      return "bicycle";
+
+    case "part":
+      return "parts";
+
+    case "service":
+      return "service";
+
+    default:
+      return "car";
+  }
 };
 
 const getItemCategory = (item: WishlistItem): WishlistCategory => {
-  if (item.category) {
-    return item.category;
-  }
-
-  return MOTORCYCLE_TYPES.includes(item.type) ? "motorcycle" : "car";
+  return item.category ?? getCategoryFromType(item.type);
 };
 
 const getItemId = (item: WishlistItem): string => {
-  const category = getItemCategory(item);
+  if (item.itemId?.trim()) {
+    return item.itemId.trim();
+  }
 
-  return category === "motorcycle"
-    ? (item.motorcycleId ?? "")
-    : (item.carId ?? "");
+  switch (getItemCategory(item)) {
+    case "car":
+      return item.carId?.trim() ?? "";
+
+    case "motorcycle":
+      return item.motorcycleId?.trim() ?? "";
+
+    case "bicycle":
+      return item.bicycleId?.trim() ?? "";
+
+    case "parts":
+      return item.partId?.trim() ?? "";
+
+    case "service":
+      return item.serviceId?.trim() ?? "";
+
+    default:
+      return "";
+  }
 };
 
+const getItemSlug = (item: WishlistItem): string => {
+  if (item.itemSlug?.trim()) {
+    return item.itemSlug.trim();
+  }
+
+  switch (getItemCategory(item)) {
+    case "car":
+      return item.carSlug?.trim() ?? "";
+
+    case "motorcycle":
+      return item.motorcycleSlug?.trim() ?? "";
+
+    case "bicycle":
+      return item.bicycleSlug?.trim() ?? "";
+
+    case "parts":
+      return item.partSlug?.trim() ?? "";
+
+    case "service":
+      return item.serviceSlug?.trim() ?? "";
+
+    default:
+      return "";
+  }
+};
+
+const getItemTitle = (item: WishlistItem): string => {
+  if (item.itemTitle?.trim()) {
+    return item.itemTitle.trim();
+  }
+
+  switch (getItemCategory(item)) {
+    case "car":
+      return item.carTitle?.trim() ?? "";
+
+    case "motorcycle":
+      return item.motorcycleTitle?.trim() ?? "";
+
+    case "bicycle":
+      return item.bicycleTitle?.trim() ?? "";
+
+    case "parts":
+      return item.partTitle?.trim() ?? "";
+
+    case "service":
+      return item.serviceTitle?.trim() ?? "";
+
+    default:
+      return "";
+  }
+};
+
+const isValidTypeForCategory = (
+  category: WishlistCategory,
+  type: WishlistItemType,
+): boolean => {
+  switch (category) {
+    case "car":
+      return type === "new" || type === "used";
+
+    case "motorcycle":
+      return type === "new-motorcycle" || type === "used-motorcycle";
+
+    case "bicycle":
+      return type === "new-bicycle" || type === "used-bicycle";
+
+    case "parts":
+      return type === "part";
+
+    case "service":
+      return type === "service";
+
+    default:
+      return false;
+  }
+};
+
+// --------------------------------------------------
+// Validation and normalization
+// --------------------------------------------------
+
 const isValidWishlistItem = (item: WishlistItem): boolean => {
-  if (
-    !item ||
-    !Number.isFinite(item.price) ||
-    item.price < 0 ||
-    !item.brand?.trim() ||
-    !item.model?.trim() ||
-    !item.location?.trim()
-  ) {
+  if (!item || typeof item !== "object") {
     return false;
   }
 
   const category = getItemCategory(item);
 
-  if (category === "car") {
-    return (
-      CAR_TYPES.includes(item.type) &&
-      Boolean(item.carId?.trim()) &&
-      Boolean(item.carSlug?.trim()) &&
-      Boolean(item.carTitle?.trim())
-    );
+  const itemId = getItemId(item);
+  const itemSlug = getItemSlug(item);
+  const itemTitle = getItemTitle(item);
+
+  if (
+    !isValidTypeForCategory(category, item.type) ||
+    !itemId ||
+    !itemSlug ||
+    !itemTitle
+  ) {
+    return false;
   }
 
-  return (
-    MOTORCYCLE_TYPES.includes(item.type) &&
-    Boolean(item.motorcycleId?.trim()) &&
-    Boolean(item.motorcycleSlug?.trim()) &&
-    Boolean(item.motorcycleTitle?.trim())
-  );
+  if (
+    item.price !== undefined &&
+    (!Number.isFinite(item.price) || item.price < 0)
+  ) {
+    return false;
+  }
+
+  if (
+    item.estimatedPrice !== undefined &&
+    (!Number.isFinite(item.estimatedPrice) || item.estimatedPrice < 0)
+  ) {
+    return false;
+  }
+
+  if (
+    item.stock !== undefined &&
+    (!Number.isInteger(item.stock) || item.stock < 0)
+  ) {
+    return false;
+  }
+
+  if (
+    item.customerId !== undefined &&
+    item.customerId !== null &&
+    typeof item.customerId !== "string"
+  ) {
+    return false;
+  }
+
+  return true;
 };
 
 const normalizeWishlistItem = (item: WishlistItem): WishlistItem => {
   const category = getItemCategory(item);
+  const itemId = getItemId(item);
+  const itemSlug = getItemSlug(item);
+  const itemTitle = getItemTitle(item);
+
+  const image = item.image ?? item.carImage ?? "";
 
   return {
     ...item,
+
     category,
+
+    itemId,
+    itemSlug,
+    itemTitle,
+
+    image,
+
+    // Preserve legacy image field for existing UI.
+    carImage: item.carImage ?? image,
+
+    // Legacy records without customer ownership remain unassigned.
+    // Never assign another customer's saved item automatically.
     customerId: item.customerId ?? null,
+
+    addedAt:
+      typeof item.addedAt === "string" && item.addedAt
+        ? item.addedAt
+        : new Date().toISOString(),
   };
 };
+
+const getIdentityKey = (item: WishlistItem): string => {
+  return [
+    item.customerId ?? "guest",
+    getItemCategory(item),
+    item.type,
+    getItemId(item),
+  ].join("::");
+};
+
+const normalizeWishlistItems = (items: WishlistItem[]): WishlistItem[] => {
+  const uniqueItems = new Map<string, WishlistItem>();
+
+  items.forEach((item) => {
+    if (!item || typeof item !== "object") {
+      return;
+    }
+
+    const normalizedItem = normalizeWishlistItem(item);
+
+    if (!isValidWishlistItem(normalizedItem)) {
+      return;
+    }
+
+    const identity = getIdentityKey(normalizedItem);
+
+    if (!uniqueItems.has(identity)) {
+      uniqueItems.set(identity, normalizedItem);
+    }
+  });
+
+  return Array.from(uniqueItems.values());
+};
+
+// --------------------------------------------------
+// Store
+// --------------------------------------------------
 
 export const useWishlistStore = create<WishlistState>()(
   persist(
@@ -113,30 +320,27 @@ export const useWishlistStore = create<WishlistState>()(
       addToWishlist: (item) => {
         const customerId = getCurrentCustomerId();
 
-        if (!customerId || !isValidWishlistItem(item)) {
+        if (!customerId || !item || !isValidWishlistItem(item)) {
           return false;
         }
 
         const normalizedItem = normalizeWishlistItem(item);
-        const itemId = getItemId(normalizedItem);
-
-        const alreadyExists = get().items.some(
-          (existing) =>
-            existing.customerId === customerId &&
-            getItemCategory(existing) === normalizedItem.category &&
-            getItemId(existing) === itemId &&
-            existing.type === normalizedItem.type,
-        );
-
-        if (alreadyExists) {
-          return false;
-        }
 
         const newItem: WishlistItem = {
           ...normalizedItem,
           customerId,
           addedAt: new Date().toISOString(),
         };
+
+        const identity = getIdentityKey(newItem);
+
+        const alreadyExists = get().items.some(
+          (existing) => getIdentityKey(existing) === identity,
+        );
+
+        if (alreadyExists) {
+          return false;
+        }
 
         set((state) => ({
           items: [newItem, ...state.items],
@@ -145,37 +349,43 @@ export const useWishlistStore = create<WishlistState>()(
         return true;
       },
 
-      removeFromWishlist: (itemId, type) => {
+      removeFromWishlist: (itemId, type, category) => {
         const customerId = getCurrentCustomerId();
 
-        if (!customerId || !itemId.trim()) {
+        if (!customerId || !itemId?.trim()) {
           return;
         }
 
+        const resolvedCategory = category ?? getCategoryFromType(type);
+
         set((state) => ({
-          items: state.items.filter(
-            (item) =>
-              !(
-                item.customerId === customerId &&
-                item.type === type &&
-                getItemId(item) === itemId
-              ),
-          ),
+          items: state.items.filter((item) => {
+            const matchesIdentity =
+              item.customerId === customerId &&
+              item.type === type &&
+              getItemId(item) === itemId &&
+              getItemCategory(item) === resolvedCategory;
+
+            return !matchesIdentity;
+          }),
         }));
       },
 
-      isInWishlist: (itemId, type) => {
+      isInWishlist: (itemId, type, category) => {
         const customerId = getCurrentCustomerId();
 
-        if (!customerId || !itemId.trim()) {
+        if (!customerId || !itemId?.trim()) {
           return false;
         }
+
+        const resolvedCategory = category ?? getCategoryFromType(type);
 
         return get().items.some(
           (item) =>
             item.customerId === customerId &&
             item.type === type &&
-            getItemId(item) === itemId,
+            getItemId(item) === itemId &&
+            getItemCategory(item) === resolvedCategory,
         );
       },
 
@@ -217,25 +427,21 @@ export const useWishlistStore = create<WishlistState>()(
     }),
     {
       name: "autonest-wishlist",
-      version: 3,
+      version: WISHLIST_VERSION,
 
       migrate: (persistedState) => {
         const state = persistedState as Partial<WishlistState> | undefined;
 
         return {
           ...state,
-          items: (state?.items ?? []).map((item) =>
-            normalizeWishlistItem(item),
-          ),
+          items: normalizeWishlistItems(state?.items ?? []),
         };
       },
 
       merge: (persistedState, currentState) => {
         const persisted = persistedState as Partial<WishlistState> | undefined;
 
-        const normalizedItems = (persisted?.items ?? [])
-          .map(normalizeWishlistItem)
-          .filter(isValidWishlistItem);
+        const normalizedItems = normalizeWishlistItems(persisted?.items ?? []);
 
         return {
           ...currentState,

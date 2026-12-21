@@ -1,127 +1,326 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+
 import type {
   ComparisonCategory,
   ComparisonItem,
   ComparisonItemType,
 } from "../types/comparison";
+
 import { useCustomerAuthStore } from "./customerAuthStore";
 import { useDealerAuthStore } from "./dealerAuthStore";
 
-const MAX_COMPARISON_ITEMS = 3;
+const MAX_COMPARISON_ITEMS_PER_CATEGORY = 3;
+
+const COMPARISON_VERSION = 3;
 
 interface ComparisonState {
   items: ComparisonItem[];
 
   addToComparison: (item: ComparisonItem) => boolean;
-  removeFromComparison: (itemId: string, type: ComparisonItemType) => void;
-  isInComparison: (itemId: string, type: ComparisonItemType) => boolean;
-  clearComparison: () => void;
+
+  removeFromComparison: (
+    itemId: string,
+    type: ComparisonItemType,
+    category?: ComparisonCategory,
+  ) => void;
+
+  isInComparison: (
+    itemId: string,
+    type: ComparisonItemType,
+    category?: ComparisonCategory,
+  ) => boolean;
+
+  getCustomerComparison: () => ComparisonItem[];
+
+  getCustomerComparisonByCategory: (
+    category: ComparisonCategory,
+  ) => ComparisonItem[];
+
+  clearComparison: (category?: ComparisonCategory) => void;
 }
 
-const getItemCategory = (item: ComparisonItem): ComparisonCategory => {
-  if (item.category) {
-    return item.category;
-  }
-
-  return item.type === "new-motorcycle" || item.type === "used-motorcycle"
-    ? "motorcycle"
-    : "car";
-};
-
-const getItemId = (item: ComparisonItem): string => {
-  return getItemCategory(item) === "motorcycle"
-    ? (item.motorcycleId ?? "")
-    : (item.carId ?? "");
-};
+// --------------------------------------------------
+// Customer authentication
+// --------------------------------------------------
 
 const getCurrentCustomerId = (): string | null => {
-  const authState = useCustomerAuthStore.getState();
+  const customerState = useCustomerAuthStore.getState();
   const dealerState = useDealerAuthStore.getState();
 
   if (dealerState.currentDealer && dealerState.isAuthenticated()) {
     return null;
   }
 
-  if (!authState.isAuthenticated()) {
+  if (!customerState.isAuthenticated()) {
     return null;
   }
 
-  const customer = authState.currentCustomer;
+  const currentCustomer = customerState.currentCustomer;
 
-  if (!customer?.id || customer.accountStatus !== "active") {
+  if (!currentCustomer?.id) {
     return null;
   }
 
-  return customer.id;
+  const latestCustomer = customerState.customers.find(
+    (customer) => customer.id === currentCustomer.id,
+  );
+
+  if (!latestCustomer || latestCustomer.accountStatus !== "active") {
+    return null;
+  }
+
+  return latestCustomer.id;
 };
 
-const isOwnedByCurrentUser = (
+const isOwnedByCustomer = (
   item: ComparisonItem,
-  customerId: string | null,
+  customerId: string,
 ): boolean => {
-  return Boolean(customerId) && item.customerId === customerId;
+  return item.customerId === customerId;
+};
+
+// --------------------------------------------------
+// Category and identity helpers
+// --------------------------------------------------
+
+const getCategoryFromType = (type: ComparisonItemType): ComparisonCategory => {
+  switch (type) {
+    case "new":
+    case "used":
+      return "car";
+
+    case "new-motorcycle":
+    case "used-motorcycle":
+      return "motorcycle";
+
+    case "new-bicycle":
+    case "used-bicycle":
+      return "bicycle";
+
+    case "part":
+      return "part";
+
+    case "service":
+      return "service";
+
+    default:
+      return "car";
+  }
+};
+
+const getItemCategory = (item: ComparisonItem): ComparisonCategory => {
+  return item.category ?? getCategoryFromType(item.type);
+};
+
+const getItemId = (item: ComparisonItem): string => {
+  if (item.itemId?.trim()) {
+    return item.itemId.trim();
+  }
+
+  switch (getItemCategory(item)) {
+    case "car":
+      return item.carId?.trim() ?? "";
+
+    case "motorcycle":
+      return item.motorcycleId?.trim() ?? "";
+
+    case "bicycle":
+      return item.bicycleId?.trim() ?? "";
+
+    case "part":
+      return item.partId?.trim() ?? "";
+
+    case "service":
+      return item.serviceId?.trim() ?? "";
+
+    default:
+      return "";
+  }
+};
+
+const getItemSlug = (item: ComparisonItem): string => {
+  if (item.itemSlug?.trim()) {
+    return item.itemSlug.trim();
+  }
+
+  switch (getItemCategory(item)) {
+    case "car":
+      return item.carSlug?.trim() ?? "";
+
+    case "motorcycle":
+      return item.motorcycleSlug?.trim() ?? "";
+
+    case "bicycle":
+      return item.bicycleSlug?.trim() ?? "";
+
+    case "part":
+      return item.partSlug?.trim() ?? "";
+
+    case "service":
+      return item.serviceSlug?.trim() ?? "";
+
+    default:
+      return "";
+  }
+};
+
+const getItemTitle = (item: ComparisonItem): string => {
+  if (item.itemTitle?.trim()) {
+    return item.itemTitle.trim();
+  }
+
+  switch (getItemCategory(item)) {
+    case "car":
+      return item.carTitle?.trim() ?? "";
+
+    case "motorcycle":
+      return item.motorcycleTitle?.trim() ?? "";
+
+    case "bicycle":
+      return item.bicycleTitle?.trim() ?? "";
+
+    case "part":
+      return item.partTitle?.trim() ?? "";
+
+    case "service":
+      return item.serviceTitle?.trim() ?? "";
+
+    default:
+      return "";
+  }
+};
+
+const isValidTypeForCategory = (
+  category: ComparisonCategory,
+  type: ComparisonItemType,
+): boolean => {
+  switch (category) {
+    case "car":
+      return type === "new" || type === "used";
+
+    case "motorcycle":
+      return type === "new-motorcycle" || type === "used-motorcycle";
+
+    case "bicycle":
+      return type === "new-bicycle" || type === "used-bicycle";
+
+    case "part":
+      return type === "part";
+
+    case "service":
+      return type === "service";
+
+    default:
+      return false;
+  }
+};
+
+const getIdentityKey = (item: ComparisonItem): string => {
+  return [
+    item.customerId ?? "guest",
+    getItemCategory(item),
+    item.type,
+    getItemId(item),
+  ].join("::");
+};
+
+// --------------------------------------------------
+// Validation and normalization
+// --------------------------------------------------
+
+const isValidOptionalNumber = (
+  value: number | undefined,
+  minimum = 0,
+): boolean => {
+  return value === undefined || (Number.isFinite(value) && value >= minimum);
 };
 
 const normalizeComparisonItem = (
-  item: ComparisonItem,
+  rawItem: ComparisonItem,
 ): ComparisonItem | null => {
-  const category = getItemCategory(item);
-  const itemId = getItemId(item);
-
-  if (!itemId || !item.type) {
+  if (!rawItem || typeof rawItem !== "object") {
     return null;
   }
 
-  if (category === "car" && item.type !== "new" && item.type !== "used") {
-    return null;
-  }
+  const category = getItemCategory(rawItem);
+
+  const itemId = getItemId(rawItem);
+  const itemSlug = getItemSlug(rawItem);
+  const itemTitle = getItemTitle(rawItem);
 
   if (
-    category === "motorcycle" &&
-    item.type !== "new-motorcycle" &&
-    item.type !== "used-motorcycle"
+    !itemId ||
+    !rawItem.type ||
+    !isValidTypeForCategory(category, rawItem.type)
   ) {
     return null;
   }
 
   if (
-    !Number.isFinite(item.price) ||
-    item.price < 0 ||
-    !Number.isFinite(item.manufacturingYear)
+    !isValidOptionalNumber(rawItem.price) ||
+    !isValidOptionalNumber(rawItem.estimatedPrice) ||
+    !isValidOptionalNumber(rawItem.manufacturingYear, 0) ||
+    !isValidOptionalNumber(rawItem.registrationYear, 0) ||
+    !isValidOptionalNumber(rawItem.engineCC) ||
+    !isValidOptionalNumber(rawItem.motorPowerKW) ||
+    !isValidOptionalNumber(rawItem.batteryCapacityKWh) ||
+    !isValidOptionalNumber(rawItem.rangeKm) ||
+    !isValidOptionalNumber(rawItem.mileage) ||
+    !isValidOptionalNumber(rawItem.gearCount)
+  ) {
+    return null;
+  }
+
+  if (
+    rawItem.customerId !== undefined &&
+    rawItem.customerId !== null &&
+    typeof rawItem.customerId !== "string"
   ) {
     return null;
   }
 
   return {
-    ...item,
+    ...rawItem,
+
     category,
-    customerId: item.customerId ?? null,
+
+    itemId,
+    itemSlug,
+    itemTitle,
+
+    image: rawItem.image ?? rawItem.carImage ?? "",
+    carImage: rawItem.carImage ?? rawItem.image ?? "",
+
+    customerId: rawItem.customerId ?? null,
   };
 };
 
 const normalizeComparisonItems = (
-  items: ComparisonItem[],
+  rawItems: ComparisonItem[],
 ): ComparisonItem[] => {
-  const seen = new Set<string>();
-  const normalized: ComparisonItem[] = [];
+  const uniqueItems = new Map<string, ComparisonItem>();
 
-  for (const rawItem of items) {
+  for (const rawItem of rawItems) {
     const item = normalizeComparisonItem(rawItem);
 
-    if (!item) continue;
+    if (!item) {
+      continue;
+    }
 
-    const itemId = getItemId(item);
-    const key = `${item.customerId ?? "guest"}:${item.category}:${item.type}:${itemId}`;
+    const identity = getIdentityKey(item);
 
-    if (seen.has(key)) continue;
-
-    seen.add(key);
-    normalized.push(item);
+    if (!uniqueItems.has(identity)) {
+      uniqueItems.set(identity, item);
+    }
   }
 
-  return normalized;
+  return Array.from(uniqueItems.values());
 };
+
+// --------------------------------------------------
+// Store
+// --------------------------------------------------
 
 export const useComparisonStore = create<ComparisonState>()(
   persist(
@@ -141,33 +340,36 @@ export const useComparisonStore = create<ComparisonState>()(
           return false;
         }
 
-        const currentItems = get().items.filter((existing) =>
-          isOwnedByCurrentUser(existing, customerId),
-        );
-
-        const itemId = getItemId(item);
         const category = getItemCategory(item);
-
-        const alreadyExists = currentItems.some(
-          (existing) =>
-            getItemCategory(existing) === category &&
-            getItemId(existing) === itemId &&
-            existing.type === item.type,
-        );
-
-        if (alreadyExists) {
-          return false;
-        }
-
-        if (currentItems.length >= MAX_COMPARISON_ITEMS) {
-          return false;
-        }
 
         const newItem: ComparisonItem = {
           ...item,
           category,
           customerId,
         };
+
+        const currentItems = get().items.filter((existing) =>
+          isOwnedByCustomer(existing, customerId),
+        );
+
+        const identity = getIdentityKey(newItem);
+
+        const alreadyExists = currentItems.some(
+          (existing) => getIdentityKey(existing) === identity,
+        );
+
+        if (alreadyExists) {
+          return false;
+        }
+
+        // Maximum 3 items within the same category.
+        const categoryItems = currentItems.filter(
+          (existing) => getItemCategory(existing) === category,
+        );
+
+        if (categoryItems.length >= MAX_COMPARISON_ITEMS_PER_CATEGORY) {
+          return false;
+        }
 
         set((state) => ({
           items: [...state.items, newItem],
@@ -176,51 +378,97 @@ export const useComparisonStore = create<ComparisonState>()(
         return true;
       },
 
-      removeFromComparison: (itemId, type) => {
+      removeFromComparison: (itemId, type, category) => {
         const customerId = getCurrentCustomerId();
 
-        if (!customerId) return;
+        if (!customerId || !itemId?.trim()) {
+          return;
+        }
+
+        const resolvedCategory = category ?? getCategoryFromType(type);
 
         set((state) => ({
-          items: state.items.filter(
-            (item) =>
-              !(
-                isOwnedByCurrentUser(item, customerId) &&
-                getItemId(item) === itemId &&
-                item.type === type
-              ),
-          ),
+          items: state.items.filter((item) => {
+            const matchesItem =
+              isOwnedByCustomer(item, customerId) &&
+              getItemId(item) === itemId &&
+              item.type === type &&
+              getItemCategory(item) === resolvedCategory;
+
+            return !matchesItem;
+          }),
         }));
       },
 
-      isInComparison: (itemId, type) => {
+      isInComparison: (itemId, type, category) => {
         const customerId = getCurrentCustomerId();
 
-        if (!customerId) return false;
+        if (!customerId || !itemId?.trim()) {
+          return false;
+        }
+
+        const resolvedCategory = category ?? getCategoryFromType(type);
 
         return get().items.some(
           (item) =>
-            isOwnedByCurrentUser(item, customerId) &&
+            isOwnedByCustomer(item, customerId) &&
             getItemId(item) === itemId &&
-            item.type === type,
+            item.type === type &&
+            getItemCategory(item) === resolvedCategory,
         );
       },
 
-      clearComparison: () => {
+      getCustomerComparison: () => {
         const customerId = getCurrentCustomerId();
 
-        if (!customerId) return;
+        if (!customerId) {
+          return [];
+        }
+
+        return get().items.filter((item) =>
+          isOwnedByCustomer(item, customerId),
+        );
+      },
+
+      getCustomerComparisonByCategory: (category) => {
+        const customerId = getCurrentCustomerId();
+
+        if (!customerId) {
+          return [];
+        }
+
+        return get().items.filter(
+          (item) =>
+            isOwnedByCustomer(item, customerId) &&
+            getItemCategory(item) === category,
+        );
+      },
+
+      clearComparison: (category) => {
+        const customerId = getCurrentCustomerId();
+
+        if (!customerId) {
+          return;
+        }
 
         set((state) => ({
-          items: state.items.filter(
-            (item) => !isOwnedByCurrentUser(item, customerId),
-          ),
+          items: state.items.filter((item) => {
+            if (!isOwnedByCustomer(item, customerId)) {
+              return true;
+            }
+
+            if (!category) {
+              return false;
+            }
+
+            return getItemCategory(item) !== category;
+          }),
         }));
       },
     }),
     {
       name: "autonest-comparison",
-      version: 2,
+      version: COMPARISON_VERSION,
 
       migrate: (persistedState) => {
         const state = persistedState as

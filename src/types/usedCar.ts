@@ -6,6 +6,16 @@ export type UsedCarTransmission = "Automatic" | "Manual";
 
 export type SellerType = "individual" | "dealer";
 
+/**
+ * Controls whether a used car listing is publicly visible.
+ * Separate from vehicle availability (`status`).
+ */
+export type UsedCarListingStatus =
+  | "pending"
+  | "active"
+  | "inactive"
+  | "suspended";
+
 export type UsedCarInspectionStatus =
   | "not_inspected"
   | "scheduled"
@@ -118,6 +128,10 @@ export interface UsedCar {
   documents?: UsedCarDocument[];
 
   status: "available" | "sold" | "pending";
+
+  // Public listing lifecycle — separate from availability (`status`).
+  // Optional for backward compatibility with existing persisted records.
+  listingStatus?: UsedCarListingStatus;
 
   createdAt: string;
 }
