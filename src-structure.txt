@@ -1,0 +1,277 @@
+﻿Folder PATH listing for volume OS
+Volume serial number is 00000047 46C9:774D
+C:\USERS\SHIFAT\DOWNLOADS\CAR WEBSITE\AUTONEST\SRC
+|   App.css
+|   App.tsx
+|   index.css
+|   main.tsx
+|   
++---app
+|       ThemeProvider.tsx
+|       
++---assets
+|       hero.png
+|       react.svg
+|       vite.svg
+|       
++---components
+|   +---cars
+|   |       CarInspectionChecklist.tsx
+|   |       
+|   +---common
+|   |       CarImageGallery.tsx
+|   |       CompareButton.tsx
+|   |       EMICalculator.tsx
+|   |       Footer.tsx
+|   |       Navbar.tsx
+|   |       PlaceholderPage.tsx
+|   |       ThemeToggle.tsx
+|   |       TotalCostEstimator.tsx
+|   |       WishlistButton.tsx
+|   |       
+|   +---feedback
+|   \---ui
++---data
+|       bicycles.ts
+|       dealers.ts
+|       motorcycles.ts
+|       newCars.ts
+|       usedCars.ts
+|       
++---features
+|   +---About
+|   |   \---pages
+|   |           AboutPage.tsx
+|   |           
+|   +---admin
+|   |   +---auth
+|   |   |   +---components
+|   |   |   |       ProtectedAdminRoute.tsx
+|   |   |   |       
+|   |   |   \---pages
+|   |   |           AdminLoginPage.tsx
+|   |   |           
+|   |   +---layouts
+|   |   |       AdminLayout.tsx
+|   |   |       
+|   |   \---pages
+|   |           AdminAuthorizedDealerAccountsPage.tsx
+|   |           AdminBookingManagementPage.tsx
+|   |           AdminCustomerAccountsPage.tsx
+|   |           AdminDashboardPage.tsx
+|   |           AdminDealerApplicationsPage.tsx
+|   |           AdminDealersPage.tsx
+|   |           AdminPasswordResetHistoryPage.tsx
+|   |           AdminProfilePage.tsx
+|   |           AdminPromotionManagementPage.tsx
+|   |           AdminShowroomAccountsPage.tsx
+|   |           
+|   +---bicycles
+|   |   +---components
+|   |   |       BicycleCard.tsx
+|   |   |       
+|   |   \---pages
+|   |           BicycleDetailsPage.tsx
+|   |           BicycleEditPage.tsx
+|   |           BicycleMyListingsPage.tsx
+|   |           BicycleSellPage.tsx
+|   |           NewBicyclesPage.tsx
+|   |           UsedBicyclesPage.tsx
+|   |           
+|   +---comparison
+|   |   +---components
+|   |   |       FloatingCompareBar.tsx
+|   |   |       
+|   |   \---pages
+|   |           ComparisonPage.tsx
+|   |           
+|   +---contact
+|   |   \---pages
+|   |           ContactPage.tsx
+|   |           
+|   +---customer
+|   |   +---account
+|   |   |   +---components
+|   |   |   |       CustomerBookingsSection.tsx
+|   |   |   |       CustomerInquiriesSection.tsx
+|   |   |   |       CustomerOffersSection.tsx
+|   |   |   |       
+|   |   |   \---pages
+|   |   |           CustomerAccountPage.tsx
+|   |   |           MyCarListingsPage.tsx
+|   |   |           MyTestDrivesPage.tsx
+|   |   |           SavedSearchesPage.tsx
+|   |   |           
+|   |   +---auth
+|   |   |   +---components
+|   |   |   |       CustomerProtectedRoute.tsx
+|   |   |   |       
+|   |   |   \---pages
+|   |   |           CustomerChangePasswordPage.tsx
+|   |   |           CustomerLoginPage.tsx
+|   |   |           CustomerRegisterPage.tsx
+|   |   |           MyBookingsPage.tsx
+|   |   |           
+|   |   \---types
+|   |           customer.ts
+|   |           usedCar.ts
+|   |           
+|   +---dashboard
+|   +---dealer
+|   |   +---auth
+|   |   |   \---pages
+|   |   |           DealerChangePasswordPage.tsx
+|   |   |           DealerLoginPage.tsx
+|   |   |           DealerRegisterPage.tsx
+|   |   |           
+|   |   +---dashboard
+|   |   |   +---layouts
+|   |   |   |       DealerDashboardLayout.tsx
+|   |   |   |       
+|   |   |   \---pages
+|   |   |           AddNewCarPage.tsx
+|   |   |           BrandAuthorizationPage.tsx
+|   |   |           BusinessDocumentsPage.tsx
+|   |   |           DealerBookingsPage.tsx
+|   |   |           DealerDashboardPage.tsx
+|   |   |           DealerInquiriesPage.tsx
+|   |   |           DealerInventoryPage.tsx
+|   |   |           DealerProfilePage.tsx
+|   |   |           DealerTestDrivesPage.tsx
+|   |   |           OffersPromotionsPage.tsx
+|   |   |           ShowroomProfilePage.tsx
+|   |   |           
+|   |   \---registration
+|   |       \---pages
+|   |               AuthorizedDealerRegistrationPage.tsx
+|   |               DealerRegistrationCategoryPage.tsx
+|   |               RegisteredShowroomRegistrationPage.tsx
+|   |               
+|   +---dealers
+|   |   \---pages
+|   |           DealerDetailsPage.tsx
+|   |           DealersPage.tsx
+|   |           ShowroomDetailsPage.tsx
+|   |           ShowroomsPage.tsx
+|   |           
+|   +---home
+|   |   +---components
+|   |   |       CarCard.tsx
+|   |   |       CarCategories.tsx
+|   |   |       CarSearch.tsx
+|   |   |       FeaturedCars.tsx
+|   |   |       FeaturedNewCars.tsx
+|   |   |       FeaturedShowrooms.tsx
+|   |   |       PopularBrands.tsx
+|   |   |       PopularSearches.tsx
+|   |   |       RecentlyViewedCars.tsx
+|   |   |       SellerCTA.tsx
+|   |   |       SpecialOffersSection.tsx
+|   |   |       
+|   |   \---pages
+|   |           HomePage.tsx
+|   |           
+|   +---motorcycles
+|   |   +---components
+|   |   |       MotorcycleCard.tsx
+|   |   |       
+|   |   \---pages
+|   |           MotorcycleDetailsPage.tsx
+|   |           MotorcycleEditPage.tsx
+|   |           MotorcycleMyListingsPage.tsx
+|   |           MotorcycleSellPage.tsx
+|   |           NewMotorcyclesPage.tsx
+|   |           UsedMotorcyclesPage.tsx
+|   |           
+|   +---new-cars
+|   |   +---components
+|   |   |       BookingForm.tsx
+|   |   |       NewCarCard.tsx
+|   |   |       
+|   |   \---pages
+|   |           BookingConfirmationPage.tsx
+|   |           NewCarBookingPage.tsx
+|   |           NewCarDetailsPage.tsx
+|   |           NewCarsPage.tsx
+|   |           
+|   +---offer
+|   |   +---pages
+|   |   |       DealerOffersPage.tsx
+|   |   |       
+|   |   +---store
+|   |   |       offerStore.ts
+|   |   |       
+|   |   \---types
+|   |           offer.ts
+|   |           
+|   +---promotions
+|   |   \---pages
+|   |           PromotionsPage.tsx
+|   |           
+|   +---sell-car
+|   |   \---pages
+|   |           CreateCarListingPage.tsx
+|   |           SellCarPage.tsx
+|   |           
+|   +---test-drive
+|   |   \---pages
+|   |           TestDrivePage.tsx
+|   |           
+|   +---used-cars
+|   |   +---components
+|   |   |       CarPartsExplorer.tsx
+|   |   |       PriceEstimator.tsx
+|   |   |       UsedCarCard.tsx
+|   |   |       
+|   |   \---pages
+|   |           UsedCarDetailsPage.tsx
+|   |           UsedCarsPage.tsx
+|   |           
+|   \---wishlist
+|       \---pages
+|               WishlistPage.tsx
+|               
++---hooks
++---i18n
+|       LanguageContext.tsx
+|       
++---layouts
+|       MainLayout.tsx
+|       
++---services
++---store
+|       adminAuthStore.ts
+|       adminPasswordResetHistoryStore.ts
+|       bicycleStore.ts
+|       bookingStore.ts
+|       comparisonStore.ts
+|       customerAuthStore.ts
+|       dealerAuthStore.ts
+|       dealerPromotionsStore.ts
+|       inquiryStore.ts
+|       motorcycleStore.ts
+|       newCarStore.ts
+|       promotionStore.ts
+|       recentlyViewedStore.ts
+|       reportStore.ts
+|       savedSearchStore.ts
+|       testDriveStore.ts
+|       themeStore.ts
+|       usedCarStore.ts
+|       wishlistStore.ts
+|       
++---styles
++---types
+|       bicycle.ts
+|       booking.ts
+|       comparison.ts
+|       inquiry.ts
+|       motorcycle.ts
+|       newCar.ts
+|       report.ts
+|       savedSearch.ts
+|       testDrive.ts
+|       usedCar.ts
+|       wishlist.ts
+|       
+\---utils

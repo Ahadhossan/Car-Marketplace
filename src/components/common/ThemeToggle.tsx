@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Monitor, Moon, Sun } from "lucide-react";
 import { useThemeStore } from "../../store/themeStore";
-import { useLanguage } from "../../i18n/LanguageContext";
+import { useLanguage } from "../../i18n/useLanguage";
 
 function ThemeToggle() {
   const themeMode = useThemeStore((state) => state.themeMode);

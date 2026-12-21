@@ -5,6 +5,39 @@ import HomePage from "./features/home/pages/HomePage";
 import PlaceholderPage from "./components/common/PlaceholderPage";
 import ThemeProvider from "./app/ThemeProvider";
 
+// Parts & Accessories
+import PartsHomePage from "./features/parts/pages/PartsHomePage";
+import PartDetailsPage from "./features/parts/pages/PartDetailsPage";
+
+// Car Parts
+import EngineMechanicalPage from "./features/parts/pages/car/EngineMechanicalPage";
+import ElectricalElectronicsPage from "./features/parts/pages/car/ElectricalElectronicsPage";
+import ExteriorBodyPartsPage from "./features/parts/pages/car/ExteriorBodyPartsPage";
+import InteriorComfortPage from "./features/parts/pages/car/InteriorComfortPage";
+import WheelsTyresPage from "./features/parts/pages/car/WheelsTyresPage";
+import BrakesSuspensionPage from "./features/parts/pages/car/BrakesSuspensionPage";
+import LubricantsCarePage from "./features/parts/pages/car/LubricantsCarePage";
+import SafetyAccessoriesPage from "./features/parts/pages/car/SafetyAccessoriesPage";
+
+// Motorcycle Parts
+import MotorcycleEngineMechanicalPage from "./features/parts/pages/motorcycle/EngineMechanicalPage";
+import MotorcycleBodyExteriorPage from "./features/parts/pages/motorcycle/BodyExteriorPage";
+import MotorcycleTyresWheelsBrakesPage from "./features/parts/pages/motorcycle/TyresWheelsBrakesPage";
+import MotorcycleHelmetsRidingGearPage from "./features/parts/pages/motorcycle/HelmetsRidingGearPage";
+import MotorcycleElectricalLightingPage from "./features/parts/pages/motorcycle/ElectricalLightingPage";
+import MotorcycleLubricantsAccessoriesPage from "./features/parts/pages/motorcycle/LubricantsAccessoriesPage";
+
+// Bicycle Parts
+import BicycleFramesForksPage from "./features/parts/pages/bicycle/FramesForksPage";
+import BicycleChainsGearsPedalsPage from "./features/parts/pages/bicycle/ChainsGearsPedalsPage";
+import BicycleBrakesWheelsPage from "./features/parts/pages/bicycle/BrakesWheelsPage";
+import BicycleSaddlesHandlebarsPage from "./features/parts/pages/bicycle/SaddlesHandlebarsPage";
+import BicycleLightsSafetyPage from "./features/parts/pages/bicycle/LightsSafetyPage";
+import BicycleRepairToolsKitsPage from "./features/parts/pages/bicycle/RepairToolsKitsPage";
+
+// Tools & Workshop
+import ToolsWorkshopEquipmentPage from "./features/parts/pages/tools/ToolsWorkshopEquipmentPage";
+
 // New Cars
 import NewCarsPage from "./features/new-cars/pages/NewCarsPage";
 import NewCarDetailsPage from "./features/new-cars/pages/NewCarDetailsPage";
@@ -25,6 +58,14 @@ import MotorcycleDetailsPage from "./features/motorcycles/pages/MotorcycleDetail
 import MotorcycleSellPage from "./features/motorcycles/pages/MotorcycleSellPage";
 import MotorcycleMyListingsPage from "./features/motorcycles/pages/MotorcycleMyListingsPage";
 import MotorcycleEditPage from "./features/motorcycles/pages/MotorcycleEditPage";
+
+// Bicycles
+import NewBicyclesPage from "./features/bicycles/pages/NewBicyclesPage";
+import UsedBicyclesPage from "./features/bicycles/pages/UsedBicyclesPage";
+import BicycleDetailsPage from "./features/bicycles/pages/BicycleDetailsPage";
+import BicycleSellPage from "./features/bicycles/pages/BicycleSellPage";
+import BicycleMyListingsPage from "./features/bicycles/pages/BicycleMyListingsPage";
+import BicycleEditPage from "./features/bicycles/pages/BicycleEditPage";
 
 // Dealer and Showroom Directory
 import DealerDetailsPage from "./features/dealers/pages/DealerDetailsPage";
@@ -58,12 +99,16 @@ import CustomerAccountPage from "./features/customer/account/pages/CustomerAccou
 import MyCarListingsPage from "./features/customer/account/pages/MyCarListingsPage";
 import SavedSearchesPage from "./features/customer/account/pages/SavedSearchesPage";
 
-// Dealer Authentication
+// Authorized Dealer Authentication
 import DealerLoginPage from "./features/dealer/auth/pages/DealerLoginPage";
 import DealerRegisterPage from "./features/dealer/auth/pages/DealerRegisterPage";
 import DealerChangePasswordPage from "./features/dealer/auth/pages/DealerChangePasswordPage";
 
-// Dealer Dashboard
+// Registered Showroom Authentication
+import ShowroomLoginPage from "./features/dealer/auth/pages/ShowroomLoginPage";
+import ShowroomRegisterPage from "./features/dealer/auth/pages/ShowroomRegisterPage";
+
+// Dealer / Showroom Dashboard
 import DealerDashboardPage from "./features/dealer/dashboard/pages/DealerDashboardPage";
 import DealerDashboardLayout from "./features/dealer/dashboard/layouts/DealerDashboardLayout";
 import AddNewCarPage from "./features/dealer/dashboard/pages/AddNewCarPage";
@@ -106,81 +151,257 @@ function App() {
   return (
     <ThemeProvider>
       <Routes>
-        {/* Main Website Layout */}
+        {/* =====================================================
+            PUBLIC WEBSITE
+        ===================================================== */}
+
         <Route element={<MainLayout />}>
-          {/* Homepage */}
           <Route path="/" element={<HomePage />} />
 
-          {/* New Cars Marketplace */}
+          {/* CARS */}
           <Route path="/new-cars" element={<NewCarsPage />} />
           <Route path="/new-cars/:slug" element={<NewCarDetailsPage />} />
           <Route path="/new-cars/:slug/book" element={<BookingPage />} />
 
-          {/* Test Drive */}
           <Route
             path="/new-cars/:slug/test-drive"
             element={<TestDrivePage />}
           />
 
-          {/* Used Cars Marketplace */}
           <Route path="/cars" element={<UsedCarsPage />} />
           <Route path="/cars/:slug" element={<UsedCarDetailsPage />} />
 
-          {/* New Motorcycles Marketplace */}
+          {/* MOTORCYCLES */}
           <Route path="/new-motorcycles" element={<NewMotorcyclesPage />} />
-
-          {/* Used Motorcycles Marketplace */}
           <Route path="/motorcycles" element={<UsedMotorcyclesPage />} />
 
-          {/* Motorcycle Details */}
           <Route
             path="/new-motorcycles/:slug"
             element={<MotorcycleDetailsPage />}
           />
+
           <Route
             path="/motorcycles/:slug"
             element={<MotorcycleDetailsPage />}
           />
 
-          {/* Motorcycle Listing Edit */}
           <Route
             path="/new-motorcycles/:slug/edit"
             element={<MotorcycleEditPage />}
           />
+
           <Route
             path="/motorcycles/:slug/edit"
             element={<MotorcycleEditPage />}
           />
 
-          {/* Motorcycle Selling */}
           <Route path="/sell-motorcycle" element={<MotorcycleSellPage />} />
 
-          {/* Motorcycle My Listings */}
+          {/* BICYCLES */}
+          <Route path="/new-bicycles" element={<NewBicyclesPage />} />
+          <Route path="/new-bicycles/:slug" element={<BicycleDetailsPage />} />
+
           <Route
-            path="/account/my-motorcycle-listings"
-            element={<MotorcycleMyListingsPage />}
+            path="/new-bicycles/:slug/edit"
+            element={<BicycleEditPage />}
           />
 
-          {/* Booking Confirmation */}
+          <Route path="/bicycles" element={<UsedBicyclesPage />} />
+          <Route path="/bicycles/:slug" element={<BicycleDetailsPage />} />
+
+          <Route path="/bicycles/:slug/edit" element={<BicycleEditPage />} />
+
+          <Route path="/sell-bicycle" element={<BicycleSellPage />} />
+
+          {/* =====================================================
+              PARTS & ACCESSORIES
+          ===================================================== */}
+
+          <Route path="/parts" element={<PartsHomePage />} />
+
+          {/* CAR PARTS */}
+          <Route
+            path="/parts/car/engine-mechanical"
+            element={<EngineMechanicalPage />}
+          />
+
+          <Route
+            path="/parts/car/electrical-electronics"
+            element={<ElectricalElectronicsPage />}
+          />
+
+          <Route
+            path="/parts/car/exterior-body-parts"
+            element={<ExteriorBodyPartsPage />}
+          />
+
+          <Route
+            path="/parts/car/interior-comfort"
+            element={<InteriorComfortPage />}
+          />
+
+          <Route path="/parts/car/wheels-tyres" element={<WheelsTyresPage />} />
+
+          <Route
+            path="/parts/car/brakes-suspension"
+            element={<BrakesSuspensionPage />}
+          />
+
+          <Route
+            path="/parts/car/lubricants-care"
+            element={<LubricantsCarePage />}
+          />
+
+          <Route
+            path="/parts/car/safety-accessories"
+            element={<SafetyAccessoriesPage />}
+          />
+
+          {/* MOTORCYCLE PARTS */}
+          <Route
+            path="/parts/motorcycle/engine-mechanical"
+            element={<MotorcycleEngineMechanicalPage />}
+          />
+
+          <Route
+            path="/parts/motorcycle/body-exterior"
+            element={<MotorcycleBodyExteriorPage />}
+          />
+
+          <Route
+            path="/parts/motorcycle/tyres-wheels-brakes"
+            element={<MotorcycleTyresWheelsBrakesPage />}
+          />
+
+          <Route
+            path="/parts/motorcycle/helmets-riding-gear"
+            element={<MotorcycleHelmetsRidingGearPage />}
+          />
+
+          <Route
+            path="/parts/motorcycle/electrical-electronics"
+            element={<MotorcycleElectricalLightingPage />}
+          />
+
+          <Route
+            path="/parts/motorcycle/lubricants-accessories"
+            element={<MotorcycleLubricantsAccessoriesPage />}
+          />
+
+          {/* BICYCLE PARTS */}
+          <Route
+            path="/parts/bicycle/frames-forks"
+            element={<BicycleFramesForksPage />}
+          />
+
+          <Route
+            path="/parts/bicycle/chains-gears-pedals"
+            element={<BicycleChainsGearsPedalsPage />}
+          />
+
+          <Route
+            path="/parts/bicycle/brakes-wheels"
+            element={<BicycleBrakesWheelsPage />}
+          />
+
+          <Route
+            path="/parts/bicycle/saddles-handlebars"
+            element={<BicycleSaddlesHandlebarsPage />}
+          />
+
+          <Route
+            path="/parts/bicycle/lights-safety"
+            element={<BicycleLightsSafetyPage />}
+          />
+
+          <Route
+            path="/parts/bicycle/repair-tools-kits"
+            element={<BicycleRepairToolsKitsPage />}
+          />
+
+          {/* TOOLS & WORKSHOP */}
+          <Route path="/parts/tools" element={<ToolsWorkshopEquipmentPage />} />
+
+          {/* PRODUCT DETAILS */}
+          <Route path="/products/:slug" element={<PartDetailsPage />} />
+
+          {/* SHOWROOMS & SHOPS */}
+          <Route path="/showrooms" element={<ShowroomsPage />} />
+          <Route path="/showrooms/:slug" element={<ShowroomDetailsPage />} />
+
+          <Route path="/dealers" element={<DealersPage />} />
+          <Route path="/dealers/:slug" element={<DealerDetailsPage />} />
+
+          <Route
+            path="/shops"
+            element={<PlaceholderPage title="Showrooms & Shops" />}
+          />
+
+          <Route
+            path="/shops/motorcycle-showrooms"
+            element={<PlaceholderPage title="Motorcycle Showrooms" />}
+          />
+
+          <Route
+            path="/shops/bicycle-shops"
+            element={<PlaceholderPage title="Bicycle Shops" />}
+          />
+
+          <Route
+            path="/shops/parts"
+            element={<PlaceholderPage title="Parts Shops" />}
+          />
+
+          <Route
+            path="/shops/multi-category"
+            element={<PlaceholderPage title="Multi-category Shops" />}
+          />
+
+          <Route
+            path="/shops/:slug"
+            element={<PlaceholderPage title="Shop Profile" />}
+          />
+
+          {/* SERVICES */}
+          <Route
+            path="/services"
+            element={<PlaceholderPage title="Automotive Services" />}
+          />
+
+          <Route
+            path="/services/:category"
+            element={<PlaceholderPage title="Service Category" />}
+          />
+
+          <Route
+            path="/services/:category/:slug"
+            element={<PlaceholderPage title="Service Details" />}
+          />
+
+          <Route
+            path="/service-providers/:slug"
+            element={<PlaceholderPage title="Service Provider Profile" />}
+          />
+
+          {/* BOOKINGS & CUSTOMER ACTIONS */}
           <Route
             path="/booking/confirmation/:reference"
             element={<BookingConfirmationPage />}
           />
 
-          {/* Old Customer Dashboard URLs */}
           <Route
             path="/my-bookings"
             element={<Navigate to="/account" replace />}
           />
+
           <Route
             path="/my-inquiries"
             element={<Navigate to="/account" replace />}
           />
 
-          {/* Car and Motorcycle Comparison */}
+          {/* DISCOVERY TOOLS */}
           <Route path="/compare" element={<ComparisonPage />} />
 
-          {/* Customer Wishlist */}
           <Route
             path="/wishlist"
             element={
@@ -190,26 +411,24 @@ function App() {
             }
           />
 
-          {/* Dealer Directory and Profiles */}
-          <Route path="/dealers" element={<DealersPage />} />
-          <Route path="/dealers/:slug" element={<DealerDetailsPage />} />
+          <Route
+            path="/saved-searches"
+            element={<Navigate to="/account/saved-searches" replace />}
+          />
 
-          {/* Showroom Directory and Profiles */}
-          <Route path="/showrooms" element={<ShowroomsPage />} />
-          <Route path="/showrooms/:slug" element={<ShowroomDetailsPage />} />
-
-          {/* Public Promotions */}
           <Route path="/promotions" element={<PromotionsPage />} />
 
-          {/* Customer Authentication */}
+          {/* CUSTOMER AUTHENTICATION */}
           <Route path="/customer/login" element={<CustomerLoginPage />} />
+
           <Route path="/customer/register" element={<CustomerRegisterPage />} />
+
           <Route
             path="/customer/change-password"
             element={<CustomerChangePasswordPage />}
           />
 
-          {/* Customer Account */}
+          {/* CUSTOMER ACCOUNT */}
           <Route
             path="/account"
             element={
@@ -219,7 +438,6 @@ function App() {
             }
           />
 
-          {/* Customer Saved Searches */}
           <Route
             path="/account/saved-searches"
             element={
@@ -229,7 +447,6 @@ function App() {
             }
           />
 
-          {/* Customer Used Car Listings */}
           <Route
             path="/account/my-listings"
             element={
@@ -239,7 +456,51 @@ function App() {
             }
           />
 
-          {/* Individual Seller Car Offers */}
+          <Route
+            path="/account/my-motorcycle-listings"
+            element={
+              <CustomerProtectedRoute>
+                <MotorcycleMyListingsPage />
+              </CustomerProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/account/my-bicycle-listings"
+            element={
+              <CustomerProtectedRoute>
+                <BicycleMyListingsPage />
+              </CustomerProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/account/orders"
+            element={
+              <CustomerProtectedRoute>
+                <PlaceholderPage title="My Orders" />
+              </CustomerProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/account/service-appointments"
+            element={
+              <CustomerProtectedRoute>
+                <PlaceholderPage title="My Service Appointments" />
+              </CustomerProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/account/notifications"
+            element={
+              <CustomerProtectedRoute>
+                <PlaceholderPage title="My Notifications" />
+              </CustomerProtectedRoute>
+            }
+          />
+
           <Route
             path="/seller/offers"
             element={
@@ -249,16 +510,9 @@ function App() {
             }
           />
 
-          {/* Dealer Authentication */}
-          <Route path="/dealer/login" element={<DealerLoginPage />} />
-          <Route path="/dealer/register" element={<DealerRegisterPage />} />
-          <Route
-            path="/dealer/change-password"
-            element={<DealerChangePasswordPage />}
-          />
-
-          {/* Used Car Selling */}
+          {/* CAR SELLING */}
           <Route path="/sell-car" element={<SellCarPage />} />
+
           <Route
             path="/sell-car/create"
             element={
@@ -268,67 +522,101 @@ function App() {
             }
           />
 
-          {/* General Pages */}
+          {/* GENERAL PAGES */}
           <Route path="/about" element={<AboutPage />} />
           <Route path="/contact" element={<ContactPage />} />
         </Route>
 
-        {/* Admin Authentication */}
+        {/* =====================================================
+            AUTHENTICATION
+        ===================================================== */}
+
+        {/* AUTHORIZED DEALER */}
+        <Route path="/dealer/login" element={<DealerLoginPage />} />
+        <Route path="/dealer/register" element={<DealerRegisterPage />} />
+
+        <Route
+          path="/dealer/change-password"
+          element={<DealerChangePasswordPage />}
+        />
+
+        {/* REGISTERED SHOWROOM */}
+        <Route path="/showroom/login" element={<ShowroomLoginPage />} />
+        <Route path="/showroom/register" element={<ShowroomRegisterPage />} />
+
+        {/* ADMIN AUTHENTICATION */}
         <Route path="/admin/login" element={<AdminLoginPage />} />
 
-        {/* Protected Admin Panel */}
+        {/* =====================================================
+            PROTECTED ADMIN PANEL
+        ===================================================== */}
+
         <Route element={<ProtectedAdminRoute />}>
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<Navigate to="/admin/dashboard" replace />} />
 
             <Route path="dashboard" element={<AdminDashboardPage />} />
+
             <Route path="bookings" element={<AdminBookingManagementPage />} />
+
             <Route
               path="promotions"
               element={<AdminPromotionManagementPage />}
             />
+
             <Route
               path="accounts/customers"
               element={<AdminCustomerAccountsPage />}
             />
+
             <Route
               path="accounts/authorized-dealers"
               element={<AdminAuthorizedDealerAccountsPage />}
             />
+
             <Route
               path="accounts/showrooms"
               element={<AdminShowroomAccountsPage />}
             />
+
             <Route
               path="password-reset-history"
               element={<AdminPasswordResetHistoryPage />}
             />
+
             <Route
               path="dealer-applications"
               element={<AdminDealerApplicationsPage />}
             />
+
             <Route path="dealers" element={<AdminDealersPage />} />
             <Route path="profile" element={<AdminProfilePage />} />
           </Route>
         </Route>
 
-        {/* Dealer Portal Layout */}
+        {/* =====================================================
+            SHARED DEALER / SHOWROOM DASHBOARD
+        ===================================================== */}
+
         <Route path="/dealer/dashboard" element={<DealerDashboardLayout />}>
           <Route index element={<DealerDashboardPage />} />
 
-          {/* Add New Car */}
+          {/* CAR INVENTORY */}
           <Route path="add-new-car" element={<AddNewCarPage />} />
 
-          {/* Add New Motorcycle */}
+          {/* MOTORCYCLE INVENTORY */}
           <Route path="add-motorcycle" element={<MotorcycleSellPage />} />
 
-          {/* Legacy Route */}
+          {/* BICYCLE INVENTORY */}
+          <Route path="add-bicycle" element={<BicycleSellPage />} />
+
+          {/* LEGACY ROUTE */}
           <Route
             path="add-car"
             element={<Navigate to="/dealer/dashboard/add-new-car" replace />}
           />
 
-          {/* Dealer Business Management */}
+          {/* BUSINESS MANAGEMENT */}
           <Route path="authorization" element={<BrandAuthorizationPage />} />
           <Route path="promotions" element={<OffersPromotionsPage />} />
           <Route path="documents" element={<BusinessDocumentsPage />} />
@@ -336,36 +624,38 @@ function App() {
           <Route path="bookings" element={<DealerBookingsPage />} />
           <Route path="inquiries" element={<DealerInquiriesPage />} />
 
-          {/* Motorcycle Listings */}
+          {/* MOTORCYCLE LISTINGS */}
           <Route path="motorcycles" element={<MotorcycleMyListingsPage />} />
 
-          {/* Car Offers Management */}
-          <Route path="car-offers" element={<DealerOffersPage />} />
+          {/* BICYCLE LISTINGS */}
+          <Route path="bicycles" element={<BicycleMyListingsPage />} />
 
+          {/* OFFERS & TEST DRIVES */}
+          <Route path="car-offers" element={<DealerOffersPage />} />
           <Route path="test-drives" element={<DealerTestDrivesPage />} />
 
-          {/* Dealer Profile Settings */}
+          {/* BUSINESS PROFILES */}
           <Route path="profile" element={<DealerProfilePage />} />
-
-          {/* Showroom Profile Settings */}
           <Route path="showroom-profile" element={<ShowroomProfilePage />} />
 
-          {/* Dealer Registration */}
+          {/* REGISTRATION COMPLETION */}
           <Route
             path="complete-registration"
             element={<DealerRegistrationCategoryPage />}
           />
+
           <Route
             path="complete-registration/authorized-dealer"
             element={<AuthorizedDealerRegistrationPage />}
           />
+
           <Route
             path="complete-registration/registered-showroom"
             element={<RegisteredShowroomRegistrationPage />}
           />
         </Route>
 
-        {/* 404 Page */}
+        {/* 404 */}
         <Route path="*" element={<PlaceholderPage title="Page Not Found" />} />
       </Routes>
     </ThemeProvider>
