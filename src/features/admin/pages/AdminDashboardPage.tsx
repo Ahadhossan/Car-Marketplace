@@ -620,7 +620,7 @@ function AdminDashboardPage() {
                     <div className="min-w-0 flex-1 pb-2">
                       <p className="text-sm font-semibold">{activity.label}</p>
                       <p className="mt-1 truncate text-xs text-[var(--muted)]">
-                        {dealer.businessName || dealer.name}
+                        {dealer.businessName}
                       </p>
                       <p className="mt-2 text-[11px] text-[var(--muted)]">
                         {formatDate(
@@ -691,9 +691,7 @@ function AdminDashboardPage() {
                       className="text-sm transition hover:bg-[var(--surface-secondary)]/60"
                     >
                       <td className="px-5 py-4">
-                        <p className="font-semibold">
-                          {dealer.businessName || dealer.name}
-                        </p>
+                        <p className="font-semibold">{dealer.businessName}</p>
                         <p className="mt-1 text-xs text-[var(--muted)]">
                           {dealer.email}
                         </p>
