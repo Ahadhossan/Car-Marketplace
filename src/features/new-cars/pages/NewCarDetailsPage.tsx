@@ -805,7 +805,7 @@ export default function NewCarDetailsPage() {
   function targetIsOwnDealerListing() {
     const latestDealer = useDealerAuthStore.getState().currentDealer;
 
-    return Boolean(latestDealer?.id && latestDealer.id === car.dealerId);
+    return Boolean(latestDealer?.id && car && latestDealer.id === car.dealerId);
   }
 
   // --------------------------------------------------

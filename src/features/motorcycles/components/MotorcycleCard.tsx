@@ -1,14 +1,24 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  ArrowUpRight,
   Bike,
   CalendarDays,
   CheckCircle2,
+  Fuel,
   Gauge,
   MapPin,
   Settings2,
+  ShieldCheck,
+  Store,
   Zap,
+  BatteryCharging,
+  Heart,
+  ImageOff,
 } from "lucide-react";
+
 import type { Motorcycle } from "../../../types/motorcycle";
+import { useLanguage } from "../../../i18n/useLanguage";
 
 interface MotorcycleCardProps {
   motorcycle: Motorcycle;
@@ -19,346 +29,539 @@ interface MotorcycleCardProps {
   isCompared?: boolean;
 }
 
-const formatPrice = (price: number) => `৳${price.toLocaleString("en-BD")}`;
+type AvailabilityStatus = "available" | "out-of-stock" | "sold" | "unavailable";
 
-const formatMileage = (mileage?: number) => {
-  if (mileage === undefined || mileage === null) return "N/A";
-  return `${mileage.toLocaleString("en-BD")} km`;
-};
-
-const getLocation = (motorcycle: Motorcycle) => {
-  const details = motorcycle.locationDetails;
-
-  if (details) {
-    const parts = [details.area, details.city, details.district].filter(
-      Boolean,
-    );
-
-    if (parts.length) return parts.join(", ");
-  }
-
-  return motorcycle.location || "Location not specified";
-};
-
-const getDetailsPath = (motorcycle: Motorcycle) =>
-  motorcycle.listingType === "new"
-    ? `/new-motorcycles/${motorcycle.slug}`
-    : `/motorcycles/${motorcycle.slug}`;
-
-const getAvailabilityLabel = (status: Motorcycle["status"]) => {
-  switch (status) {
-    case "available":
-      return "Available";
-    case "out-of-stock":
-      return "Out of Stock";
-    case "sold":
-      return "Sold";
-    default:
-      return "Unavailable";
-  }
-};
-
-const MotorcycleCard = ({
+function MotorcycleCard({
   motorcycle,
   viewMode = "grid",
   onWishlistToggle,
   onCompareToggle,
   isWishlisted = false,
   isCompared = false,
-}: MotorcycleCardProps) => {
+}: MotorcycleCardProps) {
+  const { language } = useLanguage();
+
+  const isBn = language === "bn";
+  const locale = isBn ? "bn-BD" : "en-BD";
   const isList = viewMode === "list";
-  const isElectric = motorcycle.fuel === "Electric";
   const isNew = motorcycle.listingType === "new";
+  const isElectric = motorcycle.fuel?.toLowerCase() === "electric";
 
-  const detailsPath = getDetailsPath(motorcycle);
-  const location = getLocation(motorcycle);
+  const [imageFailed, setImageFailed] = useState(false);
 
-  const image = motorcycle.images?.find((item) => Boolean(item?.trim())) || "";
+  const text = {
+    newMotorcycle: isBn ? "নতুন মোটরসাইকেল" : "New Motorcycle",
+    usedMotorcycle: isBn ? "ব্যবহৃত মোটরসাইকেল" : "Used Motorcycle",
+    verified: isBn ? "যাচাইকৃত" : "Verified",
+    available: isBn ? "এখন পাওয়া যাচ্ছে" : "Available Now",
+    outOfStock: isBn ? "স্টকে নেই" : "Out of Stock",
+    sold: isBn ? "বিক্রি হয়েছে" : "Sold",
+    unavailable: isBn ? "পাওয়া যাচ্ছে না" : "Unavailable",
+    verificationPending: isBn ? "যাচাইকরণ অপেক্ষমাণ" : "Verification Pending",
+    notVerified: isBn ? "যাচাই করা হয়নি" : "Not Verified",
+    verificationSuspended: isBn ? "যাচাইকরণ স্থগিত" : "Verification Suspended",
+    verifiedSeller: isBn ? "যাচাইকৃত বিক্রেতা" : "Verified Seller",
+    registeredShowroom: isBn ? "নিবন্ধিত শোরুম" : "Registered Showroom",
+    authorizedDealer: isBn ? "অনুমোদিত ডিলার" : "Authorized Dealer",
+    individualSeller: isBn ? "ব্যক্তিগত বিক্রেতা" : "Individual Seller",
+    seller: isBn ? "বিক্রেতা" : "Seller",
+    sellerName: isBn ? "বিক্রেতার নাম" : "Listed by",
+    locationNotSpecified: isBn ? "ঠিকানা উল্লেখ নেই" : "Location not specified",
+    bangladesh: isBn ? "বাংলাদেশ" : "Bangladesh",
+    imageUnavailable: isBn ? "ছবি পাওয়া যায়নি" : "Motorcycle image unavailable",
+    engine: isBn ? "ইঞ্জিন" : "Engine",
+    motorPower: isBn ? "মোটরের ক্ষমতা" : "Motor Power",
+    fuelType: isBn ? "জ্বালানির ধরন" : "Fuel Type",
+    transmission: isBn ? "ট্রান্সমিশন" : "Transmission",
+    startingPrice: isBn ? "শুরুর মূল্য" : "Starting Price",
+    askingPrice: isBn ? "চাহিদাকৃত মূল্য" : "Asking Price",
+    priceUnavailable: isBn ? "মূল্য পাওয়া যায়নি" : "Price unavailable",
+    viewDetails: isBn ? "বিস্তারিত দেখুন" : "View Details",
+    negotiable: isBn ? "আলোচনা সাপেক্ষে" : "Negotiable",
+    compared: isBn ? "তুলনায় যোগ করা হয়েছে" : "Compared",
+    compare: isBn ? "তুলনা করুন" : "Compare",
+    addWishlist: isBn ? "পছন্দের তালিকায় যোগ করুন" : "Add to wishlist",
+    removeWishlist: isBn ? "পছন্দের তালিকা থেকে সরান" : "Remove from wishlist",
+    model: isBn ? "মডেল" : "Model",
+    registration: isBn ? "রেজিস্ট্রেশন" : "Registration",
+    mileage: isBn ? "চালিত দূরত্ব" : "Mileage",
+    condition: isBn ? "অবস্থা" : "Condition",
+    battery: isBn ? "ব্যাটারি" : "Battery",
+    batteryUnavailable: isBn ? "ব্যাটারির তথ্য নেই" : "Battery N/A",
+    range: isBn ? "রেঞ্জ" : "Range",
+    inStock: isBn ? "টি স্টকে আছে" : "In Stock",
+    km: isBn ? "কিমি" : "km",
+    cc: isBn ? "সিসি" : "CC",
+    kw: isBn ? "কিলোওয়াট" : "kW",
+    year: isBn ? "সাল" : "Model",
+    detailsAria: isBn
+      ? `${motorcycle.title} এর বিস্তারিত দেখুন`
+      : `View ${motorcycle.title} details`,
+  };
 
-  const isAvailable = motorcycle.status === "available";
+  const formatNumber = (value?: number | null): string => {
+    if (value == null || !Number.isFinite(value) || value <= 0) {
+      return isBn ? "প্রযোজ্য নয়" : "N/A";
+    }
 
-  // Prefer the explicit verification status.
-  // Keep the legacy boolean for older saved records.
+    return value.toLocaleString(locale);
+  };
+
+  const formatPrice = (price: number): string => {
+    if (!Number.isFinite(price) || price <= 0) {
+      return text.priceUnavailable;
+    }
+
+    return `৳ ${price.toLocaleString(locale)}`;
+  };
+
+  const formatMileage = (mileage?: number | null): string => {
+    if (mileage == null || !Number.isFinite(mileage) || mileage < 0) {
+      return isBn ? "প্রযোজ্য নয়" : "N/A";
+    }
+
+    return `${mileage.toLocaleString(locale)} ${text.km}`;
+  };
+
+  const translateValue = (
+    value: string | undefined,
+    translations: Record<string, string>,
+  ): string => {
+    if (!value) return isBn ? "প্রযোজ্য নয়" : "N/A";
+    if (!isBn) return value;
+
+    return translations[value.trim().toLowerCase()] || value;
+  };
+
+  const fuelTranslations: Record<string, string> = {
+    petrol: "পেট্রোল",
+    gasoline: "পেট্রোল",
+    diesel: "ডিজেল",
+    octane: "অকটেন",
+    cng: "সিএনজি",
+    lpg: "এলপিজি",
+    electric: "ইলেকট্রিক",
+    hybrid: "হাইব্রিড",
+  };
+
+  const transmissionTranslations: Record<string, string> = {
+    manual: "ম্যানুয়াল",
+    automatic: "অটোমেটিক",
+    cvt: "সিভিটি",
+    amt: "এএমটি",
+    dct: "ডিসিটি",
+    "semi-automatic": "সেমি-অটোমেটিক",
+  };
+
+  const conditionTranslations: Record<string, string> = {
+    excellent: "চমৎকার",
+    good: "ভালো",
+    fair: "মোটামুটি",
+    poor: "খারাপ",
+    "like new": "নতুনের মতো",
+    "brand new": "একদম নতুন",
+    new: "নতুন",
+    used: "ব্যবহৃত",
+  };
+
+  const translateCondition = (value: string): string =>
+    translateValue(value, conditionTranslations);
+
+  const translateFuel = (value?: string): string =>
+    translateValue(value, fuelTranslations);
+
+  const translateTransmission = (value?: string): string =>
+    translateValue(value, transmissionTranslations);
+
+  const getLocation = (): string => {
+    const details = motorcycle.locationDetails;
+
+    const parts = details ? [details.area, details.city, details.district] : [];
+
+    const uniqueParts = parts
+      .filter((part): part is string => Boolean(part?.trim()))
+      .filter(
+        (part, index, array) =>
+          array.findIndex(
+            (item) => item?.toLowerCase() === part.toLowerCase(),
+          ) === index,
+      );
+
+    const location =
+      uniqueParts.length > 0
+        ? uniqueParts.join(", ")
+        : motorcycle.location?.trim() || "";
+
+    if (!location) return text.locationNotSpecified;
+
+    return /bangladesh/i.test(location)
+      ? location
+      : `${location}, ${text.bangladesh}`;
+  };
+
+  const getDetailsPath = (): string =>
+    isNew
+      ? `/new-motorcycles/${motorcycle.slug}`
+      : `/motorcycles/${motorcycle.slug}`;
+
+  const getAvailabilityStatus = (): AvailabilityStatus => {
+    if (motorcycle.status === "sold") return "sold";
+    if (motorcycle.status === "out-of-stock") return "out-of-stock";
+    if (motorcycle.status === "available") return "available";
+
+    return "unavailable";
+  };
+
+  const availability = getAvailabilityStatus();
+  const isAvailable = availability === "available";
+
+  const availabilityLabels: Record<AvailabilityStatus, string> = {
+    available: text.available,
+    "out-of-stock": text.outOfStock,
+    sold: text.sold,
+    unavailable: text.unavailable,
+  };
+
+  const availabilityClasses: Record<AvailabilityStatus, string> = {
+    available: "bg-emerald-950/75",
+    "out-of-stock": "bg-red-950/75",
+    sold: "bg-gray-950/75",
+    unavailable: "bg-amber-950/75",
+  };
+
   const isVerified =
     motorcycle.sellerVerificationStatus !== undefined
       ? motorcycle.sellerVerificationStatus === "verified"
       : motorcycle.sellerVerified;
 
+  const sellerStatusClass = isVerified ? "text-emerald-500" : "text-amber-500";
+
   const sellerVerificationLabel =
     motorcycle.sellerVerificationStatus === "pending"
-      ? "Verification Pending"
+      ? text.verificationPending
       : motorcycle.sellerVerificationStatus === "rejected"
-        ? "Not Verified"
+        ? text.notVerified
         : motorcycle.sellerVerificationStatus === "suspended"
-          ? "Verification Suspended"
-          : "Verified Seller";
+          ? text.verificationSuspended
+          : isVerified
+            ? text.verifiedSeller
+            : text.notVerified;
+
+  const sellerTypeLabel =
+    motorcycle.sellerType === "showroom"
+      ? text.registeredShowroom
+      : motorcycle.sellerType === "dealer"
+        ? text.authorizedDealer
+        : motorcycle.sellerType === "individual"
+          ? text.individualSeller
+          : text.seller;
+
+  const sellerName = motorcycle.sellerName?.trim() || text.seller;
+  const detailsPath = getDetailsPath();
+  const location = getLocation();
+
+  const image = motorcycle.images?.find((item) => Boolean(item?.trim())) || "";
+
+  const hasImage = Boolean(image) && !imageFailed;
 
   return (
     <article
-      className={`group overflow-hidden rounded-2xl border border-gray-200 bg-white transition-all duration-300 hover:-translate-y-1 hover:shadow-lg dark:border-gray-700 dark:bg-gray-900 ${
-        isList ? "flex flex-col sm:flex-row" : "flex flex-col"
+      className={`group relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] transition-all duration-500 hover:border-[var(--accent)]/50 hover:shadow-2xl hover:shadow-black/10 ${
+        isList
+          ? "flex flex-col md:flex-row"
+          : "flex flex-col hover:-translate-y-2"
       }`}
     >
-      {/* Image */}
+      {/* IMAGE SECTION */}
+
       <div
-        className={`relative overflow-hidden bg-gray-100 dark:bg-gray-800 ${
+        className={`relative overflow-hidden bg-[var(--surface-secondary)] ${
           isList
-            ? "aspect-[16/10] sm:aspect-auto sm:w-2/5"
-            : "aspect-[16/10] w-full"
+            ? "aspect-[16/10] md:aspect-auto md:min-h-full md:w-[36%] md:shrink-0"
+            : "aspect-[16/10]"
         }`}
       >
         <Link
           to={detailsPath}
-          aria-label={`View ${motorcycle.title}`}
-          className="block h-full w-full"
+          aria-label={text.detailsAria}
+          className="absolute inset-0 z-0"
         >
-          {image ? (
+          {hasImage ? (
             <img
               src={image}
               alt={motorcycle.title}
               loading="lazy"
-              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+              decoding="async"
+              onError={() => setImageFailed(true)}
+              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
             />
           ) : (
-            <div className="flex h-full min-h-48 items-center justify-center text-gray-400">
-              <Bike size={64} strokeWidth={1.2} />
+            <div className="flex h-full min-h-48 items-center justify-center text-sm text-[var(--muted)]">
+              <div className="text-center">
+                {imageFailed ? (
+                  <ImageOff size={36} className="mx-auto mb-2 opacity-50" />
+                ) : (
+                  <Bike size={36} className="mx-auto mb-2 opacity-50" />
+                )}
+                {text.imageUnavailable}
+              </div>
             </div>
           )}
         </Link>
 
-        <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/20" />
+
+        {/* CATEGORY AND VERIFICATION */}
+
+        <div className="absolute left-4 top-4 z-10 flex flex-wrap gap-2">
           <span
-            className={`rounded-full px-3 py-1 text-xs font-semibold ${
-              isNew ? "bg-emerald-600 text-white" : "bg-blue-600 text-white"
+            className={`rounded-lg px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider shadow-lg ${
+              isNew
+                ? "bg-[var(--accent)] text-[#101214]"
+                : "bg-white text-gray-900"
             }`}
           >
-            {isNew ? "New Motorcycle" : "Used Motorcycle"}
+            {isNew ? text.newMotorcycle : text.usedMotorcycle}
           </span>
 
           {isVerified && (
-            <span
-              title={sellerVerificationLabel}
-              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-emerald-700 shadow-sm"
-            >
-              <CheckCircle2 size={13} />
-              Verified Seller
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-black/50 px-3 py-1.5 text-[10px] font-bold text-white shadow-lg backdrop-blur-md">
+              <ShieldCheck size={13} className="text-[var(--accent)]" />
+              {text.verified}
             </span>
           )}
         </div>
 
-        <div className="absolute right-3 top-3 flex flex-col gap-2">
-          {onWishlistToggle && (
-            <button
-              type="button"
-              onClick={() => onWishlistToggle(motorcycle)}
-              aria-label={
-                isWishlisted ? "Remove from wishlist" : "Add to wishlist"
-              }
-              aria-pressed={isWishlisted}
-              className={`flex h-9 w-9 items-center justify-center rounded-full shadow-sm transition ${
-                isWishlisted
-                  ? "bg-red-500 text-white"
-                  : "bg-white text-gray-700 hover:bg-red-50 hover:text-red-500"
-              }`}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill={isWishlisted ? "currentColor" : "none"}
-                stroke="currentColor"
-                strokeWidth="2"
-                className="h-5 w-5"
-                aria-hidden="true"
-              >
-                <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z" />
-              </svg>
-            </button>
-          )}
+        {/* WISHLIST */}
+
+        {onWishlistToggle && (
+          <button
+            type="button"
+            onClick={() => onWishlistToggle(motorcycle)}
+            aria-label={isWishlisted ? text.removeWishlist : text.addWishlist}
+            aria-pressed={isWishlisted}
+            className={`absolute right-4 top-4 z-20 flex h-10 w-10 items-center justify-center rounded-xl shadow-lg backdrop-blur-md transition-all ${
+              isWishlisted
+                ? "bg-red-500 text-white"
+                : "bg-black/45 text-white hover:bg-red-500"
+            }`}
+          >
+            <Heart size={19} fill={isWishlisted ? "currentColor" : "none"} />
+          </button>
+        )}
+
+        {/* MODEL YEAR */}
+
+        <div className="absolute bottom-4 left-4 z-10">
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/50 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md">
+            <CalendarDays size={13} className="text-[var(--accent)]" />
+            {motorcycle.manufacturingYear
+              ? `${formatNumber(motorcycle.manufacturingYear)} ${text.year}`
+              : text.unavailable}
+          </span>
         </div>
 
-        <span className="absolute bottom-3 right-3 rounded-lg bg-black/70 px-3 py-1 text-xs font-medium text-white">
-          {motorcycle.manufacturingYear}
-        </span>
+        {/* AVAILABILITY */}
+
+        <div className="absolute bottom-4 right-4 z-10">
+          <span
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md ${availabilityClasses[availability]}`}
+          >
+            {availabilityLabels[availability]}
+          </span>
+        </div>
       </div>
 
-      {/* Content */}
-      <div className="flex flex-1 flex-col p-4">
-        <div className="mb-2">
-          <p className="mb-1 text-xs font-medium uppercase tracking-wide text-gray-500">
+      {/* CARD CONTENT */}
+
+      <div
+        className={`flex min-w-0 flex-1 flex-col ${
+          isList ? "p-5 sm:p-6 lg:p-7" : "p-5 sm:p-6"
+        }`}
+      >
+        {/* TITLE AND BRAND */}
+
+        <div className="min-w-0">
+          <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--accent)]">
             {motorcycle.brand}
           </p>
 
-          <Link
-            to={detailsPath}
-            className="line-clamp-2 text-lg font-bold text-gray-900 transition hover:text-emerald-600 dark:text-white"
-          >
-            {motorcycle.title}
+          <Link to={detailsPath} className="inline-block">
+            <h3 className="font-heading text-xl font-extrabold leading-tight text-[var(--text)] transition-colors group-hover:text-[var(--accent)] sm:text-2xl">
+              {motorcycle.title}
+            </h3>
           </Link>
 
           {motorcycle.variant && (
-            <p className="mt-1 text-sm text-gray-500">{motorcycle.variant}</p>
+            <p className="mt-1.5 text-sm text-[var(--muted)]">
+              {motorcycle.variant}
+            </p>
           )}
         </div>
 
-        {/* Technical specifications */}
-        <div className="my-3 grid grid-cols-2 gap-3 rounded-xl bg-gray-50 p-3 dark:bg-gray-800 sm:grid-cols-3">
-          {/* Engine / Motor */}
-          <div className="flex items-center gap-2">
+        {/* LOCATION */}
+
+        <div className="mt-4 flex items-center gap-2 text-xs text-[var(--muted)]">
+          <MapPin size={15} className="shrink-0 text-[var(--accent)]" />
+          <span className="truncate">{location}</span>
+        </div>
+
+        {/* SPECIFICATIONS */}
+
+        <div
+          className={`mt-5 grid grid-cols-3 divide-x divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--surface-secondary)]/60 py-4 ${
+            isList ? "max-w-xl" : ""
+          }`}
+        >
+          {/* ENGINE / MOTOR */}
+
+          <div className="flex flex-col items-center gap-2 px-1 text-center">
             {isElectric ? (
-              <Zap size={17} className="shrink-0 text-emerald-600" />
+              <Zap size={19} className="text-[var(--accent)]" />
             ) : (
-              <Gauge size={17} className="shrink-0 text-emerald-600" />
+              <Gauge size={19} className="text-[var(--accent)]" />
             )}
 
-            <div className="min-w-0">
-              <p className="text-[11px] text-gray-500">
-                {isElectric ? "Motor Power" : "Engine"}
-              </p>
-
-              <p className="truncate text-sm font-semibold text-gray-800 dark:text-gray-200">
-                {isElectric
-                  ? motorcycle.motorPowerKW != null
-                    ? `${motorcycle.motorPowerKW} kW`
+            <span className="text-xs font-semibold text-[var(--text)]">
+              {isElectric
+                ? motorcycle.motorPowerKW != null
+                  ? `${formatNumber(motorcycle.motorPowerKW)} ${text.kw}`
+                  : isBn
+                    ? "প্রযোজ্য নয়"
                     : "N/A"
-                  : motorcycle.engineCC != null
-                    ? `${motorcycle.engineCC} CC`
+                : motorcycle.engineCC != null
+                  ? `${formatNumber(motorcycle.engineCC)} ${text.cc}`
+                  : isBn
+                    ? "প্রযোজ্য নয়"
                     : "N/A"}
-              </p>
-            </div>
+            </span>
+
+            <span className="text-[10px] text-[var(--muted)]">
+              {isElectric ? text.motorPower : text.engine}
+            </span>
           </div>
 
-          {/* Transmission */}
-          <div className="flex items-center gap-2">
-            <Settings2 size={17} className="shrink-0 text-emerald-600" />
+          {/* FUEL */}
 
-            <div className="min-w-0">
-              <p className="text-[11px] text-gray-500">Transmission</p>
-              <p className="truncate text-sm font-semibold text-gray-800 dark:text-gray-200">
-                {motorcycle.transmission}
-              </p>
-            </div>
+          <div className="flex flex-col items-center gap-2 px-1 text-center">
+            <Fuel size={19} className="text-[var(--accent)]" />
+
+            <span className="text-xs font-semibold text-[var(--text)]">
+              {translateFuel(motorcycle.fuel)}
+            </span>
+
+            <span className="text-[10px] text-[var(--muted)]">
+              {text.fuelType}
+            </span>
           </div>
 
-          {/* Year */}
-          <div className="flex items-center gap-2">
-            <CalendarDays size={17} className="shrink-0 text-emerald-600" />
+          {/* TRANSMISSION */}
 
-            <div className="min-w-0">
-              <p className="text-[11px] text-gray-500">
-                {isNew ? "Model Year" : "Registration"}
-              </p>
+          <div className="flex flex-col items-center gap-2 px-1 text-center">
+            <Settings2 size={19} className="text-[var(--accent)]" />
 
-              <p className="truncate text-sm font-semibold text-gray-800 dark:text-gray-200">
-                {isNew
-                  ? motorcycle.manufacturingYear
-                  : motorcycle.registrationYear || "N/A"}
-              </p>
-            </div>
+            <span className="text-xs font-semibold text-[var(--text)]">
+              {translateTransmission(motorcycle.transmission)}
+            </span>
+
+            <span className="text-[10px] text-[var(--muted)]">
+              {text.transmission}
+            </span>
           </div>
-
-          {/* Used motorcycle mileage */}
-          {!isNew && (
-            <div className="flex items-center gap-2">
-              <Gauge size={17} className="shrink-0 text-emerald-600" />
-
-              <div className="min-w-0">
-                <p className="text-[11px] text-gray-500">Mileage</p>
-                <p className="truncate text-sm font-semibold text-gray-800 dark:text-gray-200">
-                  {formatMileage(motorcycle.mileage)}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Electric specifications */}
-          {isElectric && (
-            <>
-              <div className="flex items-center gap-2">
-                <Zap size={17} className="shrink-0 text-emerald-600" />
-
-                <div className="min-w-0">
-                  <p className="text-[11px] text-gray-500">Battery</p>
-                  <p className="truncate text-sm font-semibold text-gray-800 dark:text-gray-200">
-                    {motorcycle.batteryCapacityKWh != null
-                      ? `${motorcycle.batteryCapacityKWh} kWh`
-                      : "N/A"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <Gauge size={17} className="shrink-0 text-emerald-600" />
-
-                <div className="min-w-0">
-                  <p className="text-[11px] text-gray-500">Range</p>
-                  <p className="truncate text-sm font-semibold text-gray-800 dark:text-gray-200">
-                    {motorcycle.rangeKm != null
-                      ? `${motorcycle.rangeKm} km`
-                      : "N/A"}
-                  </p>
-                </div>
-              </div>
-            </>
-          )}
         </div>
 
-        {/* Condition and fuel */}
-        <div className="mb-3 flex flex-wrap gap-2">
-          <span className="rounded-md bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-            {motorcycle.fuel}
-          </span>
+        {/* EXTRA LIST INFORMATION */}
 
+        {isList && (
+          <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--muted)]">
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarDays size={14} className="text-[var(--accent)]" />
+              {isNew
+                ? `${formatNumber(motorcycle.manufacturingYear)} ${text.year}`
+                : `${text.registration}: ${formatNumber(motorcycle.registrationYear)}`}
+            </span>
+
+            {!isNew && (
+              <span className="inline-flex items-center gap-1.5">
+                <Gauge size={14} className="text-[var(--accent)]" />
+                {formatMileage(motorcycle.mileage)}
+              </span>
+            )}
+
+            {motorcycle.condition && !isNew && (
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 size={14} className="text-[var(--accent)]" />
+                {translateCondition(motorcycle.condition)}
+              </span>
+            )}
+
+            {isElectric && (
+              <span className="inline-flex items-center gap-1.5">
+                <BatteryCharging size={14} className="text-[var(--accent)]" />
+                {motorcycle.batteryCapacityKWh != null
+                  ? `${formatNumber(motorcycle.batteryCapacityKWh)} kWh ${text.battery}`
+                  : text.batteryUnavailable}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* CATEGORY TAGS */}
+
+        <div className="mt-4 flex flex-wrap gap-2">
           {!isNew && motorcycle.condition && (
-            <span className="rounded-md bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-              {motorcycle.condition}
+            <span className="rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] px-3 py-1.5 text-[10px] font-semibold text-[var(--text)]">
+              {translateCondition(motorcycle.condition)}
             </span>
           )}
 
           {motorcycle.negotiable && (
-            <span className="rounded-md bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 dark:bg-amber-900/20 dark:text-amber-400">
-              Negotiable
+            <span className="rounded-lg bg-amber-500/10 px-3 py-1.5 text-[10px] font-semibold text-amber-600">
+              {text.negotiable}
+            </span>
+          )}
+
+          {isElectric && motorcycle.rangeKm != null && (
+            <span className="rounded-lg bg-[var(--surface-secondary)] px-3 py-1.5 text-[10px] font-semibold text-[var(--text)]">
+              {text.range}: {formatNumber(motorcycle.rangeKm)} {text.km}
             </span>
           )}
         </div>
 
-        {/* Location and availability */}
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="flex min-w-0 items-center gap-1 text-gray-500">
-            <MapPin size={14} className="shrink-0" />
-            <span className="truncate">{location}</span>
-          </span>
+        {/* PRICE AND ACTIONS */}
 
-          <span
-            className={`rounded-full px-2.5 py-1 font-semibold ${
-              isAvailable
-                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400"
-                : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
-            }`}
-          >
-            {getAvailabilityLabel(motorcycle.status)}
-          </span>
-        </div>
+        <div
+          className={`mt-5 ${
+            isList
+              ? "flex flex-col gap-4 sm:mt-auto sm:flex-row sm:items-end sm:justify-between sm:pt-6"
+              : ""
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-[var(--muted)]">
+              {isNew ? text.startingPrice : text.askingPrice}
+            </p>
 
-        {/* Seller and price */}
-        <div className="mt-auto border-t border-gray-100 pt-3 dark:border-gray-700">
-          <div className="mb-3 flex items-end justify-between gap-3">
-            <div>
-              <p className="text-xs text-gray-500">Price</p>
-              <p className="text-xl font-bold text-emerald-600">
-                {formatPrice(motorcycle.price)}
-              </p>
-            </div>
-
-            <p className="max-w-[45%] truncate text-right text-xs text-gray-500">
-              {motorcycle.sellerName}
+            <p className="mt-1 font-heading text-xl font-extrabold tracking-tight text-[var(--accent)] sm:text-2xl">
+              {formatPrice(motorcycle.price)}
             </p>
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row">
+          {/* ACTIONS */}
+
+          <div
+            className={`flex gap-3 ${
+              isList
+                ? "w-full flex-col sm:w-auto sm:flex-row sm:items-center"
+                : "mt-4 flex-col"
+            }`}
+          >
             <Link
               to={detailsPath}
-              className="flex flex-1 items-center justify-center rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700"
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-xs font-bold text-[#101214] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-[var(--accent)]/20"
             >
-              View Details
+              {text.viewDetails}
+              <ArrowUpRight size={15} />
             </Link>
 
             {onCompareToggle && (
@@ -366,20 +569,62 @@ const MotorcycleCard = ({
                 type="button"
                 onClick={() => onCompareToggle(motorcycle)}
                 aria-pressed={isCompared}
-                className={`rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
+                className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-xs font-bold transition-all ${
                   isCompared
-                    ? "border-emerald-600 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400"
-                    : "border-gray-300 text-gray-700 hover:border-emerald-600 hover:text-emerald-600 dark:border-gray-600 dark:text-gray-300"
+                    ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
+                    : "border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
                 }`}
               >
-                {isCompared ? "Compared" : "Compare"}
+                {isCompared ? text.compared : text.compare}
               </button>
+            )}
+          </div>
+        </div>
+
+        {/* SELLER INFORMATION */}
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-secondary)] text-[var(--accent)]">
+              <Store size={17} />
+            </div>
+
+            <div className="min-w-0">
+              <p className="text-[10px] text-[var(--muted)]">
+                {text.sellerName}
+              </p>
+
+              <p className="truncate text-xs font-bold text-[var(--text)]">
+                {sellerName}
+              </p>
+
+              <p className="text-[10px] text-[var(--muted)]">
+                {sellerTypeLabel}
+              </p>
+            </div>
+          </div>
+
+          <div className="shrink-0 text-right">
+            <p className={`text-xs font-bold ${sellerStatusClass}`}>
+              {sellerVerificationLabel}
+            </p>
+
+            {isAvailable && motorcycle.stock > 0 && (
+              <p className="mt-1 text-[10px] text-[var(--muted)]">
+                {formatNumber(motorcycle.stock)} {text.inStock}
+              </p>
+            )}
+
+            {!isAvailable && (
+              <p className="mt-1 text-[10px] text-[var(--muted)]">
+                {availabilityLabels[availability]}
+              </p>
             )}
           </div>
         </div>
       </div>
     </article>
   );
-};
+}
 
 export default MotorcycleCard;

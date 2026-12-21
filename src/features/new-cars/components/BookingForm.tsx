@@ -185,7 +185,10 @@ function BookingForm({ car }: BookingFormProps) {
   const navigate = useNavigate();
   const idPrefix = useId();
 
-  const addBooking = useBookingStore((state) => state.addBooking);
+  // Result-based booking action.
+  const addBookingWithResult = useBookingStore(
+    (state) => state.addBookingWithResult,
+  );
 
   const inventoryCars = useNewCarStore((state) => state.cars);
   const deletedCars = useNewCarStore((state) => state.deletedCars);
@@ -378,6 +381,46 @@ function BookingForm({ car }: BookingFormProps) {
   };
 
   // --------------------------------------------------
+  // Booking failure messages
+  // --------------------------------------------------
+
+  const getBookingFailureMessage = (
+    reason:
+      | "authentication-failed"
+      | "invalid-booking"
+      | "booking-expired"
+      | "inventory-unavailable"
+      | "duplicate-id"
+      | "duplicate-reference"
+      | "slot-conflict",
+  ): string => {
+    const failureMessages: Record<typeof reason, string> = {
+      "authentication-failed":
+        "Your customer session could not be verified. Please login again and retry.",
+
+      "invalid-booking":
+        "Some booking details are invalid or the selected date and time are no longer available. Please review your details.",
+
+      "booking-expired":
+        "This booking request has expired. Please submit a new request.",
+
+      "inventory-unavailable":
+        "This car is no longer available for booking. Please refresh the page and check its availability.",
+
+      "duplicate-id":
+        "This booking request was already processed. Please refresh before trying again.",
+
+      "duplicate-reference":
+        "A booking reference conflict occurred. Please try submitting again.",
+
+      "slot-conflict":
+        "This showroom time slot has already been booked. Please choose another date or time.",
+    };
+
+    return failureMessages[reason];
+  };
+
+  // --------------------------------------------------
   // Submit booking
   // --------------------------------------------------
 
@@ -533,20 +576,28 @@ function BookingForm({ car }: BookingFormProps) {
         carType: "new",
       };
 
-      const success = addBooking(booking);
+      // Use the result-based store action.
+      const result = addBookingWithResult(booking);
 
-      if (!success) {
-        toast.error(
-          "We couldn't submit this booking. The car may be unavailable, the selected showroom slot may already be occupied, or the booking details may be invalid. Please review your details and try another time.",
-          { duration: 6000 },
-        );
+      if (!result.success) {
+        const message = getBookingFailureMessage(result.reason);
+
+        toast.error(message, { duration: 6000 });
+
+        // Show the slot conflict directly below the time selector.
+        if (result.reason === "slot-conflict") {
+          setErrors((previous) => ({
+            ...previous,
+            preferredTime: message,
+          }));
+        }
 
         return;
       }
 
       toast.success("Your booking request has been submitted!");
 
-      navigate(`/booking/confirmation/${booking.reference}`);
+      navigate(`/booking/confirmation/${result.booking.reference}`);
     } catch {
       toast.error(
         "Something went wrong while submitting your booking. Please try again.",

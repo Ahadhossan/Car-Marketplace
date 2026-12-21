@@ -13,7 +13,6 @@ import {
   Clock3,
   Edit3,
   Eye,
-  Gauge,
   MapPin,
   Package,
   RotateCcw,
@@ -45,8 +44,7 @@ type ListingFilter =
 
 interface EditForm {
   price: string;
-  mileage: string;
-  condition: "New" | "Excellent" | "Good" | "Fair";
+  condition: Motorcycle["condition"];
   description: string;
   negotiable: boolean;
   stock: string;
@@ -101,9 +99,9 @@ function formatDate(date?: string) {
 }
 
 function getAvailability(motorcycle: Motorcycle) {
-  if (motorcycle.status === "sold") return "sold";
+  if (motorcycle.availability === "sold") return "sold";
 
-  if (motorcycle.status === "out-of-stock" || motorcycle.stock <= 0) {
+  if (motorcycle.availability === "out-of-stock" || motorcycle.stock <= 0) {
     return "out-of-stock";
   }
 
@@ -183,7 +181,6 @@ export default function MotorcycleMyListingsPage() {
   const navigate = useNavigate();
 
   const motorcycles = useMotorcycleStore((state) => state.motorcycles);
-
   const deletedMotorcycles = useMotorcycleStore(
     (state) => state.deletedMotorcycles,
   );
@@ -191,11 +188,9 @@ export default function MotorcycleMyListingsPage() {
   const updateMotorcycle = useMotorcycleStore(
     (state) => state.updateMotorcycle,
   );
-
   const deleteMotorcycle = useMotorcycleStore(
     (state) => state.deleteMotorcycle,
   );
-
   const restoreMotorcycle = useMotorcycleStore(
     (state) => state.restoreMotorcycle,
   );
@@ -203,13 +198,11 @@ export default function MotorcycleMyListingsPage() {
   const currentCustomer = useCustomerAuthStore(
     (state) => state.currentCustomer,
   );
-
   const isCustomerAuthenticated = useCustomerAuthStore(
     (state) => state.isAuthenticated,
   );
 
   const currentDealer = useDealerAuthStore((state) => state.currentDealer);
-
   const isDealerAuthenticated = useDealerAuthStore(
     (state) => state.isAuthenticated,
   );
@@ -239,7 +232,6 @@ export default function MotorcycleMyListingsPage() {
   );
 
   const [editForm, setEditForm] = useState<EditForm | null>(null);
-
   const [saving, setSaving] = useState(false);
 
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -254,9 +246,9 @@ export default function MotorcycleMyListingsPage() {
   const ownDeletedListings = useMemo(() => {
     if (!sellerId) return [];
 
-    return deletedMotorcycles.filter(
-      (motorcycle) => motorcycle.sellerId === sellerId,
-    );
+    return deletedMotorcycles
+      .map((entry) => entry.motorcycle)
+      .filter((motorcycle) => motorcycle.sellerId === sellerId);
   }, [deletedMotorcycles, sellerId]);
 
   const stats = useMemo(() => {
@@ -308,6 +300,8 @@ export default function MotorcycleMyListingsPage() {
             motorcycle.variant,
             motorcycle.slug,
             motorcycle.location,
+            motorcycle.motorcycleType,
+            motorcycle.frameMaterial,
           ]
             .filter(Boolean)
             .join(" ")
@@ -331,11 +325,10 @@ export default function MotorcycleMyListingsPage() {
 
         return getAvailability(motorcycle) === filter;
       })
-      .sort((a, b) => {
-        return (
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
-      });
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
   }, [ownListings, ownDeletedListings, filter, search]);
 
   const closeEdit = useCallback(() => {
@@ -383,7 +376,6 @@ export default function MotorcycleMyListingsPage() {
 
     setEditForm({
       price: String(motorcycle.price),
-      mileage: String(motorcycle.mileage ?? 0),
       condition: motorcycle.condition,
       description: motorcycle.description,
       negotiable: motorcycle.negotiable,
@@ -413,25 +405,11 @@ export default function MotorcycleMyListingsPage() {
       return;
     }
 
-    if (editingMotorcycle.listingType === "used" && !editForm.mileage.trim()) {
-      toast.error("Mileage is required.");
-      return;
-    }
-
     const price = Number(editForm.price);
-    const mileage = Number(editForm.mileage);
     const stock = Number(editForm.stock);
 
     if (!Number.isFinite(price) || price <= 0) {
       toast.error("Please enter a valid price.");
-      return;
-    }
-
-    if (
-      editingMotorcycle.listingType === "used" &&
-      (!Number.isFinite(mileage) || mileage < 0)
-    ) {
-      toast.error("Please enter a valid mileage.");
       return;
     }
 
@@ -466,7 +444,6 @@ export default function MotorcycleMyListingsPage() {
     try {
       const result = updateMotorcycle(editingMotorcycle.id, {
         price,
-        mileage: editingMotorcycle.listingType === "used" ? mileage : 0,
         condition: editForm.condition,
         description: editForm.description.trim(),
         negotiable: editForm.negotiable,
@@ -545,7 +522,7 @@ export default function MotorcycleMyListingsPage() {
 
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
             Please sign in with an active customer or eligible dealer account to
-            manage your motorcycle listings.
+            manage your Motorcycle listings.
           </p>
 
           <button
@@ -635,7 +612,7 @@ export default function MotorcycleMyListingsPage() {
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search by brand, model or location..."
+                placeholder="Search by brand, model, type or location..."
                 className={`${inputClass} pl-10`}
               />
             </div>
@@ -752,18 +729,25 @@ export default function MotorcycleMyListingsPage() {
                     <div className="mt-4 space-y-2 text-sm text-gray-500 dark:text-gray-400">
                       <p className="flex items-center gap-2">
                         <CalendarDays size={15} />
-                        Manufactured: {motorcycle.manufacturingYear}
+                        Year: {motorcycle.year ?? "—"}
                       </p>
 
                       <p className="flex items-center gap-2">
-                        <Gauge size={15} />
+                        <Bike size={15} />
+                        <span className="truncate">
+                          {motorcycle.motorcycleType} ·{" "}
+                          {motorcycle.frameMaterial}
+                        </span>
+                      </p>
 
-                        {motorcycle.fuel === "Electric"
-                          ? `${motorcycle.motorPowerKW ?? "—"} KW Motor`
-                          : `${motorcycle.engineCC ?? "—"} CC`}
-
-                        {motorcycle.listingType === "used" &&
-                          ` · ${motorcycle.mileage ?? 0} KM`}
+                      <p className="flex items-center gap-2">
+                        <Package size={15} />
+                        <span>
+                          {motorcycle.wheelSize ?? "—"} Wheel
+                          {motorcycle.gearCount
+                            ? ` · ${motorcycle.gearCount} Gears`
+                            : ""}
+                        </span>
                       </p>
 
                       <p className="flex items-center gap-2">
@@ -948,50 +932,27 @@ export default function MotorcycleMyListingsPage() {
                   </div>
 
                   {editingMotorcycle.listingType === "used" && (
-                    <>
-                      <div>
-                        <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-200">
-                          Mileage (KM)
-                        </label>
+                    <div>
+                      <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-200">
+                        Condition
+                      </label>
 
-                        <input
-                          type="number"
-                          min="0"
-                          step="1"
-                          required
-                          className={inputClass}
-                          value={editForm.mileage}
-                          onChange={(event) =>
-                            setEditForm({
-                              ...editForm,
-                              mileage: event.target.value,
-                            })
-                          }
-                        />
-                      </div>
-
-                      <div>
-                        <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-200">
-                          Condition
-                        </label>
-
-                        <select
-                          className={inputClass}
-                          value={editForm.condition}
-                          onChange={(event) =>
-                            setEditForm({
-                              ...editForm,
-                              condition: event.target
-                                .value as EditForm["condition"],
-                            })
-                          }
-                        >
-                          <option value="Excellent">Excellent</option>
-                          <option value="Good">Good</option>
-                          <option value="Fair">Fair</option>
-                        </select>
-                      </div>
-                    </>
+                      <select
+                        className={inputClass}
+                        value={editForm.condition}
+                        onChange={(event) =>
+                          setEditForm({
+                            ...editForm,
+                            condition: event.target
+                              .value as Motorcycle["condition"],
+                          })
+                        }
+                      >
+                        <option value="Excellent">Excellent</option>
+                        <option value="Good">Good</option>
+                        <option value="Fair">Fair</option>
+                      </select>
+                    </div>
                   )}
                 </div>
 

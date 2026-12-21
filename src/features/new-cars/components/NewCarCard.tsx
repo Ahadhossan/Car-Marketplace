@@ -1,3 +1,5 @@
+
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowUpRight,
@@ -10,11 +12,13 @@ import {
   CheckCircle2,
   CalendarDays,
   CarFront,
+  ImageOff,
 } from "lucide-react";
 
 import type { NewCar } from "../../../types/newCar";
 import WishlistButton from "../../../components/common/WishlistButton";
 import CompareButton from "../../../components/common/CompareButton";
+import { useLanguage } from "../../../i18n/useLanguage";
 
 interface NewCarCardProps {
   car: NewCar;
@@ -23,27 +27,71 @@ interface NewCarCardProps {
 
 type AvailabilityStatus = "available" | "unverified" | "out-of-stock";
 
-function formatPrice(price: number): string {
-  if (!Number.isFinite(price) || price < 0) {
-    return "Price unavailable";
+const translations = {
+  en: {
+    priceUnavailable: "Price unavailable",
+    available: "Available Now",
+    unverified: "Seller Not Verified",
+    outOfStock: "Out of Stock",
+    brandNew: "Brand New",
+    verified: "Verified",
+    model: "Model",
+    imageUnavailable: "Car image unavailable",
+    engine: "Engine",
+    fuel: "Fuel",
+    gearbox: "Gearbox",
+    startingPrice: "Starting Price",
+    viewDetails: "View Details",
+    listedBy: "Listed by",
+    inStock: "In Stock",
+    bangladesh: "Bangladesh",
+    warrantyUnavailable: "Warranty unavailable",
+  },
+  bn: {
+    priceUnavailable: "দাম পাওয়া যায়নি",
+    available: "এখন পাওয়া যাচ্ছে",
+    unverified: "বিক্রেতা যাচাইকৃত নয়",
+    outOfStock: "স্টকে নেই",
+    brandNew: "একদম নতুন",
+    verified: "যাচাইকৃত",
+    model: "মডেল",
+    imageUnavailable: "গাড়ির ছবি পাওয়া যায়নি",
+    engine: "ইঞ্জিন",
+    fuel: "জ্বালানি",
+    gearbox: "গিয়ারবক্স",
+    startingPrice: "শুরুর দাম",
+    viewDetails: "বিস্তারিত দেখুন",
+    listedBy: "তালিকাভুক্ত করেছেন",
+    inStock: "স্টকে আছে",
+    bangladesh: "বাংলাদেশ",
+    warrantyUnavailable: "ওয়ারেন্টির তথ্য নেই",
+  },
+};
+
+function formatPrice(price: number, locale: string, unavailable: string) {
+  if (!Number.isFinite(Number(price)) || Number(price) <= 0) {
+    return unavailable;
   }
 
-  return `৳ ${price.toLocaleString("en-BD")}`;
+  return `৳ ${Number(price).toLocaleString(locale)}`;
 }
 
-function formatEngineCC(engineCC: number): string {
-  if (!Number.isFinite(engineCC) || engineCC <= 0) {
-    return "N/A";
+function formatEngineCC(
+  engineCC: number,
+  locale: string,
+  unavailable: string,
+) {
+  if (!Number.isFinite(Number(engineCC)) || Number(engineCC) <= 0) {
+    return unavailable;
   }
 
-  return `${engineCC.toLocaleString("en-BD")} CC`;
+  return `${Number(engineCC).toLocaleString(locale)} CC`;
 }
 
 function getAvailabilityStatus(car: NewCar): AvailabilityStatus {
-  const hasStock =
-    Number.isFinite(car.stock) && Number.isInteger(car.stock) && car.stock > 0;
+  const stock = Number(car.stock);
 
-  if (!hasStock) {
+  if (!Number.isInteger(stock) || stock <= 0) {
     return "out-of-stock";
   }
 
@@ -55,6 +103,14 @@ function getAvailabilityStatus(car: NewCar): AvailabilityStatus {
 }
 
 function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
+  const { language } = useLanguage();
+
+  const isBangla = language === "bn";
+  const t = translations[isBangla ? "bn" : "en"];
+  const locale = isBangla ? "bn-BD" : "en-BD";
+
+  const [imageFailed, setImageFailed] = useState(false);
+
   const isList = viewMode === "list";
   const carImage = car.images?.[0] ?? "";
 
@@ -62,15 +118,15 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
   const isAvailable = availability === "available";
 
   const availabilityLabel: Record<AvailabilityStatus, string> = {
-    available: "Available Now",
-    unverified: "Seller Not Verified",
-    "out-of-stock": "Out of Stock",
+    available: t.available,
+    unverified: t.unverified,
+    "out-of-stock": t.outOfStock,
   };
 
   const availabilityClass: Record<AvailabilityStatus, string> = {
-    available: "bg-emerald-950/70",
+    available: "bg-emerald-950/80",
     unverified: "bg-amber-950/80",
-    "out-of-stock": "bg-red-950/70",
+    "out-of-stock": "bg-red-950/80",
   };
 
   const dealerStatusClass: Record<AvailabilityStatus, string> = {
@@ -97,6 +153,8 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
     type: "new" as const,
   };
 
+  const detailsPath = `/new-cars/${car.slug}`;
+
   return (
     <article
       className={`group relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] transition-all duration-500 hover:border-[var(--accent)]/50 hover:shadow-2xl hover:shadow-black/10 ${
@@ -114,23 +172,23 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
         }`}
       >
         <Link
-          to={`/new-cars/${car.slug}`}
+          to={detailsPath}
           aria-label={`View ${car.title} details`}
           className="absolute inset-0 z-0"
         >
-          {carImage ? (
+          {carImage && !imageFailed ? (
             <img
               src={carImage}
               alt={car.title}
               loading="lazy"
+              decoding="async"
+              onError={() => setImageFailed(true)}
               className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
             />
           ) : (
-            <div className="flex h-full min-h-48 items-center justify-center text-sm text-[var(--muted)]">
-              <div className="text-center">
-                <CarFront size={34} className="mx-auto mb-2 opacity-50" />
-                Car image unavailable
-              </div>
+            <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 text-sm text-[var(--muted)]">
+              <ImageOff size={34} className="opacity-50" />
+              <span>{t.imageUnavailable}</span>
             </div>
           )}
         </Link>
@@ -140,14 +198,14 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
 
         {/* TOP BADGES */}
         <div className="absolute left-4 top-4 z-10 flex flex-wrap gap-2">
-          <span className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#101214] shadow-lg">
-            Brand New
+          <span className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[10px] font-extrabold tracking-wider text-[#101214] shadow-lg">
+            {t.brandNew}
           </span>
 
           {car.dealerVerified && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-black/50 px-3 py-1.5 text-[10px] font-bold text-white shadow-lg backdrop-blur-md">
               <ShieldCheck size={13} className="text-[var(--accent)]" />
-              Verified
+              {t.verified}
             </span>
           )}
         </div>
@@ -174,7 +232,7 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
         <div className="absolute bottom-4 left-4 z-10">
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-black/50 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md">
             <CheckCircle2 size={13} className="text-[var(--accent)]" />
-            {car.modelYear} Model
+            {car.modelYear} {t.model}
           </span>
         </div>
 
@@ -200,19 +258,23 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
             {car.brand}
           </p>
 
-          <Link to={`/new-cars/${car.slug}`} className="inline-block">
+          <Link to={detailsPath} className="inline-block">
             <h3 className="font-heading text-xl font-extrabold leading-tight text-[var(--text)] transition-colors group-hover:text-[var(--accent)] sm:text-2xl">
               {car.title}
             </h3>
           </Link>
 
-          <p className="mt-1.5 text-sm text-[var(--muted)]">{car.variant}</p>
+          <p className="mt-1.5 text-sm text-[var(--muted)]">
+            {car.variant}
+          </p>
         </div>
 
         {/* LOCATION */}
         <div className="mt-4 flex items-center gap-2 text-xs text-[var(--muted)]">
           <MapPin size={15} className="shrink-0 text-[var(--accent)]" />
-          <span className="truncate">{car.location}, Bangladesh</span>
+          <span className="truncate">
+            {car.location}, {t.bangladesh}
+          </span>
         </div>
 
         {/* SPECIFICATIONS */}
@@ -223,26 +285,42 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
         >
           <div className="flex flex-col items-center gap-2 px-1 text-center">
             <Gauge size={19} className="text-[var(--accent)]" />
+
             <span className="text-xs font-semibold text-[var(--text)]">
-              {formatEngineCC(car.engineCC)}
+              {formatEngineCC(
+                car.engineCC,
+                locale,
+                t.priceUnavailable,
+              )}
             </span>
-            <span className="text-[10px] text-[var(--muted)]">Engine</span>
+
+            <span className="text-[10px] text-[var(--muted)]">
+              {t.engine}
+            </span>
           </div>
 
           <div className="flex flex-col items-center gap-2 px-1 text-center">
             <Fuel size={19} className="text-[var(--accent)]" />
+
             <span className="text-xs font-semibold text-[var(--text)]">
               {car.fuel}
             </span>
-            <span className="text-[10px] text-[var(--muted)]">Fuel</span>
+
+            <span className="text-[10px] text-[var(--muted)]">
+              {t.fuel}
+            </span>
           </div>
 
           <div className="flex flex-col items-center gap-2 px-1 text-center">
             <Settings2 size={19} className="text-[var(--accent)]" />
+
             <span className="text-xs font-semibold text-[var(--text)]">
               {car.transmission}
             </span>
-            <span className="text-[10px] text-[var(--muted)]">Gearbox</span>
+
+            <span className="text-[10px] text-[var(--muted)]">
+              {t.gearbox}
+            </span>
           </div>
         </div>
 
@@ -261,7 +339,7 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
 
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck size={14} className="text-[var(--accent)]" />
-              {car.warranty}
+              {car.warranty || t.warrantyUnavailable}
             </span>
           </div>
         )}
@@ -277,11 +355,11 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
           {/* PRICE */}
           <div className="min-w-0">
             <p className="text-xs font-medium text-[var(--muted)]">
-              Starting Price
+              {t.startingPrice}
             </p>
 
             <p className="mt-1 font-heading text-xl font-extrabold tracking-tight text-[var(--accent)] sm:text-2xl">
-              {formatPrice(car.price)}
+              {formatPrice(car.price, locale, t.priceUnavailable)}
             </p>
           </div>
 
@@ -294,10 +372,10 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
             }`}
           >
             <Link
-              to={`/new-cars/${car.slug}`}
+              to={detailsPath}
               className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-xs font-bold text-[#101214] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-[var(--accent)]/20"
             >
-              View Details
+              {t.viewDetails}
               <ArrowUpRight size={15} />
             </Link>
 
@@ -316,10 +394,12 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
             </div>
 
             <div className="min-w-0">
-              <p className="text-[10px] text-[var(--muted)]">Listed by</p>
+              <p className="text-[10px] text-[var(--muted)]">
+                {t.listedBy}
+              </p>
 
               <p className="truncate text-xs font-bold text-[var(--text)]">
-                {car.dealerName}
+                {car.dealerName || "AutoNest"}
               </p>
             </div>
           </div>
@@ -329,7 +409,7 @@ function NewCarCard({ car, viewMode = "grid" }: NewCarCardProps) {
               className={`text-xs font-bold ${dealerStatusClass[availability]}`}
             >
               {isAvailable
-                ? `${car.stock} In Stock`
+                ? `${Number(car.stock).toLocaleString(locale)} ${t.inStock}`
                 : availabilityLabel[availability]}
             </p>
           </div>

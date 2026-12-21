@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { toast } from "react-hot-toast";
 import {
   Bike,
@@ -7,17 +8,23 @@ import {
   SlidersHorizontal,
   LayoutGrid,
   List,
-  Heart,
-  GitCompareArrows,
   RotateCcw,
   ChevronDown,
   Save,
   X,
+  ArrowUpDown,
+  BookmarkPlus,
+  AlertCircle,
+  Sparkles,
+  MapPin,
 } from "lucide-react";
+import type { ReactNode } from "react";
 
 import MotorcycleCard from "../components/MotorcycleCard";
 import type { Motorcycle } from "../../../types/motorcycle";
 import type { NewMotorcycleSearchFilters } from "../../../types/savedSearch";
+
+import { demoMotorcycles } from "../../../data/motorcycles";
 
 import { useMotorcycleStore } from "../../../store/motorcycleStore";
 import { useCustomerAuthStore } from "../../../store/customerAuthStore";
@@ -32,6 +39,7 @@ import {
 const PAGE_SIZE = 9;
 
 type ViewMode = "grid" | "list";
+type SortOption = "latest" | "price-low" | "price-high" | "year";
 
 type AvailabilityFilter =
   | "all"
@@ -39,7 +47,7 @@ type AvailabilityFilter =
   | "out-of-stock"
   | "seller-not-verified";
 
-type SortOption = "latest" | "price-low" | "price-high" | "year";
+type FilterKey = keyof NewMotorcycleSearchFilters;
 
 const DEFAULT_FILTERS: NewMotorcycleSearchFilters = {
   search: "",
@@ -58,6 +66,44 @@ const DEFAULT_FILTERS: NewMotorcycleSearchFilters = {
   availability: "all",
 };
 
+const FILTER_KEYS: FilterKey[] = [
+  "search",
+  "brand",
+  "model",
+  "fuel",
+  "transmission",
+  "district",
+  "city",
+  "area",
+  "minPrice",
+  "maxPrice",
+  "minEngineCC",
+  "maxEngineCC",
+  "sort",
+  "availability",
+];
+
+const VALID_SORT_OPTIONS: SortOption[] = [
+  "latest",
+  "price-low",
+  "price-high",
+  "year",
+];
+
+const VALID_AVAILABILITY_OPTIONS: AvailabilityFilter[] = [
+  "all",
+  "available",
+  "out-of-stock",
+  "seller-not-verified",
+];
+
+const DEMO_MOTORCYCLE_IDS = new Set(
+  demoMotorcycles.map((motorcycle) => motorcycle.id),
+);
+
+const isDemoMotorcycle = (motorcycle: Motorcycle) =>
+  DEMO_MOTORCYCLE_IDS.has(motorcycle.id);
+
 const getLocation = (motorcycle: Motorcycle) => {
   const details = motorcycle.locationDetails;
 
@@ -68,20 +114,6 @@ const getLocation = (motorcycle: Motorcycle) => {
   }
 
   return motorcycle.location || "";
-};
-
-const getCustomerId = () => {
-  const auth = useCustomerAuthStore.getState();
-
-  if (!auth.isAuthenticated()) return null;
-
-  const customer = auth.currentCustomer;
-
-  if (!customer || customer.accountStatus !== "active") {
-    return null;
-  }
-
-  return customer.id;
 };
 
 const getMotorcycleType = (motorcycle: Motorcycle) =>
@@ -121,104 +153,201 @@ const getComparisonItem = (motorcycle: Motorcycle) => ({
   rangeKm: motorcycle.rangeKm,
 });
 
-const NewMotorcyclesPage = () => {
+const isSellerVerified = (motorcycle: Motorcycle) => {
+  if (motorcycle.sellerVerificationStatus !== undefined) {
+    return motorcycle.sellerVerificationStatus === "verified";
+  }
+
+  return motorcycle.sellerVerified === true;
+};
+
+const readFiltersFromSearchParams = (
+  params: URLSearchParams,
+): NewMotorcycleSearchFilters => {
+  const sortValue = params.get("sort") || "latest";
+  const availabilityValue = params.get("availability") || "all";
+
+  return {
+    search: params.get("search") || "",
+    brand: params.get("brand") || "",
+    model: params.get("model") || "",
+    fuel: params.get("fuel") || "",
+    transmission: params.get("transmission") || "",
+    district: params.get("district") || params.get("location") || "",
+    city: params.get("city") || "",
+    area: params.get("area") || "",
+    minPrice: params.get("minPrice") || "",
+    maxPrice: params.get("maxPrice") || "",
+    minEngineCC: params.get("minEngineCC") || "",
+    maxEngineCC: params.get("maxEngineCC") || "",
+    sort: VALID_SORT_OPTIONS.includes(sortValue as SortOption)
+      ? (sortValue as SortOption)
+      : "latest",
+    availability: VALID_AVAILABILITY_OPTIONS.includes(
+      availabilityValue as AvailabilityFilter,
+    )
+      ? (availabilityValue as AvailabilityFilter)
+      : "all",
+  };
+};
+
+const validateNumericFilters = (
+  filters: NewMotorcycleSearchFilters,
+): string | null => {
+  const numericFields = [
+    "minPrice",
+    "maxPrice",
+    "minEngineCC",
+    "maxEngineCC",
+  ] as const;
+
+  for (const field of numericFields) {
+    const value = filters[field];
+
+    if (!value) continue;
+
+    const number = Number(value);
+
+    if (!Number.isFinite(number) || number < 0) {
+      return `Please enter a valid ${field} value.`;
+    }
+  }
+
+  if (
+    filters.minPrice &&
+    filters.maxPrice &&
+    Number(filters.minPrice) > Number(filters.maxPrice)
+  ) {
+    return "Minimum price cannot exceed maximum price.";
+  }
+
+  if (
+    filters.minEngineCC &&
+    filters.maxEngineCC &&
+    Number(filters.minEngineCC) > Number(filters.maxEngineCC)
+  ) {
+    return "Minimum engine CC cannot exceed maximum engine CC.";
+  }
+
+  return null;
+};
+
+const hasFilters = (filters: NewMotorcycleSearchFilters) =>
+  Object.entries(filters).some(
+    ([key, value]) =>
+      Boolean(value) &&
+      value !== "all" &&
+      !(key === "sort" && value === "latest"),
+  );
+
+const normalizeFilters = (filters: NewMotorcycleSearchFilters) =>
+  JSON.stringify(
+    Object.fromEntries(
+      Object.entries(filters)
+        .filter(([, value]) => Boolean(value))
+        .sort(([a], [b]) => a.localeCompare(b)),
+    ),
+  );
+
+const formatPrice = (value: string) => {
+  const number = Number(value);
+
+  return Number.isFinite(number) ? `৳${number.toLocaleString("en-BD")}` : value;
+};
+
+function NewMotorcyclesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const shouldReduceMotion = useReducedMotion();
 
   const motorcycles = useMotorcycleStore((state) => state.motorcycles);
-
   const dealers = useDealerAuthStore((state) => state.dealers);
 
-  // const customer = useCustomerAuthStore((state) => state.currentCustomer);
+  const currentCustomer = useCustomerAuthStore(
+    (state) => state.currentCustomer,
+  );
 
   const isCustomerAuthenticated = useCustomerAuthStore(
     (state) => state.isAuthenticated,
   );
 
   const addToWishlist = useWishlistStore((state) => state.addToWishlist);
-
   const removeFromWishlist = useWishlistStore(
     (state) => state.removeFromWishlist,
   );
-
   const isInWishlist = useWishlistStore((state) => state.isInWishlist);
 
   const addToComparison = useComparisonStore((state) => state.addToComparison);
-
   const removeFromComparison = useComparisonStore(
     (state) => state.removeFromComparison,
   );
-
   const isInComparison = useComparisonStore((state) => state.isInComparison);
 
   const addSavedSearch = useSavedSearchStore((state) => state.addSavedSearch);
-
   const getCustomerSavedSearches = useSavedSearchStore(
     (state) => state.getCustomerSavedSearches,
   );
 
+  const currentCustomerId =
+    currentCustomer &&
+    currentCustomer.accountStatus === "active" &&
+    isCustomerAuthenticated()
+      ? currentCustomer.id
+      : null;
+
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [showFilters, setShowFilters] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [showAll, setShowAll] = useState(false);
+
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [savedSearchName, setSavedSearchName] = useState("");
 
-  const readFiltersFromUrl = (): NewMotorcycleSearchFilters => ({
-    search: searchParams.get("search") || "",
-    brand: searchParams.get("brand") || "",
-    model: searchParams.get("model") || "",
-    fuel: searchParams.get("fuel") || "",
-    transmission: searchParams.get("transmission") || "",
-    district:
-      searchParams.get("district") || searchParams.get("location") || "",
-    city: searchParams.get("city") || "",
-    area: searchParams.get("area") || "",
-    minPrice: searchParams.get("minPrice") || "",
-    maxPrice: searchParams.get("maxPrice") || "",
-    minEngineCC: searchParams.get("minEngineCC") || "",
-    maxEngineCC: searchParams.get("maxEngineCC") || "",
-    sort: searchParams.get("sort") || "latest",
-    availability: searchParams.get("availability") || "all",
-  });
+  const filtersFromUrl = useMemo(
+    () => readFiltersFromSearchParams(searchParams),
+    [searchParams],
+  );
 
   const [filters, setFilters] =
-    useState<NewMotorcycleSearchFilters>(readFiltersFromUrl);
+    useState<NewMotorcycleSearchFilters>(filtersFromUrl);
 
-  // Sync URL parameters with filter state.
+  const animationDuration = shouldReduceMotion ? 0 : 0.35;
+
   useEffect(() => {
-    const nextFilters = readFiltersFromUrl();
-
     setFilters((current) => {
-      const unchanged = Object.keys(DEFAULT_FILTERS).every(
-        (key) =>
-          current[key as keyof NewMotorcycleSearchFilters] ===
-          nextFilters[key as keyof NewMotorcycleSearchFilters],
+      const unchanged = FILTER_KEYS.every(
+        (key) => current[key] === filtersFromUrl[key],
       );
 
-      return unchanged ? current : nextFilters;
+      return unchanged ? current : filtersFromUrl;
     });
-  }, [searchParams]);
+  }, [filtersFromUrl]);
 
+  // Preserve unrelated URL parameters.
   const updateUrl = (nextFilters: NewMotorcycleSearchFilters) => {
-    const params = new URLSearchParams();
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current);
 
-    Object.entries(nextFilters).forEach(([key, value]) => {
-      if (value && value !== "all" && !(key === "sort" && value === "latest")) {
-        params.set(key, value);
-      }
-    });
+        FILTER_KEYS.forEach((key) => params.delete(key));
+        params.delete("location");
 
-    if (nextFilters.district) {
-      params.set("location", nextFilters.district);
-    }
+        Object.entries(nextFilters).forEach(([key, value]) => {
+          if (
+            value &&
+            value !== "all" &&
+            !(key === "sort" && value === "latest")
+          ) {
+            params.set(key, value);
+          }
+        });
 
-    setSearchParams(params, { replace: true });
+        return params;
+      },
+      { replace: true },
+    );
   };
 
-  const updateFilter = (
-    key: keyof NewMotorcycleSearchFilters,
-    value: string,
-  ) => {
-    const nextFilters = {
+  const updateFilter = (key: FilterKey, value: string) => {
+    const nextFilters: NewMotorcycleSearchFilters = {
       ...filters,
       [key]: value,
     };
@@ -232,21 +361,21 @@ const NewMotorcyclesPage = () => {
       nextFilters.area = "";
     }
 
+    if (key === "availability" && !value) {
+      nextFilters.availability = "all";
+    }
+
     setFilters(nextFilters);
     updateUrl(nextFilters);
-    setVisibleCount(PAGE_SIZE);
   };
 
   const resetFilters = () => {
     setFilters(DEFAULT_FILTERS);
-    setSearchParams({}, { replace: true });
-    setVisibleCount(PAGE_SIZE);
+    updateUrl(DEFAULT_FILTERS);
+    setShowAll(false);
   };
 
-  // Only public, new motorcycle listings.
-  // Seller eligibility is checked through the seller verification
-  // information stored with the listing.
-  // Only show motorcycles from currently eligible dealers/showrooms.
+  // Public new motorcycle inventory.
   const publicMotorcycles = useMemo(() => {
     return motorcycles.filter((motorcycle) => {
       if (
@@ -259,12 +388,16 @@ const NewMotorcyclesPage = () => {
         return false;
       }
 
-      // New motorcycles cannot be published by individual customers.
       if (
         motorcycle.sellerType !== "dealer" &&
         motorcycle.sellerType !== "showroom"
       ) {
         return false;
+      }
+
+      // Known demo records do not require real seller accounts.
+      if (isDemoMotorcycle(motorcycle)) {
+        return true;
       }
 
       const dealer = dealers.find((item) => item.id === motorcycle.sellerId);
@@ -273,7 +406,6 @@ const NewMotorcyclesPage = () => {
         return false;
       }
 
-      // Seller category must match the actual dealer registration category.
       if (
         motorcycle.sellerType === "dealer" &&
         dealer.registrationCategory !== "authorized-dealer"
@@ -292,6 +424,7 @@ const NewMotorcyclesPage = () => {
     });
   }, [motorcycles, dealers]);
 
+  // Dynamic filter options.
   const filterOptions = useMemo(() => {
     const brands = [
       ...new Set(publicMotorcycles.map((item) => item.brand).filter(Boolean)),
@@ -341,16 +474,15 @@ const NewMotorcyclesPage = () => {
       ),
     ].sort();
 
-    return {
-      brands,
-      models,
-      districts,
-      cities,
-      areas,
-    };
+    return { brands, models, districts, cities, areas };
   }, [publicMotorcycles, filters.brand, filters.district, filters.city]);
 
+  const validationError = validateNumericFilters(filters);
+
+  // Search, filters and sorting.
   const filteredMotorcycles = useMemo(() => {
+    if (validationError) return [];
+
     let result = [...publicMotorcycles];
 
     const search = filters.search.trim().toLowerCase();
@@ -364,6 +496,7 @@ const NewMotorcyclesPage = () => {
           item.variant,
           item.description,
           item.location,
+          getLocation(item),
         ]
           .filter(Boolean)
           .join(" ")
@@ -435,11 +568,19 @@ const NewMotorcyclesPage = () => {
     const availability = filters.availability as AvailabilityFilter;
 
     if (availability === "available") {
-      result = result.filter((item) => item.status === "available");
+      result = result.filter(
+        (item) => item.status === "available" && item.stock > 0,
+      );
     }
 
     if (availability === "out-of-stock") {
-      result = result.filter((item) => item.status === "out-of-stock");
+      result = result.filter(
+        (item) => item.status === "out-of-stock" || item.stock === 0,
+      );
+    }
+
+    if (availability === "seller-not-verified") {
+      result = result.filter((item) => !isSellerVerified(item));
     }
 
     switch (filters.sort as SortOption) {
@@ -455,6 +596,7 @@ const NewMotorcyclesPage = () => {
         result.sort((a, b) => b.manufacturingYear - a.manufacturingYear);
         break;
 
+      case "latest":
       default:
         result.sort(
           (a, b) =>
@@ -463,26 +605,94 @@ const NewMotorcyclesPage = () => {
     }
 
     return result;
-  }, [publicMotorcycles, filters]);
+  }, [publicMotorcycles, filters, validationError]);
+
+  const filterSignature = searchParams.toString();
 
   useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
-  }, [filters]);
+    setShowAll(false);
+  }, [filterSignature]);
 
-  const visibleMotorcycles = filteredMotorcycles.slice(0, visibleCount);
+  const displayedMotorcycles = showAll
+    ? filteredMotorcycles
+    : filteredMotorcycles.slice(0, PAGE_SIZE);
 
-  const currentCustomerId = getCustomerId();
+  const hasMoreMotorcycles = filteredMotorcycles.length > PAGE_SIZE;
 
+  const hasActiveFilters = hasFilters(filters);
+
+  // Active filter chips.
+  const activeFilters: { key: FilterKey; label: string }[] = [
+    filters.search && {
+      key: "search",
+      label: `Search: ${filters.search}`,
+    },
+    filters.brand && {
+      key: "brand",
+      label: `Brand: ${filters.brand}`,
+    },
+    filters.model && {
+      key: "model",
+      label: `Model: ${filters.model}`,
+    },
+    filters.fuel && {
+      key: "fuel",
+      label: `Fuel: ${filters.fuel}`,
+    },
+    filters.transmission && {
+      key: "transmission",
+      label: `Transmission: ${filters.transmission}`,
+    },
+    filters.district && {
+      key: "district",
+      label: `District: ${filters.district}`,
+    },
+    filters.city && {
+      key: "city",
+      label: `City: ${filters.city}`,
+    },
+    filters.area && {
+      key: "area",
+      label: `Area: ${filters.area}`,
+    },
+    filters.minPrice && {
+      key: "minPrice",
+      label: `Min: ${formatPrice(filters.minPrice)}`,
+    },
+    filters.maxPrice && {
+      key: "maxPrice",
+      label: `Max: ${formatPrice(filters.maxPrice)}`,
+    },
+    filters.minEngineCC && {
+      key: "minEngineCC",
+      label: `Min CC: ${filters.minEngineCC}`,
+    },
+    filters.maxEngineCC && {
+      key: "maxEngineCC",
+      label: `Max CC: ${filters.maxEngineCC}`,
+    },
+    filters.availability !== "all" && {
+      key: "availability",
+      label:
+        filters.availability === "available"
+          ? "Available"
+          : filters.availability === "out-of-stock"
+            ? "Out of Stock"
+            : "Seller Not Verified",
+    },
+  ].filter((item): item is { key: FilterKey; label: string } => Boolean(item));
+
+  // Wishlist.
   const handleWishlistToggle = (motorcycle: Motorcycle) => {
     if (!currentCustomerId) {
       toast.error("Please log in with your customer account first.");
       return;
     }
 
-    const exists = isInWishlist(motorcycle.id, getMotorcycleType(motorcycle));
+    const type = getMotorcycleType(motorcycle);
 
-    if (exists) {
-      removeFromWishlist(motorcycle.id, getMotorcycleType(motorcycle));
+    if (isInWishlist(motorcycle.id, type)) {
+      removeFromWishlist(motorcycle.id, type);
       toast.success("Removed from wishlist.");
       return;
     }
@@ -496,6 +706,7 @@ const NewMotorcyclesPage = () => {
     }
   };
 
+  // Comparison.
   const handleCompareToggle = (motorcycle: Motorcycle) => {
     if (!currentCustomerId) {
       toast.error("Please log in with your customer account first.");
@@ -519,36 +730,31 @@ const NewMotorcyclesPage = () => {
     }
   };
 
-  const handleSaveSearch = () => {
-    if (!currentCustomerId) {
-      toast.error("Please log in to save your search.");
+  // Save Search.
+  const handleOpenSaveModal = () => {
+    if (!currentCustomer || !isCustomerAuthenticated() || !currentCustomerId) {
+      toast.error("Please log in as an active customer to save your search.");
       return;
     }
-
-    const hasActiveFilters = Object.entries(filters).some(
-      ([key, value]) =>
-        Boolean(value) &&
-        value !== "all" &&
-        !(key === "sort" && value === "latest"),
-    );
 
     if (!hasActiveFilters) {
-      toast.error("Apply at least one filter before saving.");
+      toast.error("Apply at least one filter before saving your search.");
       return;
     }
 
-    const minPrice = filters.minPrice ? Number(filters.minPrice) : undefined;
+    if (validationError) {
+      toast.error(validationError);
+      return;
+    }
 
-    const maxPrice = filters.maxPrice ? Number(filters.maxPrice) : undefined;
+    setSavedSearchName("");
+    setShowSaveModal(true);
+  };
 
-    if (
-      (minPrice !== undefined &&
-        (!Number.isFinite(minPrice) || minPrice < 0)) ||
-      (maxPrice !== undefined &&
-        (!Number.isFinite(maxPrice) || maxPrice < 0)) ||
-      (minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice)
-    ) {
-      toast.error("Please enter a valid price range.");
+  const handleSaveSearch = () => {
+    if (!currentCustomer || !isCustomerAuthenticated() || !currentCustomerId) {
+      toast.error("Please log in to save your search.");
+      setShowSaveModal(false);
       return;
     }
 
@@ -559,31 +765,20 @@ const NewMotorcyclesPage = () => {
       return;
     }
 
+    if (validationError) {
+      toast.error(validationError);
+      return;
+    }
+
     const savedSearches = getCustomerSavedSearches(currentCustomerId);
+    const normalizedFilters = normalizeFilters(filters);
 
-    const normalizedFilters = JSON.stringify(
-      Object.fromEntries(
-        Object.entries(filters)
-          .filter(([, value]) => Boolean(value))
-          .sort(([a], [b]) => a.localeCompare(b)),
-      ),
+    const duplicate = savedSearches.some(
+      (saved) =>
+        saved.marketplace === "new-motorcycle" &&
+        normalizeFilters(saved.filters as NewMotorcycleSearchFilters) ===
+          normalizedFilters,
     );
-
-    const duplicate = savedSearches.some((saved) => {
-      if (saved.marketplace !== "new-motorcycle") {
-        return false;
-      }
-
-      const existingFilters = JSON.stringify(
-        Object.fromEntries(
-          Object.entries(saved.filters)
-            .filter(([, value]) => Boolean(value))
-            .sort(([a], [b]) => a.localeCompare(b)),
-        ),
-      );
-
-      return existingFilters === normalizedFilters;
-    });
 
     if (duplicate) {
       toast.error("This search is already saved.");
@@ -593,7 +788,7 @@ const NewMotorcyclesPage = () => {
     const result = addSavedSearch(currentCustomerId, {
       name,
       marketplace: "new-motorcycle",
-      filters,
+      filters: { ...filters },
     });
 
     if (!result) {
@@ -606,495 +801,739 @@ const NewMotorcyclesPage = () => {
     setSavedSearchName("");
   };
 
-  const hasActiveFilters = Object.entries(filters).some(
-    ([key, value]) =>
-      Boolean(value) &&
-      value !== "all" &&
-      !(key === "sort" && value === "latest"),
-  );
-
   return (
-    <div className="min-h-screen bg-gray-50 pb-16 dark:bg-gray-950">
-      {/* Header */}
-      <section className="bg-gradient-to-r from-gray-900 to-gray-800 px-4 py-12 text-white">
+    <main className="min-h-screen overflow-hidden bg-[var(--background)] text-[var(--text)]">
+      {/* HERO */}
+      <section className="relative isolate overflow-hidden bg-[#101214] px-5 py-14 lg:px-8 lg:py-20">
+        <div className="pointer-events-none absolute -right-24 -top-32 -z-10 h-96 w-96 rounded-full bg-[#B7F36B]/10 blur-3xl" />
+
+        <div className="pointer-events-none absolute -bottom-40 left-1/4 -z-10 h-80 w-80 rounded-full bg-[#B7F36B]/5 blur-3xl" />
+
         <div className="mx-auto max-w-7xl">
-          <div className="mb-3 flex items-center gap-2 text-emerald-400">
-            <Bike size={25} />
-            <span className="text-sm font-semibold uppercase tracking-wider">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: animationDuration }}
+            className="max-w-3xl"
+          >
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#B7F36B]/20 bg-[#B7F36B]/10 px-4 py-2 text-xs font-bold uppercase tracking-[0.16em] text-[#B7F36B]">
+              <Sparkles size={15} />
               AutoNest Marketplace
-            </span>
-          </div>
+            </div>
 
-          <h1 className="text-3xl font-bold sm:text-4xl">
-            New Motorcycles in Bangladesh
-          </h1>
+            <h1 className="mt-6 font-heading text-4xl font-extrabold leading-tight tracking-tight text-white sm:text-5xl lg:text-6xl">
+              Discover Your
+              <span className="block text-[#B7F36B]">
+                Brand New Motorcycle.
+              </span>
+            </h1>
 
-          <p className="mt-3 max-w-2xl text-sm text-gray-300 sm:text-base">
-            Discover new motorcycles from eligible dealers and showrooms across
-            Bangladesh.
-          </p>
+            <p className="mt-5 max-w-2xl text-sm leading-8 text-white/60 sm:text-base">
+              Explore new motorcycles from eligible authorized dealers and
+              registered showrooms across Bangladesh. Compare specifications,
+              explore brands and find your next ride.
+            </p>
 
-          <div className="mt-6 flex flex-wrap gap-3">
-            <Link
-              to="/motorcycles"
-              className="rounded-xl border border-white/30 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-white/10"
-            >
-              Explore Used Motorcycles
-            </Link>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <div className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-semibold text-white">
+                <Bike size={19} className="text-[#B7F36B]" />
+                <span>
+                  {publicMotorcycles.length.toLocaleString("en-BD")} motorcycles
+                  listed
+                </span>
+              </div>
 
-            <span className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold">
-              {filteredMotorcycles.length.toLocaleString("en-BD")} Listings
-            </span>
-          </div>
+              <div className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/70">
+                <MapPin size={17} className="text-[#B7F36B]" />
+                Across Bangladesh
+              </div>
+
+              <Link
+                to="/motorcycles"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/15 px-4 py-3 text-sm font-semibold text-white transition hover:border-[#B7F36B] hover:text-[#B7F36B]"
+              >
+                Explore Used Motorcycles
+              </Link>
+            </div>
+          </motion.div>
         </div>
       </section>
 
-      <div className="mx-auto max-w-7xl px-4 py-8">
-        {/* Search and toolbar */}
-        <div className="mb-6 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-800 dark:bg-gray-900">
-          <div className="flex flex-col gap-3 lg:flex-row">
-            <div className="relative flex-1">
-              <Search
-                size={19}
-                className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
-              />
+      {/* MARKETPLACE */}
+      <section className="px-5 py-10 lg:px-8 lg:py-14">
+        <div className="mx-auto max-w-7xl">
+          {/* FILTER PANEL */}
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: animationDuration }}
+            className="mb-8 overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-sm"
+          >
+            <div className="border-b border-[var(--border)] p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <SlidersHorizontal
+                      size={19}
+                      className="text-[var(--accent)]"
+                    />
+                    <h2 className="font-heading text-lg font-bold text-[var(--text)]">
+                      Find Your New Motorcycle
+                    </h2>
+                  </div>
 
-              <input
-                type="search"
-                value={filters.search}
-                onChange={(event) => updateFilter("search", event.target.value)}
-                placeholder="Search brand, model or motorcycle..."
-                className="w-full rounded-xl border border-gray-200 bg-gray-50 py-3 pl-11 pr-4 text-sm outline-none transition focus:border-emerald-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-              />
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    Search and refine your motorcycle preferences
+                  </p>
+                </div>
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--accent)]/10"
+                  >
+                    <RotateCcw size={14} />
+                    Reset Filters
+                  </button>
+                )}
+              </div>
+
+              <div className="group relative mt-5">
+                <Search
+                  size={19}
+                  className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)] transition-colors group-focus-within:text-[var(--accent)]"
+                />
+
+                <input
+                  type="search"
+                  value={filters.search}
+                  onChange={(event) =>
+                    updateFilter("search", event.target.value)
+                  }
+                  placeholder="Search brand, model, dealer or location..."
+                  aria-label="Search new motorcycles"
+                  className="h-13 w-full rounded-xl border border-[var(--border)] bg-[var(--background)] pl-12 pr-4 text-sm text-[var(--text)] outline-none transition focus:border-[var(--accent)] focus:ring-4 focus:ring-[var(--accent)]/10"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowFilters((previous) => !previous)}
+                aria-expanded={showFilters}
+                aria-controls="new-motorcycle-filter-content"
+                className="mt-4 inline-flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)] lg:hidden"
+              >
+                <span className="flex items-center gap-2">
+                  <SlidersHorizontal
+                    size={17}
+                    className="text-[var(--accent)]"
+                  />
+                  Advanced Filters
+                  {activeFilters.length > 0 && (
+                    <span className="rounded-full bg-[var(--accent)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-foreground)]">
+                      {activeFilters.length}
+                    </span>
+                  )}
+                </span>
+
+                <ChevronDown
+                  size={17}
+                  className={`transition-transform ${
+                    showFilters ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowFilters((previous) => !previous)}
-              aria-expanded={showFilters}
-              className={`flex items-center justify-center gap-2 rounded-xl border px-5 py-3 text-sm font-semibold transition ${
-                showFilters
-                  ? "border-emerald-600 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20"
-                  : "border-gray-200 text-gray-700 hover:border-emerald-500 dark:border-gray-700 dark:text-gray-300"
-              }`}
-            >
-              <SlidersHorizontal size={18} />
-              Filters
-              <ChevronDown
-                size={16}
-                className={`transition ${showFilters ? "rotate-180" : ""}`}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!isCustomerAuthenticated() || !currentCustomerId) {
-                  toast.error("Please log in to save your search.");
-                  return;
-                }
-
-                setShowSaveModal(true);
+            {/* ADVANCED FILTERS */}
+            <motion.div
+              id="new-motorcycle-filter-content"
+              initial={false}
+              animate={{
+                opacity: showFilters ? 1 : 0,
+                height: showFilters ? "auto" : 0,
               }}
-              className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 px-5 py-3 text-sm font-semibold text-gray-700 transition hover:border-emerald-500 hover:text-emerald-600 dark:border-gray-700 dark:text-gray-300"
+              transition={{ duration: animationDuration }}
+              className="overflow-hidden lg:!h-auto lg:!opacity-100"
             >
-              <Save size={17} />
-              Save Search
-            </button>
-          </div>
+              <div className="grid gap-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-4">
+                <FilterGroup label="Brand">
+                  <FilterSelect
+                    value={filters.brand}
+                    options={filterOptions.brands}
+                    placeholder="All Brands"
+                    onChange={(value) => updateFilter("brand", value)}
+                  />
+                </FilterGroup>
 
-          {/* Filters */}
-          {showFilters && (
-            <div className="mt-5 grid grid-cols-1 gap-4 border-t border-gray-100 pt-5 dark:border-gray-800 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              <FilterSelect
-                label="Brand"
-                value={filters.brand}
-                options={filterOptions.brands}
-                onChange={(value) => updateFilter("brand", value)}
-              />
+                <FilterGroup label="Model">
+                  <FilterSelect
+                    value={filters.model}
+                    options={filterOptions.models}
+                    placeholder="All Models"
+                    onChange={(value) => updateFilter("model", value)}
+                  />
+                </FilterGroup>
 
-              <FilterSelect
-                label="Model"
-                value={filters.model}
-                options={filterOptions.models}
-                onChange={(value) => updateFilter("model", value)}
-              />
+                <FilterGroup label="Fuel Type">
+                  <FilterSelect
+                    value={filters.fuel}
+                    options={["Petrol", "Electric", "Hybrid"]}
+                    placeholder="All Fuel Types"
+                    onChange={(value) => updateFilter("fuel", value)}
+                  />
+                </FilterGroup>
 
-              <FilterSelect
-                label="Fuel Type"
-                value={filters.fuel}
-                options={["Petrol", "Electric", "Hybrid"]}
-                onChange={(value) => updateFilter("fuel", value)}
-              />
+                <FilterGroup label="Transmission">
+                  <FilterSelect
+                    value={filters.transmission}
+                    options={["Manual", "Automatic", "Semi-Automatic", "CVT"]}
+                    placeholder="All Transmissions"
+                    onChange={(value) => updateFilter("transmission", value)}
+                  />
+                </FilterGroup>
 
-              <FilterSelect
-                label="Transmission"
-                value={filters.transmission}
-                options={["Manual", "Automatic", "Semi-Automatic", "CVT"]}
-                onChange={(value) => updateFilter("transmission", value)}
-              />
+                <FilterGroup label="District">
+                  <FilterSelect
+                    value={filters.district}
+                    options={filterOptions.districts}
+                    placeholder="All Districts"
+                    onChange={(value) => updateFilter("district", value)}
+                  />
+                </FilterGroup>
 
-              <FilterSelect
-                label="District"
-                value={filters.district}
-                options={filterOptions.districts}
-                onChange={(value) => updateFilter("district", value)}
-              />
+                <FilterGroup label="City">
+                  <FilterSelect
+                    value={filters.city}
+                    options={filterOptions.cities}
+                    placeholder="All Cities"
+                    disabled={
+                      !filters.district || filterOptions.cities.length === 0
+                    }
+                    onChange={(value) => updateFilter("city", value)}
+                  />
+                </FilterGroup>
 
-              <FilterSelect
-                label="City"
-                value={filters.city}
-                options={filterOptions.cities}
-                onChange={(value) => updateFilter("city", value)}
-              />
+                <FilterGroup label="Area">
+                  <FilterSelect
+                    value={filters.area}
+                    options={filterOptions.areas}
+                    placeholder="All Areas"
+                    disabled={!filters.city || filterOptions.areas.length === 0}
+                    onChange={(value) => updateFilter("area", value)}
+                  />
+                </FilterGroup>
 
-              <FilterSelect
-                label="Area"
-                value={filters.area}
-                options={filterOptions.areas}
-                onChange={(value) => updateFilter("area", value)}
-              />
+                <FilterGroup label="Availability">
+                  <FilterSelect
+                    value={filters.availability}
+                    options={[
+                      "all",
+                      "available",
+                      "out-of-stock",
+                      "seller-not-verified",
+                    ]}
+                    optionLabels={{
+                      all: "All Listings",
+                      available: "Available",
+                      "out-of-stock": "Out of Stock",
+                      "seller-not-verified": "Seller Not Verified",
+                    }}
+                    placeholder="All Listings"
+                    onChange={(value) =>
+                      updateFilter("availability", value || "all")
+                    }
+                  />
+                </FilterGroup>
 
-              <FilterSelect
-                label="Availability"
-                value={filters.availability}
-                options={["all", "available", "out-of-stock"]}
-                optionLabels={{
-                  all: "All",
-                  available: "Available",
-                  "out-of-stock": "Out of Stock",
-                }}
-                onChange={(value) => updateFilter("availability", value)}
-              />
+                <FilterGroup label="Minimum Price (BDT)">
+                  <FilterInput
+                    value={filters.minPrice}
+                    placeholder="Minimum price"
+                    onChange={(value) => updateFilter("minPrice", value)}
+                  />
+                </FilterGroup>
 
-              <FilterInput
-                label="Minimum Price (BDT)"
-                value={filters.minPrice}
-                onChange={(value) => updateFilter("minPrice", value)}
-                placeholder="e.g. 100000"
-              />
+                <FilterGroup label="Maximum Price (BDT)">
+                  <FilterInput
+                    value={filters.maxPrice}
+                    placeholder="Maximum price"
+                    onChange={(value) => updateFilter("maxPrice", value)}
+                  />
+                </FilterGroup>
 
-              <FilterInput
-                label="Maximum Price (BDT)"
-                value={filters.maxPrice}
-                onChange={(value) => updateFilter("maxPrice", value)}
-                placeholder="e.g. 500000"
-              />
+                <FilterGroup label="Minimum Engine CC">
+                  <FilterInput
+                    value={filters.minEngineCC}
+                    placeholder="Minimum CC"
+                    onChange={(value) => updateFilter("minEngineCC", value)}
+                  />
+                </FilterGroup>
 
-              <FilterInput
-                label="Minimum Engine CC"
-                value={filters.minEngineCC}
-                onChange={(value) => updateFilter("minEngineCC", value)}
-                placeholder="e.g. 100"
-              />
+                <FilterGroup label="Maximum Engine CC">
+                  <FilterInput
+                    value={filters.maxEngineCC}
+                    placeholder="Maximum CC"
+                    onChange={(value) => updateFilter("maxEngineCC", value)}
+                  />
+                </FilterGroup>
+              </div>
 
-              <FilterInput
-                label="Maximum Engine CC"
-                value={filters.maxEngineCC}
-                onChange={(value) => updateFilter("maxEngineCC", value)}
-                placeholder="e.g. 500"
-              />
+              {validationError && (
+                <div className="mx-5 mb-5 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-500 sm:mx-6">
+                  <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                  {validationError}
+                </div>
+              )}
 
-              <div className="flex items-end">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-5 py-4 sm:px-6">
+                <p className="text-xs text-[var(--muted)]">
+                  {filteredMotorcycles.length.toLocaleString("en-BD")} matching
+                  motorcycles
+                </p>
+
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold text-gray-600 transition hover:border-red-400 hover:text-red-500 dark:border-gray-700 dark:text-gray-300"
+                  className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-[var(--muted)] transition hover:text-red-500"
                 >
-                  <RotateCcw size={16} />
-                  Reset Filters
+                  <RotateCcw size={14} />
+                  Clear All
                 </button>
               </div>
+            </motion.div>
+          </motion.div>
+
+          {/* RESULTS HEADER */}
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-heading text-2xl font-bold text-[var(--text)]">
+                  New Motorcycle Listings
+                </h2>
+
+                <span className="rounded-full bg-[var(--accent)]/10 px-3 py-1 text-xs font-bold text-[var(--accent)]">
+                  {filteredMotorcycles.length.toLocaleString("en-BD")} results
+                </span>
+              </div>
+
+              <p className="mt-2 text-sm text-[var(--muted)]">
+                Showing {displayedMotorcycles.length.toLocaleString("en-BD")} of{" "}
+                {filteredMotorcycles.length.toLocaleString("en-BD")} matching
+                motorcycles
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleOpenSaveModal}
+                disabled={!hasActiveFilters || Boolean(validationError)}
+                title={
+                  !currentCustomer
+                    ? "Login as a customer to save searches"
+                    : "Save current search"
+                }
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 text-xs font-bold text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <BookmarkPlus size={16} />
+                Save Search
+              </button>
+
+              <div className="flex items-center rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3">
+                <ArrowUpDown
+                  size={15}
+                  className="mr-2 shrink-0 text-[var(--accent)]"
+                />
+
+                <select
+                  value={filters.sort}
+                  onChange={(event) => updateFilter("sort", event.target.value)}
+                  aria-label="Sort new motorcycles"
+                  className="h-11 max-w-[170px] cursor-pointer bg-transparent text-xs text-[var(--text)] outline-none sm:max-w-none"
+                >
+                  <option value="latest">Latest First</option>
+                  <option value="price-low">Price: Low to High</option>
+                  <option value="price-high">Price: High to Low</option>
+                  <option value="year">Manufacturing Year</option>
+                </select>
+              </div>
+
+              <div
+                className="flex items-center rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1"
+                aria-label="Change motorcycle layout"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode("grid")}
+                  aria-label="Grid view"
+                  aria-pressed={viewMode === "grid"}
+                  className={`rounded-lg p-2.5 transition ${
+                    viewMode === "grid"
+                      ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                      : "text-[var(--muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  <LayoutGrid size={17} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setViewMode("list")}
+                  aria-label="List view"
+                  aria-pressed={viewMode === "list"}
+                  className={`rounded-lg p-2.5 transition ${
+                    viewMode === "list"
+                      ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                      : "text-[var(--muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  <List size={18} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* ACTIVE FILTER CHIPS */}
+          {activeFilters.length > 0 && (
+            <div className="mb-6 flex flex-wrap items-center gap-2">
+              {activeFilters.map((item) => (
+                <button
+                  type="button"
+                  key={item.key}
+                  onClick={() =>
+                    updateFilter(
+                      item.key,
+                      item.key === "availability" ? "all" : "",
+                    )
+                  }
+                  className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--muted)] transition hover:border-red-500/40 hover:text-red-500"
+                  title={`Remove ${item.label} filter`}
+                >
+                  {item.label}
+                  <X size={12} />
+                </button>
+              ))}
+
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-2 py-1.5 text-xs font-semibold text-[var(--accent)] transition hover:opacity-80"
+              >
+                Clear All
+              </button>
+            </div>
+          )}
+
+          {validationError && (
+            <div className="mb-5 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/5 p-4 text-sm text-red-500">
+              <AlertCircle size={17} className="mt-0.5 shrink-0" />
+              {validationError}
+            </div>
+          )}
+
+          {/* MOTORCYCLE LISTINGS */}
+          {displayedMotorcycles.length > 0 ? (
+            <>
+              <motion.div
+                layout
+                className={
+                  viewMode === "grid"
+                    ? "grid items-stretch gap-6 sm:grid-cols-2 xl:grid-cols-3"
+                    : "flex flex-col gap-5"
+                }
+              >
+                <AnimatePresence mode="popLayout">
+                  {displayedMotorcycles.map((motorcycle, index) => (
+                    <motion.div
+                      key={motorcycle.id}
+                      layout
+                      initial={
+                        shouldReduceMotion ? false : { opacity: 0, y: 20 }
+                      }
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -12 }}
+                      transition={{
+                        duration: animationDuration,
+                        delay: shouldReduceMotion
+                          ? 0
+                          : Math.min(index * 0.035, 0.25),
+                      }}
+                      className="min-w-0"
+                    >
+                      {isDemoMotorcycle(motorcycle) && (
+                        <div className="mb-2">
+                          <span className="inline-flex items-center rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-1 text-xs font-semibold text-[var(--accent)]">
+                            Demo Listing
+                          </span>
+                        </div>
+                      )}
+
+                      <MotorcycleCard
+                        motorcycle={motorcycle}
+                        viewMode={viewMode}
+                        isWishlisted={Boolean(
+                          currentCustomerId &&
+                          isInWishlist(
+                            motorcycle.id,
+                            getMotorcycleType(motorcycle),
+                          ),
+                        )}
+                        isCompared={Boolean(
+                          currentCustomerId &&
+                          isInComparison(
+                            motorcycle.id,
+                            getMotorcycleType(motorcycle),
+                          ),
+                        )}
+                        onWishlistToggle={handleWishlistToggle}
+                        onCompareToggle={handleCompareToggle}
+                      />
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+              </motion.div>
+
+              {hasMoreMotorcycles && (
+                <div className="mt-10 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowAll((previous) => !previous)}
+                    className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-7 py-3.5 text-sm font-bold text-[var(--text)] shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:border-[var(--accent)] hover:text-[var(--accent)] hover:shadow-lg"
+                  >
+                    {showAll ? "Show Less" : "Show More Motorcycles"}
+
+                    <ChevronDown
+                      size={17}
+                      className={`transition-transform ${
+                        showAll ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-6 py-20 text-center shadow-sm">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--accent)]/10">
+                <Bike size={34} className="text-[var(--accent)]" />
+              </div>
+
+              <h3 className="mt-5 font-heading text-xl font-bold text-[var(--text)]">
+                No New Motorcycles Found
+              </h3>
+
+              <p className="mx-auto mt-2 max-w-md text-sm leading-7 text-[var(--muted)]">
+                We couldn't find motorcycles matching your current search. Try
+                changing your filters or searching for another model.
+              </p>
+
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="mt-7 inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-6 py-3 text-sm font-bold text-[var(--accent-foreground)] transition-all duration-300 hover:-translate-y-0.5 hover:opacity-90"
+              >
+                <RotateCcw size={16} />
+                Clear All Filters
+              </button>
             </div>
           )}
         </div>
+      </section>
 
-        {/* Results toolbar */}
-        <div className="mb-5 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">
-              New Motorcycle Listings
-            </h2>
-
-            <p className="mt-1 text-sm text-gray-500">
-              Showing {visibleMotorcycles.length.toLocaleString("en-BD")} of{" "}
-              {filteredMotorcycles.length.toLocaleString("en-BD")} motorcycles
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={filters.sort}
-              onChange={(event) => updateFilter("sort", event.target.value)}
-              aria-label="Sort motorcycles"
-              className="rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-emerald-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
-            >
-              <option value="latest">Latest</option>
-              <option value="price-low">Price: Low to High</option>
-              <option value="price-high">Price: High to Low</option>
-              <option value="year">Model Year</option>
-            </select>
-
-            <button
-              type="button"
-              onClick={() => setViewMode("grid")}
-              aria-label="Grid view"
-              aria-pressed={viewMode === "grid"}
-              className={`rounded-xl border p-2.5 ${
-                viewMode === "grid"
-                  ? "border-emerald-600 bg-emerald-50 text-emerald-600"
-                  : "border-gray-200 text-gray-500 dark:border-gray-700"
-              }`}
-            >
-              <LayoutGrid size={19} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setViewMode("list")}
-              aria-label="List view"
-              aria-pressed={viewMode === "list"}
-              className={`rounded-xl border p-2.5 ${
-                viewMode === "list"
-                  ? "border-emerald-600 bg-emerald-50 text-emerald-600"
-                  : "border-gray-200 text-gray-500 dark:border-gray-700"
-              }`}
-            >
-              <List size={19} />
-            </button>
-          </div>
-        </div>
-
-        {/* Active filter indicator */}
-        {hasActiveFilters && (
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-gray-500">
-              Filters are applied to your results.
-            </p>
-
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="text-sm font-semibold text-emerald-600 hover:text-emerald-700"
-            >
-              Clear all filters
-            </button>
-          </div>
-        )}
-
-        {/* Listings */}
-        {visibleMotorcycles.length > 0 ? (
-          <>
-            <div
-              className={
-                viewMode === "grid"
-                  ? "grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3"
-                  : "flex flex-col gap-5"
+      {/* SAVE SEARCH MODAL */}
+      <AnimatePresence>
+        {showSaveModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+            onClick={() => setShowSaveModal(false)}
+          >
+            <motion.div
+              initial={
+                shouldReduceMotion ? false : { opacity: 0, y: 20, scale: 0.97 }
               }
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.97 }}
+              transition={{ duration: animationDuration }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="save-new-motorcycle-search-title"
+              className="w-full max-w-md rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
             >
-              {visibleMotorcycles.map((motorcycle) => (
-                <MotorcycleCard
-                  key={motorcycle.id}
-                  motorcycle={motorcycle}
-                  viewMode={viewMode}
-                  isWishlisted={Boolean(
-                    currentCustomerId &&
-                    isInWishlist(motorcycle.id, getMotorcycleType(motorcycle)),
-                  )}
-                  isCompared={Boolean(
-                    currentCustomerId &&
-                    isInComparison(
-                      motorcycle.id,
-                      getMotorcycleType(motorcycle),
-                    ),
-                  )}
-                  onWishlistToggle={handleWishlistToggle}
-                  onCompareToggle={handleCompareToggle}
-                />
-              ))}
-            </div>
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)]/10 text-[var(--accent)]">
+                    <BookmarkPlus size={21} />
+                  </div>
 
-            {visibleCount < filteredMotorcycles.length && (
-              <div className="mt-10 text-center">
+                  <h3
+                    id="save-new-motorcycle-search-title"
+                    className="mt-4 font-heading text-xl font-bold text-[var(--text)]"
+                  >
+                    Save Your Search
+                  </h3>
+
+                  <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                    Give this motorcycle search a name so you can find it again
+                    from your account.
+                  </p>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
-                  className="rounded-xl bg-emerald-600 px-8 py-3 font-semibold text-white transition hover:bg-emerald-700"
+                  onClick={() => setShowSaveModal(false)}
+                  aria-label="Close save search dialog"
+                  className="rounded-lg p-2 text-[var(--muted)] transition hover:bg-[var(--background)] hover:text-[var(--text)]"
                 >
-                  Load More Motorcycles
+                  <X size={19} />
                 </button>
               </div>
-            )}
-          </>
-        ) : (
-          <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-5 py-16 text-center dark:border-gray-700 dark:bg-gray-900">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 text-gray-400 dark:bg-gray-800">
-              <Bike size={32} />
-            </div>
 
-            <h3 className="text-xl font-bold text-gray-900 dark:text-white">
-              No New Motorcycles Found
-            </h3>
+              <div className="mt-6">
+                <label
+                  htmlFor="saved-new-motorcycle-search-name"
+                  className="mb-2 block text-xs font-bold text-[var(--text)]"
+                >
+                  Search Name
+                </label>
 
-            <p className="mx-auto mt-2 max-w-md text-sm text-gray-500">
-              We could not find any new motorcycles matching your current
-              search. Try changing your filters or search keywords.
-            </p>
+                <input
+                  id="saved-new-motorcycle-search-name"
+                  type="text"
+                  autoFocus
+                  maxLength={80}
+                  value={savedSearchName}
+                  onChange={(event) => setSavedSearchName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") handleSaveSearch();
+                    if (event.key === "Escape") setShowSaveModal(false);
+                  }}
+                  placeholder="e.g. New Yamaha Motorcycles"
+                  className="h-12 w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 text-sm text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:ring-4 focus:ring-[var(--accent)]/10"
+                />
 
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="mt-6 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700"
-            >
-              Clear Filters
-            </button>
-          </div>
+                <div className="mt-2 flex items-center justify-between">
+                  <p className="text-[11px] text-[var(--muted)]">
+                    Maximum 80 characters
+                  </p>
+
+                  <p className="text-[11px] text-[var(--muted)]">
+                    {savedSearchName.length}/80
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveModal(false)}
+                  className="rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition hover:bg-[var(--background)]"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveSearch}
+                  disabled={!savedSearchName.trim()}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Save size={16} />
+                  Save Search
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
         )}
-      </div>
-
-      {/* Save Search Modal */}
-      {showSaveModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              setShowSaveModal(false);
-            }
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="save-search-title"
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-900"
-          >
-            <div className="mb-5 flex items-center justify-between">
-              <h3
-                id="save-search-title"
-                className="text-xl font-bold text-gray-900 dark:text-white"
-              >
-                Save Motorcycle Search
-              </h3>
-
-              <button
-                type="button"
-                onClick={() => setShowSaveModal(false)}
-                aria-label="Close modal"
-                className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <label
-              htmlFor="saved-search-name"
-              className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
-            >
-              Search Name
-            </label>
-
-            <input
-              id="saved-search-name"
-              autoFocus
-              maxLength={80}
-              value={savedSearchName}
-              onChange={(event) => setSavedSearchName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") handleSaveSearch();
-                if (event.key === "Escape") setShowSaveModal(false);
-              }}
-              placeholder="e.g. New Yamaha Motorcycles"
-              className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none focus:border-emerald-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
-            />
-
-            <div className="mt-6 flex gap-3">
-              <button
-                type="button"
-                onClick={() => setShowSaveModal(false)}
-                className="flex-1 rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold text-gray-600 dark:border-gray-700 dark:text-gray-300"
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSaveSearch}
-                disabled={!savedSearchName.trim()}
-                className="flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Save Search
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+      </AnimatePresence>
+    </main>
   );
-};
-
-interface FilterSelectProps {
-  label: string;
-  value: string;
-  options: string[];
-  optionLabels?: Record<string, string>;
-  onChange: (value: string) => void;
 }
 
-const FilterSelect = ({
-  label,
+/* REUSABLE FILTER COMPONENTS */
+
+interface FilterGroupProps {
+  label: string;
+  children: ReactNode;
+}
+
+function FilterGroup({ label, children }: FilterGroupProps) {
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-2 text-xs font-bold text-[var(--text)]">
+        {label}
+      </legend>
+      {children}
+    </fieldset>
+  );
+}
+
+interface FilterSelectProps {
+  value: string;
+  options: string[];
+  placeholder: string;
+  onChange: (value: string) => void;
+  optionLabels?: Record<string, string>;
+  disabled?: boolean;
+}
+
+function FilterSelect({
   value,
   options,
-  optionLabels,
+  placeholder,
   onChange,
-}: FilterSelectProps) => (
-  <div>
-    <label className="mb-2 block text-xs font-semibold text-gray-600 dark:text-gray-400">
-      {label}
-    </label>
+  optionLabels,
+  disabled = false,
+}: FilterSelectProps) {
+  return (
+    <div className="relative">
+      <select
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        className="filter-input appearance-none pr-9 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <option value="">{placeholder}</option>
 
-    <select
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-3 text-sm text-gray-700 outline-none focus:border-emerald-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
-    >
-      <option value="">All {label}</option>
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {optionLabels?.[option] || option}
+          </option>
+        ))}
+      </select>
 
-      {options.map((option) => (
-        <option key={option} value={option}>
-          {optionLabels?.[option] || option}
-        </option>
-      ))}
-    </select>
-  </div>
-);
+      <ChevronDown
+        size={15}
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+      />
+    </div>
+  );
+}
 
 interface FilterInputProps {
-  label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
 }
 
-const FilterInput = ({
-  label,
-  value,
-  onChange,
-  placeholder,
-}: FilterInputProps) => (
-  <div>
-    <label className="mb-2 block text-xs font-semibold text-gray-600 dark:text-gray-400">
-      {label}
-    </label>
-
+function FilterInput({ value, onChange, placeholder }: FilterInputProps) {
+  return (
     <input
       type="number"
       min="0"
+      step="1"
+      inputMode="numeric"
       value={value}
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
-      className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-3 text-sm text-gray-700 outline-none focus:border-emerald-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+      className="filter-input"
     />
-  </div>
-);
+  );
+}
 
 export default NewMotorcyclesPage;
