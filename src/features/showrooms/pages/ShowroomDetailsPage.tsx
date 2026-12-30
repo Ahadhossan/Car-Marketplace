@@ -5,6 +5,7 @@ import {
   BadgeCheck,
   CalendarDays,
   CarFront,
+  Bike,
   MapPin,
   Phone,
   ShieldCheck,
@@ -17,6 +18,8 @@ import {
 } from "lucide-react";
 import { FaFacebookF, FaInstagram, FaYoutube } from "react-icons/fa";
 
+import { useLanguage } from "../../../i18n/useLanguage";
+
 import { dealers as demoDealers } from "../../../data/dealers";
 import { newCars } from "../../../data/newCars";
 
@@ -26,10 +29,13 @@ import {
 } from "../../../store/dealerAuthStore";
 
 import { useNewCarStore } from "../../../store/newCarStore";
+import { useMotorcycleStore } from "../../../store/motorcycleStore";
 
 import NewCarCard from "../../new-cars/components/NewCarCard";
+import MotorcycleCard from "../../motorcycles/components/MotorcycleCard";
 
 import type { NewCar } from "../../../types/newCar";
+import type { Motorcycle } from "../../../types/motorcycle";
 
 interface ShowroomProfile {
   id: string;
@@ -86,14 +92,14 @@ const getLocationFromAddress = (address: string) => {
 const isImageUrl = (value: string) =>
   /^(https?:\/\/|data:image\/|\/)/i.test(value);
 
-const formatJoinedDate = (dateValue: string) => {
+const formatJoinedDate = (dateValue: string, isBn: boolean) => {
   const date = new Date(dateValue);
 
   if (Number.isNaN(date.getTime())) {
-    return "Not available";
+    return isBn ? "তথ্য নেই" : "Not available";
   }
 
-  return date.toLocaleDateString("en-BD", {
+  return date.toLocaleDateString(isBn ? "bn-BD" : "en-BD", {
     month: "long",
     year: "numeric",
   });
@@ -138,7 +144,7 @@ const getWhatsAppHref = (phone: string) => {
 };
 
 /**
- * Public showroom inventory rules.
+ * Public showroom car inventory rules.
  *
  * listingStatus controls public visibility.
  * stock controls availability.
@@ -157,12 +163,47 @@ const isPublicAvailableCar = (car: NewCar): boolean => {
   );
 };
 
+/**
+ * Public showroom motorcycle inventory rules.
+ *
+ * Only exact showroom seller identity is accepted.
+ * Registered showrooms can publish new motorcycles only.
+ */
+const isPublicAvailableMotorcycle = (
+  motorcycle: Motorcycle,
+  showroomId: string,
+): boolean => {
+  const listingStatus = motorcycle.listingStatus ?? "pending";
+
+  return (
+    motorcycle.sellerId === showroomId &&
+    motorcycle.sellerType === "showroom" &&
+    motorcycle.listingType === "new" &&
+    listingStatus === "active" &&
+    motorcycle.status === "available" &&
+    Number.isSafeInteger(motorcycle.stock) &&
+    motorcycle.stock > 0
+  );
+};
+
 export default function ShowroomDetailsPage() {
+  const { language } = useLanguage();
+  const isBn = language === "bn";
+
+  const tx = (en: string, bn: string) => (isBn ? bn : en);
+
   const { slug } = useParams<{ slug: string }>();
 
   const registeredDealers = useDealerAuthStore((state) => state.dealers);
+
   const dealerInventory = useNewCarStore((state) => state.cars);
   const deletedCars = useNewCarStore((state) => state.deletedCars);
+
+  const motorcycleInventory = useMotorcycleStore((state) => state.motorcycles);
+
+  const deletedMotorcycles = useMotorcycleStore(
+    (state) => state.deletedMotorcycles,
+  );
 
   // --------------------------------------------------
   // Resolve Registered Showroom Identity
@@ -230,14 +271,12 @@ export default function ShowroomDetailsPage() {
   const demoShowroom = useMemo(() => {
     if (matchedRegisteredShowroom) return undefined;
 
-    const matched = demoDealers.find(
+    return demoDealers.find(
       (item) =>
         item.slug === slug &&
         item.type === "registered-showroom" &&
         item.verified === true,
     );
-
-    return matched;
   }, [matchedRegisteredShowroom, slug]);
 
   // --------------------------------------------------
@@ -263,7 +302,10 @@ export default function ShowroomDetailsPage() {
         coverImage: registeredShowroom.coverImage || DEFAULT_COVER_IMAGE,
         description:
           registeredShowroom.description ||
-          "Welcome to our showroom. Contact us for vehicle details, availability and services.",
+          tx(
+            "Welcome to our showroom. Contact us for vehicle details, availability and services.",
+            "আমাদের শোরুমে স্বাগতম। গাড়ির বিস্তারিত, প্রাপ্যতা ও সেবা সম্পর্কে জানতে যোগাযোগ করুন।",
+          ),
         location:
           registeredLocation ||
           getLocationFromAddress(registeredShowroom.address || ""),
@@ -313,10 +355,10 @@ export default function ShowroomDetailsPage() {
     }
 
     return undefined;
-  }, [registeredShowroom, demoShowroom]);
+  }, [registeredShowroom, demoShowroom, isBn]);
 
   // --------------------------------------------------
-  // Showroom Inventory
+  // Showroom Car Inventory
   // --------------------------------------------------
 
   const showroomCars = useMemo(() => {
@@ -360,13 +402,68 @@ export default function ShowroomDetailsPage() {
   }, [showroom, dealerInventory, deletedCars]);
 
   // --------------------------------------------------
-  // Public Available Inventory
+  // Public Available Cars
   // --------------------------------------------------
 
   const availableCars = useMemo(
     () => showroomCars.filter(isPublicAvailableCar),
     [showroomCars],
   );
+
+  // --------------------------------------------------
+  // Showroom Motorcycle Inventory
+  // --------------------------------------------------
+
+  const showroomMotorcycles = useMemo(() => {
+    if (!showroom) return [];
+
+    // Exact seller ID matching only.
+    const matchingInventory = motorcycleInventory.filter(
+      (motorcycle) =>
+        motorcycle.sellerId === showroom.id &&
+        motorcycle.sellerType === "showroom" &&
+        motorcycle.listingType === "new",
+    );
+
+    // Exclude soft-deleted motorcycles.
+    const showroomDeletedMotorcycles = deletedMotorcycles.filter(
+      (item) => item.motorcycle.sellerId === showroom.id,
+    );
+
+    const deletedIds = new Set(
+      showroomDeletedMotorcycles.map((item) => item.motorcycle.id),
+    );
+
+    const deletedSlugs = new Set(
+      showroomDeletedMotorcycles.map((item) => slugify(item.motorcycle.slug)),
+    );
+
+    // Deduplicate by seller ID + slug.
+    const motorcyclesByKey = new Map<string, Motorcycle>();
+
+    matchingInventory.forEach((motorcycle) => {
+      if (deletedIds.has(motorcycle.id)) return;
+      if (deletedSlugs.has(slugify(motorcycle.slug))) return;
+
+      const key = `${motorcycle.sellerId}:${slugify(motorcycle.slug)}`;
+
+      motorcyclesByKey.set(key, motorcycle);
+    });
+
+    return Array.from(motorcyclesByKey.values());
+  }, [showroom, motorcycleInventory, deletedMotorcycles]);
+
+  // --------------------------------------------------
+  // Public Available Motorcycles
+  // --------------------------------------------------
+
+  const availableMotorcycles = useMemo(() => {
+    if (!showroom) return [];
+
+    return showroomMotorcycles.filter((motorcycle) =>
+      isPublicAvailableMotorcycle(motorcycle, showroom.id),
+    );
+  }, [showroomMotorcycles, showroom]);
 
   // --------------------------------------------------
   // Not Found
@@ -378,11 +475,14 @@ export default function ShowroomDetailsPage() {
         <Store size={48} className="mx-auto mb-5 text-[var(--muted)]" />
 
         <h1 className="text-2xl font-bold text-[var(--text)]">
-          Showroom Profile Not Found
+          {tx("Showroom Profile Not Found", "শোরুমের প্রোফাইল পাওয়া যায়নি")}
         </h1>
 
         <p className="mt-2 text-[var(--muted)]">
-          This showroom profile is not available or has not been approved.
+          {tx(
+            "This showroom profile is not available or has not been approved.",
+            "এই শোরুমের প্রোফাইলটি পাওয়া যাচ্ছে না অথবা এখনো অনুমোদিত হয়নি।",
+          )}
         </p>
 
         <Link
@@ -390,7 +490,7 @@ export default function ShowroomDetailsPage() {
           className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3 font-semibold text-[var(--accent-foreground)]"
         >
           <ArrowLeft size={17} />
-          Browse Showrooms
+          {tx("Browse Showrooms", "শোরুম দেখুন")}
         </Link>
       </main>
     );
@@ -400,7 +500,7 @@ export default function ShowroomDetailsPage() {
   // Derived Profile Information
   // --------------------------------------------------
 
-  const joinedDate = formatJoinedDate(showroom.joinedAt);
+  const joinedDate = formatJoinedDate(showroom.joinedAt, isBn);
 
   const currentYear = new Date().getFullYear();
 
@@ -413,7 +513,6 @@ export default function ShowroomDetailsPage() {
       : null;
 
   const canShowPhone = showroom.contactPrivacy?.showPhone ?? true;
-
   const canShowWhatsApp = showroom.contactPrivacy?.showWhatsApp ?? true;
 
   const phoneHref = canShowPhone ? getPhoneHref(showroom.phone) : undefined;
@@ -427,23 +526,30 @@ export default function ShowroomDetailsPage() {
   const stats = [
     {
       icon: CarFront,
-      label: "Available Cars",
+      label: tx("Available Cars", "উপলভ্য গাড়ি"),
       value: availableCars.length,
     },
     {
+      icon: Bike,
+      label: tx("Available Motorcycles", "উপলভ্য মোটরসাইকেল"),
+      value: availableMotorcycles.length,
+    },
+    {
       icon: Award,
-      label: "Cars Sold",
-      value: showroom.totalCarsSold ?? "Not available",
+      label: tx("Cars Sold", "বিক্রিত গাড়ি"),
+      value: showroom.totalCarsSold ?? tx("Not available", "তথ্য নেই"),
     },
     {
       icon: CalendarDays,
-      label: "Years in Business",
-      value: yearsInBusiness ?? "Not available",
+      label: tx("Years in Business", "ব্যবসার বয়স"),
+      value: yearsInBusiness ?? tx("Not available", "তথ্য নেই"),
     },
     {
       icon: ShieldCheck,
-      label: "Account Status",
-      value: showroom.verified ? "Approved" : "Unverified",
+      label: tx("Account Status", "অ্যাকাউন্টের অবস্থা"),
+      value: showroom.verified
+        ? tx("Approved", "অনুমোদিত")
+        : tx("Unverified", "যাচাই করা হয়নি"),
     },
   ];
 
@@ -475,7 +581,7 @@ export default function ShowroomDetailsPage() {
         {/* Breadcrumb */}
         <div className="mb-6 flex flex-wrap items-center gap-2 text-sm text-[var(--muted)]">
           <Link to="/" className="transition hover:text-[var(--accent)]">
-            Home
+            {tx("Home", "হোম")}
           </Link>
 
           <span>/</span>
@@ -484,7 +590,7 @@ export default function ShowroomDetailsPage() {
             to="/showrooms"
             className="transition hover:text-[var(--accent)]"
           >
-            Showrooms
+            {tx("Showrooms", "শোরুম")}
           </Link>
 
           <span>/</span>
@@ -497,7 +603,7 @@ export default function ShowroomDetailsPage() {
           className="mb-6 inline-flex items-center gap-2 text-sm text-[var(--muted)] transition hover:text-[var(--accent)]"
         >
           <ArrowLeft size={17} />
-          Back to Showrooms
+          {tx("Back to Showrooms", "শোরুম তালিকায় ফিরে যান")}
         </Link>
 
         {/* Cover and Profile */}
@@ -542,7 +648,7 @@ export default function ShowroomDetailsPage() {
                 </div>
 
                 <p className="mt-1 text-sm text-white/75">
-                  Registered Showroom
+                  {tx("Registered Showroom", "নিবন্ধিত শোরুম")}
                 </p>
 
                 <div className="mt-2 flex items-center gap-2 text-sm text-white/80">
@@ -553,14 +659,16 @@ export default function ShowroomDetailsPage() {
 
               {showroom.verified && (
                 <span className="rounded-full bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-300">
-                  {showroom.isDemo ? "Verified Showroom" : "Admin Approved"}
+                  {showroom.isDemo
+                    ? tx("Verified Showroom", "যাচাইকৃত শোরুম")
+                    : tx("Admin Approved", "অ্যাডমিন অনুমোদিত")}
                 </span>
               )}
             </div>
           </div>
 
           {/* Quick Information */}
-          <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-4 sm:p-7">
+          <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-3 lg:grid-cols-5 sm:p-7">
             {stats.map((stat) => {
               const Icon = stat.icon;
 
@@ -592,7 +700,7 @@ export default function ShowroomDetailsPage() {
                 <Store size={20} className="text-[var(--accent)]" />
 
                 <h2 className="text-xl font-bold text-[var(--text)]">
-                  About {showroom.name}
+                  {tx("About", "পরিচিতি")} {showroom.name}
                 </h2>
               </div>
 
@@ -602,15 +710,20 @@ export default function ShowroomDetailsPage() {
 
               <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="rounded-xl bg-[var(--surface-secondary)] p-4">
-                  <p className="text-xs text-[var(--muted)]">Established</p>
+                  <p className="text-xs text-[var(--muted)]">
+                    {tx("Established", "প্রতিষ্ঠিত")}
+                  </p>
 
                   <p className="mt-1 font-bold text-[var(--text)]">
-                    {showroom.establishedYear ?? "Not provided"}
+                    {showroom.establishedYear ??
+                      tx("Not provided", "উল্লেখ করা হয়নি")}
                   </p>
                 </div>
 
                 <div className="rounded-xl bg-[var(--surface-secondary)] p-4">
-                  <p className="text-xs text-[var(--muted)]">Joined AutoNest</p>
+                  <p className="text-xs text-[var(--muted)]">
+                    {tx("Joined AutoNest", "AutoNest-এ যোগদান")}
+                  </p>
 
                   <p className="mt-1 font-bold text-[var(--text)]">
                     {joinedDate}
@@ -623,8 +736,14 @@ export default function ShowroomDetailsPage() {
                   <ShieldCheck size={18} />
 
                   {showroom.isDemo
-                    ? "Verified Showroom on AutoNest"
-                    : "Approved Showroom on AutoNest"}
+                    ? tx(
+                        "Verified Showroom on AutoNest",
+                        "AutoNest-এ যাচাইকৃত শোরুম",
+                      )
+                    : tx(
+                        "Approved Showroom on AutoNest",
+                        "AutoNest-এ অনুমোদিত শোরুম",
+                      )}
                 </div>
               )}
             </section>
@@ -632,11 +751,14 @@ export default function ShowroomDetailsPage() {
             {/* Specialties */}
             <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
               <h2 className="text-xl font-bold text-[var(--text)]">
-                Brands & Specialties
+                {tx("Brands & Specialties", "ব্র্যান্ড ও বিশেষত্ব")}
               </h2>
 
               <p className="mt-2 text-sm text-[var(--muted)]">
-                Vehicle categories and brands offered by this showroom.
+                {tx(
+                  "Vehicle categories and brands offered by this showroom.",
+                  "এই শোরুমে পাওয়া যায় এমন গাড়ির ক্যাটাগরি ও ব্র্যান্ড।",
+                )}
               </p>
 
               {showroom.specialties.length > 0 ? (
@@ -652,7 +774,10 @@ export default function ShowroomDetailsPage() {
                 </div>
               ) : (
                 <p className="mt-5 text-sm text-[var(--muted)]">
-                  No specialties have been added yet.
+                  {tx(
+                    "No specialties have been added yet.",
+                    "এখনো কোনো বিশেষত্ব যোগ করা হয়নি।",
+                  )}
                 </p>
               )}
             </section>
@@ -663,18 +788,22 @@ export default function ShowroomDetailsPage() {
                 <Clock size={20} className="text-[var(--accent)]" />
 
                 <h2 className="text-xl font-bold text-[var(--text)]">
-                  Business Hours
+                  {tx("Business Hours", "ব্যবসার সময়সূচি")}
                 </h2>
               </div>
 
               <div className="mt-5 flex flex-wrap justify-between gap-3 rounded-xl bg-[var(--surface-secondary)] p-4">
                 <span className="text-sm text-[var(--muted)]">
-                  {showroom.businessHours?.days || "Business hours"}
+                  {showroom.businessHours?.days ||
+                    tx("Business hours", "ব্যবসার সময়")}
                 </span>
 
                 <span className="text-sm font-semibold text-[var(--text)]">
                   {showroom.businessHours?.hours ||
-                    "Please contact the showroom"}
+                    tx(
+                      "Please contact the showroom",
+                      "অনুগ্রহ করে শোরুমে যোগাযোগ করুন",
+                    )}
                 </span>
               </div>
             </section>
@@ -684,41 +813,109 @@ export default function ShowroomDetailsPage() {
               <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h2 className="text-2xl font-bold text-[var(--text)]">
-                    Showroom Inventory
+                    {tx("Showroom Inventory", "শোরুমের গাড়ির তালিকা")}
                   </h2>
 
                   <p className="mt-1 text-sm text-[var(--muted)]">
-                    Explore vehicles listed by {showroom.name}
+                    {tx(
+                      "Explore vehicles listed by",
+                      "এই শোরুমের তালিকাভুক্ত গাড়ি দেখুন:",
+                    )}{" "}
+                    {showroom.name}
                   </p>
                 </div>
 
                 <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--muted)]">
-                  {availableCars.length} Available
+                  {availableCars.length + availableMotorcycles.length}{" "}
+                  {tx("Available", "উপলভ্য")}
                 </span>
               </div>
 
-              {availableCars.length > 0 ? (
-                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-                  {availableCars.map((car) => (
-                    <NewCarCard key={car.id} car={car} />
-                  ))}
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-10 text-center">
-                  <CarFront
-                    size={40}
-                    className="mx-auto mb-4 text-[var(--muted)]"
-                  />
-
-                  <h3 className="font-semibold text-[var(--text)]">
-                    No Available Cars
+              {/* New Cars */}
+              <div>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="flex items-center gap-2 text-xl font-bold text-[var(--text)]">
+                    <CarFront size={21} className="text-[var(--accent)]" />
+                    {tx("New Cars", "নতুন গাড়ি")}
                   </h3>
 
-                  <p className="mt-2 text-sm text-[var(--muted)]">
-                    This showroom currently has no available vehicles.
-                  </p>
+                  <span className="text-sm text-[var(--muted)]">
+                    {availableCars.length} {tx("Available", "উপলভ্য")}
+                  </span>
                 </div>
-              )}
+
+                {availableCars.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                    {availableCars.map((car) => (
+                      <NewCarCard key={car.id} car={car} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
+                    <CarFront
+                      size={36}
+                      className="mx-auto mb-3 text-[var(--muted)]"
+                    />
+
+                    <h4 className="font-semibold text-[var(--text)]">
+                      {tx("No Available Cars", "কোনো গাড়ি উপলভ্য নেই")}
+                    </h4>
+
+                    <p className="mt-2 text-sm text-[var(--muted)]">
+                      {tx(
+                        "This showroom currently has no available cars.",
+                        "এই শোরুমে বর্তমানে কোনো গাড়ি উপলভ্য নেই।",
+                      )}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* New Motorcycles */}
+              <div className="mt-10">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="flex items-center gap-2 text-xl font-bold text-[var(--text)]">
+                    <Bike size={21} className="text-[var(--accent)]" />
+                    {tx("New Motorcycles", "নতুন মোটরসাইকেল")}
+                  </h3>
+
+                  <span className="text-sm text-[var(--muted)]">
+                    {availableMotorcycles.length} {tx("Available", "উপলভ্য")}
+                  </span>
+                </div>
+
+                {availableMotorcycles.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                    {availableMotorcycles.map((motorcycle) => (
+                      <MotorcycleCard
+                        key={motorcycle.id}
+                        motorcycle={motorcycle}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
+                    <Bike
+                      size={36}
+                      className="mx-auto mb-3 text-[var(--muted)]"
+                    />
+
+                    <h4 className="font-semibold text-[var(--text)]">
+                      {tx(
+                        "No Available Motorcycles",
+                        "কোনো মোটরসাইকেল উপলভ্য নেই",
+                      )}
+                    </h4>
+
+                    <p className="mt-2 text-sm text-[var(--muted)]">
+                      {tx(
+                        "This showroom currently has no available new motorcycles.",
+                        "এই শোরুমে বর্তমানে কোনো নতুন মোটরসাইকেল উপলভ্য নেই।",
+                      )}
+                    </p>
+                  </div>
+                )}
+              </div>
             </section>
           </div>
 
@@ -726,12 +923,14 @@ export default function ShowroomDetailsPage() {
           <aside className="space-y-5">
             <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 lg:sticky lg:top-24">
               <h3 className="text-lg font-bold text-[var(--text)]">
-                Showroom Contact
+                {tx("Showroom Contact", "শোরুমের যোগাযোগ")}
               </h3>
 
               <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-                Contact the showroom for vehicle details, availability and
-                booking information.
+                {tx(
+                  "Contact the showroom for vehicle details, availability and booking information.",
+                  "গাড়ির বিস্তারিত, প্রাপ্যতা ও বুকিং সংক্রান্ত তথ্যের জন্য শোরুমে যোগাযোগ করুন।",
+                )}
               </p>
 
               <div className="mt-5 space-y-5">
@@ -743,10 +942,12 @@ export default function ShowroomDetailsPage() {
                   />
 
                   <div>
-                    <p className="text-xs text-[var(--muted)]">Address</p>
+                    <p className="text-xs text-[var(--muted)]">
+                      {tx("Address", "ঠিকানা")}
+                    </p>
 
                     <p className="mt-1 text-sm font-medium leading-6 text-[var(--text)]">
-                      {showroom.address || "Not available"}
+                      {showroom.address || tx("Not available", "তথ্য নেই")}
                     </p>
 
                     {showroom.location && (
@@ -766,7 +967,9 @@ export default function ShowroomDetailsPage() {
                     />
 
                     <div>
-                      <p className="text-xs text-[var(--muted)]">Phone</p>
+                      <p className="text-xs text-[var(--muted)]">
+                        {tx("Phone", "ফোন")}
+                      </p>
 
                       {phoneHref ? (
                         <a
@@ -777,7 +980,7 @@ export default function ShowroomDetailsPage() {
                         </a>
                       ) : (
                         <p className="mt-1 text-sm text-[var(--muted)]">
-                          Not available
+                          {tx("Not available", "তথ্য নেই")}
                         </p>
                       )}
                     </div>
@@ -790,7 +993,9 @@ export default function ShowroomDetailsPage() {
                     <Mail size={18} className="shrink-0 text-[var(--accent)]" />
 
                     <div className="min-w-0">
-                      <p className="text-xs text-[var(--muted)]">Email</p>
+                      <p className="text-xs text-[var(--muted)]">
+                        {tx("Email", "ইমেইল")}
+                      </p>
 
                       <a
                         href={`mailto:${showroom.email}`}
@@ -811,7 +1016,9 @@ export default function ShowroomDetailsPage() {
                     />
 
                     <div className="min-w-0">
-                      <p className="text-xs text-[var(--muted)]">Website</p>
+                      <p className="text-xs text-[var(--muted)]">
+                        {tx("Website", "ওয়েবসাইট")}
+                      </p>
 
                       <a
                         href={websiteUrl}
@@ -819,7 +1026,7 @@ export default function ShowroomDetailsPage() {
                         rel="noopener noreferrer"
                         className="mt-1 flex items-center gap-1 break-all text-sm font-medium text-[var(--text)] hover:text-[var(--accent)]"
                       >
-                        Visit Website
+                        {tx("Visit Website", "ওয়েবসাইট দেখুন")}
                         <ExternalLink size={13} />
                       </a>
                     </div>
@@ -834,7 +1041,7 @@ export default function ShowroomDetailsPage() {
                   className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 py-3.5 font-bold text-[var(--accent-foreground)] transition hover:opacity-90"
                 >
                   <Phone size={18} />
-                  Call Showroom
+                  {tx("Call Showroom", "শোরুমে কল করুন")}
                 </a>
               )}
 
@@ -846,7 +1053,7 @@ export default function ShowroomDetailsPage() {
                   rel="noopener noreferrer"
                   className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-5 py-3.5 font-semibold text-[var(--text)] transition hover:bg-[var(--surface-secondary)]"
                 >
-                  Contact on WhatsApp
+                  {tx("Contact on WhatsApp", "WhatsApp-এ যোগাযোগ করুন")}
                 </a>
               )}
 
@@ -854,7 +1061,7 @@ export default function ShowroomDetailsPage() {
               {socialLinks.length > 0 && (
                 <div className="mt-6 border-t border-[var(--border)] pt-5">
                   <p className="mb-3 text-sm font-semibold text-[var(--text)]">
-                    Follow Showroom
+                    {tx("Follow Showroom", "শোরুমকে অনুসরণ করুন")}
                   </p>
 
                   <div className="flex flex-wrap gap-3">

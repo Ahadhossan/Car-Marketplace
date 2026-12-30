@@ -70,8 +70,15 @@ import BicycleEditPage from "./features/bicycles/pages/BicycleEditPage";
 // Dealer and Showroom Directory
 import DealerDetailsPage from "./features/dealers/pages/DealerDetailsPage";
 import DealersPage from "./features/dealers/pages/DealersPage";
-import ShowroomsPage from "./features/dealers/pages/ShowroomsPage";
-import ShowroomDetailsPage from "./features/dealers/pages/ShowroomDetailsPage";
+import ShowroomsPage from "./features/showrooms/pages/ShowroomsPage";
+import ShowroomDetailsPage from "./features/showrooms/pages/ShowroomDetailsPage";
+import MotorcycleShowroomsPage from "./features/showrooms/pages/MotorcycleShowroomsPage";
+import BicycleShopsPage from "./features/shops/pages/BicycleShopsPage";
+import BicycleShopProfilePage from "./features/shops/pages/BicycleShopProfilePage";
+import PartsShopsPage from "./features/shops/pages/PartsShopsPage";
+import PartsShopProfilePage from "./features/shops/pages/PartsShopProfilePage";
+import MultiCategoryShopsPage from "./features/shops/pages/MultiCategoryShopsPage";
+import MultiCategoryShopProfilePage from "./features/shops/pages/MultiCategoryShopProfilePage";
 
 // Public Promotions
 import PromotionsPage from "./features/promotions/pages/PromotionsPage";
@@ -146,7 +153,25 @@ import AdminCustomerAccountsPage from "./features/admin/pages/AdminCustomerAccou
 import AdminAuthorizedDealerAccountsPage from "./features/admin/pages/AdminAuthorizedDealerAccountsPage";
 import AdminShowroomAccountsPage from "./features/admin/pages/AdminShowroomAccountsPage";
 import AdminPasswordResetHistoryPage from "./features/admin/pages/AdminPasswordResetHistoryPage";
+// Services
 
+import ServicesHomePage from "./features/services/pages/ServicesHomePage";
+import VehicleInspectionPage from "./features/services/pages/VehicleInspectionPage";
+import VehicleRepairPage from "./features/services/pages/VehicleRepairPage";
+import EngineDiagnosticsPage from "./features/services/pages/EngineDiagnosticsPage";
+import ElectricalServicesPage from "./features/services/pages/ElectricalServicesPage";
+import ACServicesPage from "./features/services/pages/ACServicesPage";
+import BodyPaintPage from "./features/services/pages/BodyPaintPage";
+import DetailingPage from "./features/services/pages/DetailingPage";
+import CarWashPage from "./features/services/pages/CarWashPage";
+import TyreWheelServicesPage from "./features/services/pages/TyreWheelServicesPage";
+import BatteryServicesPage from "./features/services/pages/BatteryServicesPage";
+import GlassServicesPage from "./features/services/pages/GlassServicesPage";
+import VehicleMaintenancePage from "./features/services/pages/VehicleMaintenancePage";
+import AccessoriesInstallationPage from "./features/services/pages/AccessoriesInstallationPage";
+import MotorcycleServicesPage from "./features/services/pages/MotorcycleServicesPage";
+import BicycleServicesPage from "./features/services/pages/BicycleServicesPage";
+import ServiceDetailsPage from "./features/services/pages/ServiceDetailsPage";
 function App() {
   return (
     <ThemeProvider>
@@ -339,22 +364,27 @@ function App() {
 
           <Route
             path="/shops/motorcycle-showrooms"
-            element={<PlaceholderPage title="Motorcycle Showrooms" />}
+            element={<MotorcycleShowroomsPage />}
           />
 
+          <Route path="/shops/bicycle-shops" element={<BicycleShopsPage />} />
           <Route
-            path="/shops/bicycle-shops"
-            element={<PlaceholderPage title="Bicycle Shops" />}
+            path="/shops/bicycle/:slug"
+            element={<BicycleShopProfilePage />}
           />
+          <Route path="/shops/bicycle" element={<BicycleShopsPage />} />
+          <Route path="/shops/parts" element={<PartsShopsPage />} />
 
-          <Route
-            path="/shops/parts"
-            element={<PlaceholderPage title="Parts Shops" />}
-          />
+          <Route path="/shops/parts/:slug" element={<PartsShopProfilePage />} />
 
           <Route
             path="/shops/multi-category"
-            element={<PlaceholderPage title="Multi-category Shops" />}
+            element={<MultiCategoryShopsPage />}
+          />
+
+          <Route
+            path="/shops/multi-category/:slug"
+            element={<MultiCategoryShopProfilePage />}
           />
 
           <Route
@@ -363,23 +393,76 @@ function App() {
           />
 
           {/* SERVICES */}
+          <Route path="/services" element={<ServicesHomePage />} />
+
+          {/* SERVICE CATEGORY PAGES */}
           <Route
-            path="/services"
-            element={<PlaceholderPage title="Automotive Services" />}
+            path="/services/vehicle-inspection"
+            element={<VehicleInspectionPage />}
           />
 
+          <Route
+            path="/services/vehicle-repair"
+            element={<VehicleRepairPage />}
+          />
+
+          <Route
+            path="/services/engine-diagnostics"
+            element={<EngineDiagnosticsPage />}
+          />
+
+          <Route
+            path="/services/electrical-services"
+            element={<ElectricalServicesPage />}
+          />
+
+          <Route path="/services/ac-services" element={<ACServicesPage />} />
+          <Route path="/services/body-paint" element={<BodyPaintPage />} />
+          <Route path="/services/detailing" element={<DetailingPage />} />
+          <Route path="/services/car-wash" element={<CarWashPage />} />
+          <Route
+            path="/services/tyre-wheel-services"
+            element={<TyreWheelServicesPage />}
+          />
+          <Route
+            path="/services/battery-services"
+            element={<BatteryServicesPage />}
+          />
+          <Route
+            path="/services/glass-services"
+            element={<GlassServicesPage />}
+          />
+          <Route
+            path="/services/vehicle-maintenance"
+            element={<VehicleMaintenancePage />}
+          />
+          <Route
+            path="/services/accessories-installation"
+            element={<AccessoriesInstallationPage />}
+          />
+          <Route
+            path="/services/motorcycle-services"
+            element={<MotorcycleServicesPage />}
+          />
+          <Route
+            path="/services/bicycle-services"
+            element={<BicycleServicesPage />}
+          />
+          {/* Other category pages will be added individually. */}
           <Route
             path="/services/:category"
             element={<PlaceholderPage title="Service Category" />}
           />
 
+          {/* SERVICE DETAILS */}
           <Route
-            path="/services/:category/:slug"
-            element={<PlaceholderPage title="Service Details" />}
+            path="/services/details/:slug"
+            element={<ServiceDetailsPage />}
           />
 
+          {/* SERVICE PROVIDER PROFILE */}
           <Route
-            path="/service-providers/:slug"
+            path="/services/provider/:slug"
             element={<PlaceholderPage title="Service Provider Profile" />}
           />
 

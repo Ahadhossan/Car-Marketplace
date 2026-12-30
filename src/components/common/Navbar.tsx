@@ -60,6 +60,9 @@ import {
   Wrench,
   X,
   Zap,
+  Snowflake,
+  Paintbrush,
+  PanelsTopLeft,
 } from "lucide-react";
 
 import ThemeToggle from "./ThemeToggle";
@@ -432,15 +435,22 @@ function Navbar() {
 
   const serviceRoutes: Record<string, string> = {
     inspection: "/services/vehicle-inspection",
-    repair: "/services/repair-workshop",
-    maintenance: "/services/maintenance-servicing",
-    detailing: "/services/car-care-detailing",
+    repair: "/services/vehicle-repair",
+    "engine-diagnostics": "/services/engine-diagnostics",
+    "electrical-services": "/services/electrical-services",
+    "ac-services": "/services/ac-services",
+    "body-paint": "/services/body-paint",
+    maintenance: "/services/vehicle-maintenance",
+    detailing: "/services/detailing",
+    "car-wash": "/services/car-wash",
+    "glass-services": "/services/glass-services",
     "motorcycle-service": "/services/motorcycle-services",
     "bicycle-service": "/services/bicycle-services",
     "tyre-service": "/services/tyre-wheel-services",
-    "battery-service": "/services/battery-electrical",
-    emergency: "/services/emergency-assistance",
-    documentation: "/services/documentation-assistance",
+    "battery-service": "/services/battery-services",
+    "accessories-installation": "/services/accessories-installation",
+    "motorcycle-services": "/services/motorcycle-services",
+    "bicycle-services": "/services/bicycle-services",
   };
 
   // Category menus
@@ -744,6 +754,36 @@ function Navbar() {
           icon: Wrench,
         }),
         node(
+          "engine-diagnostics",
+          "Engine Diagnostics",
+          "ইঞ্জিন ডায়াগনস্টিকস",
+          {
+            path: serviceRoutes["engine-diagnostics"],
+            icon: Gauge,
+          },
+        ),
+        node(
+          "electrical-services",
+          "Electrical Services",
+          "ইলেকট্রিক্যাল সার্ভিস",
+          {
+            path: serviceRoutes["electrical-services"],
+            icon: Zap,
+          },
+        ),
+        node("ac-services", "AC Services", "এসি সার্ভিস", {
+          path: serviceRoutes["ac-services"],
+          icon: Snowflake,
+        }),
+        node("body-paint", "Body & Paint", "বডি ও পেইন্ট সার্ভিস", {
+          path: serviceRoutes["body-paint"],
+          icon: Paintbrush,
+        }),
+        node("car-wash", "Car Wash", "কার ওয়াশ", {
+          path: serviceRoutes["car-wash"],
+          icon: Droplets,
+        }),
+        node(
           "maintenance",
           "Maintenance & Servicing",
           "রক্ষণাবেক্ষণ ও সার্ভিসিং",
@@ -773,28 +813,36 @@ function Navbar() {
           path: serviceRoutes["tyre-service"],
           icon: CircleDot,
         }),
-        node(
-          "battery-service",
-          "Battery & Electrical",
-          "ব্যাটারি ও ইলেকট্রিক্যাল",
-          {
-            path: serviceRoutes["battery-service"],
-            icon: BatteryCharging,
-          },
-        ),
-        node("emergency", "Emergency Assistance", "জরুরি সহায়তা", {
-          path: serviceRoutes.emergency,
-          icon: Siren,
+        node("glass-services", "Glass Services", "গ্লাস সার্ভিস", {
+          path: serviceRoutes["glass-services"],
+          icon: PanelsTopLeft,
+        }),
+        node("battery-service", "Battery Service", "ব্যাটারি ও ইলেকট্রিক্যাল", {
+          path: serviceRoutes["battery-service"],
+          icon: BatteryCharging,
         }),
         node(
-          "documentation",
-          "Documentation Assistance",
-          "ডকুমেন্টেশন সহায়তা",
+          "motorcycle-services",
+          "Motorcycle Services",
+          "মোটরসাইকেল সার্ভিস",
           {
-            path: serviceRoutes.documentation,
-            icon: FileText,
+            path: serviceRoutes["motorcycle-services"],
+            icon: Bike,
           },
         ),
+        node(
+          "accessories-installation",
+          "Accessories Installation",
+          "অ্যাক্সেসরিজ ইনস্টলেশন",
+          {
+            path: serviceRoutes["accessories-installation"],
+            icon: Wrench,
+          },
+        ),
+        node("bicycle-services", "Bicycle Services", "সাইকেল সার্ভিস", {
+          path: serviceRoutes["bicycle-services"],
+          icon: Bike,
+        }),
       ],
     },
   ];

@@ -9,6 +9,11 @@ import {
   ArrowUpRight,
   Store,
   ShieldCheck,
+  SlidersHorizontal,
+  MessageCircle,
+  X,
+  ArrowUpDown,
+  Tag,
 } from "lucide-react";
 
 import { dealers as demoDealers } from "../../../data/dealers";
@@ -18,6 +23,7 @@ import {
   useDealerAuthStore,
 } from "../../../store/dealerAuthStore";
 import { useNewCarStore } from "../../../store/newCarStore";
+import { useLanguage } from "../../../i18n/useLanguage";
 
 interface DealerCardData {
   id: string;
@@ -34,7 +40,10 @@ interface DealerCardData {
   logo: string;
   coverImage: string;
   isRegistered: boolean;
+  createdAt?: string;
 }
+
+type SortOption = "recent" | "name-asc" | "vehicles" | "price-low";
 
 const DEFAULT_COVER_IMAGE =
   "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=1200";
@@ -66,9 +75,34 @@ const isPublicCar = (car: (typeof newCars)[number]) =>
   Number.isSafeInteger(car.stock) &&
   car.stock > 0;
 
+const normalizeBangladeshPhone = (phone: string) => {
+  const digits = phone.replace(/\D/g, "");
+
+  if (digits.startsWith("880")) return digits;
+  if (digits.startsWith("0")) return `88${digits}`;
+
+  return digits;
+};
+
+const formatPrice = (price: number, isBn: boolean) =>
+  new Intl.NumberFormat(isBn ? "bn-BD" : "en-BD", {
+    style: "currency",
+    currency: "BDT",
+    maximumFractionDigits: 0,
+  }).format(price);
+
 function DealersPage() {
+  const { language } = useLanguage();
+  const isBn = language === "bn";
+
+  const tx = (en: string, bn: string) => (isBn ? bn : en);
+
   const [search, setSearch] = useState("");
   const [location, setLocation] = useState("All Locations");
+  const [brand, setBrand] = useState("All Brands");
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [stockOnly, setStockOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<SortOption>("recent");
 
   const registeredDealers = useDealerAuthStore((state) => state.dealers);
 
@@ -76,7 +110,6 @@ function DealersPage() {
   const deletedCars = useNewCarStore((state) => state.deletedCars);
 
   // Merge demo and dealer-managed inventory.
-  // Store inventory takes priority when the same slug exists.
   const publicCars = useMemo(() => {
     const carsBySlug = new Map(newCars.map((car) => [car.slug, car]));
 
@@ -85,7 +118,6 @@ function DealersPage() {
     });
 
     const deletedIds = new Set(deletedCars.map((item) => item.car.id));
-
     const deletedSlugs = new Set(deletedCars.map((item) => item.car.slug));
 
     return Array.from(carsBySlug.values()).filter(
@@ -136,13 +168,9 @@ function DealersPage() {
         )
         .map((dealer) => ({
           id: dealer.id,
-
-          // Preserve the permanent registered slug.
-          // Generate a fallback only when no slug exists.
           slug:
             dealer.slug ||
             getRegisteredDealerSlug(dealer.businessName, dealer.id),
-
           name: dealer.businessName,
           location: getLocationFromAddress(dealer.address),
           address: dealer.address,
@@ -152,17 +180,19 @@ function DealersPage() {
           verified: true,
           description:
             dealer.description ||
-            "An approved authorized dealer on the AutoNest platform.",
+            (isBn
+              ? "AutoNest প্ল্যাটফর্মের একজন অনুমোদিত ডিলার।"
+              : "An approved authorized dealer on the AutoNest platform."),
           specialties: dealer.specialties ?? [],
           logo: dealer.logo || dealer.businessName.slice(0, 2).toUpperCase(),
           coverImage: dealer.coverImage || DEFAULT_COVER_IMAGE,
           isRegistered: true,
+          createdAt: dealer.registrationCompletedAt,
         })),
-    [registeredDealers],
+    [registeredDealers, isBn],
   );
 
   // Combine demo and registered dealers.
-  // Registered dealer records take priority over demo records.
   const allDealers = useMemo(() => {
     const dealerMap = new Map<string, DealerCardData>();
 
@@ -174,7 +204,6 @@ function DealersPage() {
       dealerMap.set(dealer.id, dealer);
     });
 
-    // Also prevent duplicate profile slugs.
     const uniqueDealers = new Map<string, DealerCardData>();
 
     dealerMap.forEach((dealer) => {
@@ -184,7 +213,35 @@ function DealersPage() {
     return Array.from(uniqueDealers.values());
   }, [demoDealerCards, registeredDealerCards]);
 
-  // Dynamic locations from visible dealers.
+  // Actual public inventory grouped by dealer.
+  const inventoryByDealer = useMemo(() => {
+    const grouped = new Map<string, typeof publicCars>();
+
+    publicCars.forEach((car) => {
+      const current = grouped.get(car.dealerId) ?? [];
+      grouped.set(car.dealerId, [...current, car]);
+    });
+
+    return grouped;
+  }, [publicCars]);
+
+  const getDealerCars = (dealerId: string) =>
+    inventoryByDealer.get(dealerId) ?? [];
+
+  const getDealerBrands = (dealerId: string) =>
+    Array.from(new Set(getDealerCars(dealerId).map((car) => car.brand))).sort(
+      (a, b) => a.localeCompare(b),
+    );
+
+  const getStartingPrice = (dealerId: string) => {
+    const prices = getDealerCars(dealerId)
+      .map((car) => car.price)
+      .filter((price) => Number.isFinite(price) && price > 0);
+
+    return prices.length ? Math.min(...prices) : null;
+  };
+
+  // Dynamic locations and brands.
   const locations = useMemo(
     () => [
       "All Locations",
@@ -195,31 +252,15 @@ function DealersPage() {
     [allDealers],
   );
 
-  // Search and location filtering.
-  const filteredDealers = useMemo(() => {
-    const searchText = search.trim().toLowerCase();
-
-    return allDealers.filter((dealer) => {
-      const matchesSearch =
-        !searchText ||
-        dealer.name.toLowerCase().includes(searchText) ||
-        dealer.location.toLowerCase().includes(searchText) ||
-        dealer.address.toLowerCase().includes(searchText) ||
-        dealer.specialties.some((item) =>
-          item.toLowerCase().includes(searchText),
-        );
-
-      const matchesLocation =
-        location === "All Locations" ||
-        dealer.location.toLowerCase() === location.toLowerCase();
-
-      return matchesSearch && matchesLocation;
-    });
-  }, [allDealers, search, location]);
-
-  // Count only publicly available cars belonging to the dealer.
-  const getAvailableCars = (dealerId: string) =>
-    publicCars.filter((car) => car.dealerId === dealerId).length;
+  const brands = useMemo(
+    () => [
+      "All Brands",
+      ...Array.from(
+        new Set(publicCars.map((car) => car.brand).filter(Boolean)),
+      ).sort((a, b) => a.localeCompare(b)),
+    ],
+    [publicCars],
+  );
 
   const verifiedCount = allDealers.filter((dealer) => dealer.verified).length;
 
@@ -229,9 +270,95 @@ function DealersPage() {
     return publicCars.filter((car) => dealerIds.has(car.dealerId)).length;
   }, [allDealers, publicCars]);
 
+  // Search, advanced filters and sorting.
+  const filteredDealers = useMemo(() => {
+    const searchText = search.trim().toLowerCase();
+
+    const result = allDealers.filter((dealer) => {
+      const dealerCars = inventoryByDealer.get(dealer.id) ?? [];
+
+      const dealerBrands = dealerCars.map((car) => car.brand);
+
+      const matchesSearch =
+        !searchText ||
+        dealer.name.toLowerCase().includes(searchText) ||
+        dealer.location.toLowerCase().includes(searchText) ||
+        dealer.address.toLowerCase().includes(searchText) ||
+        dealer.specialties.some((item) =>
+          item.toLowerCase().includes(searchText),
+        ) ||
+        dealerBrands.some((item) => item.toLowerCase().includes(searchText));
+
+      const matchesLocation =
+        location === "All Locations" ||
+        dealer.location.toLowerCase() === location.toLowerCase();
+
+      const matchesBrand =
+        brand === "All Brands" || dealerBrands.includes(brand);
+
+      const matchesVerified = !verifiedOnly || dealer.verified;
+
+      const matchesStock = !stockOnly || dealerCars.length > 0;
+
+      return (
+        matchesSearch &&
+        matchesLocation &&
+        matchesBrand &&
+        matchesVerified &&
+        matchesStock
+      );
+    });
+
+    return [...result].sort((a, b) => {
+      const carsA = inventoryByDealer.get(a.id) ?? [];
+      const carsB = inventoryByDealer.get(b.id) ?? [];
+
+      switch (sortBy) {
+        case "name-asc":
+          return a.name.localeCompare(b.name);
+
+        case "vehicles":
+          return carsB.length - carsA.length;
+
+        case "price-low": {
+          const priceA = getStartingPrice(a.id) ?? Infinity;
+          const priceB = getStartingPrice(b.id) ?? Infinity;
+          return priceA - priceB;
+        }
+
+        case "recent":
+        default:
+          return (
+            new Date(b.createdAt ?? 0).getTime() -
+            new Date(a.createdAt ?? 0).getTime()
+          );
+      }
+    });
+  }, [
+    allDealers,
+    search,
+    location,
+    brand,
+    verifiedOnly,
+    stockOnly,
+    sortBy,
+    inventoryByDealer,
+  ]);
+
+  const hasActiveFilters =
+    Boolean(search) ||
+    location !== "All Locations" ||
+    brand !== "All Brands" ||
+    verifiedOnly ||
+    stockOnly;
+
   const clearFilters = () => {
     setSearch("");
     setLocation("All Locations");
+    setBrand("All Brands");
+    setVerifiedOnly(false);
+    setStockOnly(false);
+    setSortBy("recent");
   };
 
   return (
@@ -242,18 +369,24 @@ function DealersPage() {
           <div className="max-w-3xl">
             <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-secondary)] px-4 py-2 text-sm font-semibold text-[var(--accent)]">
               <Store size={16} />
-              AutoNest Authorized Dealer Network
+              {tx(
+                "AutoNest Authorized Dealer Network",
+                "AutoNest অনুমোদিত ডিলার নেটওয়ার্ক",
+              )}
             </span>
 
             <h1 className="mt-6 text-4xl font-extrabold tracking-tight text-[var(--text)] sm:text-5xl">
-              Find Trusted
-              <span className="text-[var(--accent)]"> Authorized Dealers</span>
+              {tx("Find Trusted", "বিশ্বস্ত")}{" "}
+              <span className="text-[var(--accent)]">
+                {tx("Authorized Dealers", "অনুমোদিত ডিলার খুঁজুন")}
+              </span>
             </h1>
 
             <p className="mt-5 max-w-2xl text-base leading-7 text-[var(--muted)]">
-              Explore authorized car dealers across Bangladesh. Discover their
-              new vehicle collections and connect directly with approved
-              automotive businesses.
+              {tx(
+                "Explore authorized car dealers across Bangladesh. Discover their new vehicle collections and connect directly with approved automotive businesses.",
+                "বাংলাদেশজুড়ে অনুমোদিত গাড়ির ডিলার খুঁজুন। তাদের নতুন গাড়ির সংগ্রহ দেখুন এবং অনুমোদিত ব্যবসা প্রতিষ্ঠানের সঙ্গে সরাসরি যোগাযোগ করুন।",
+              )}
             </p>
 
             <div className="mt-7 flex flex-wrap gap-6">
@@ -262,7 +395,7 @@ function DealersPage() {
                   {allDealers.length}
                 </p>
                 <p className="mt-1 text-sm text-[var(--muted)]">
-                  Authorized Dealers
+                  {tx("Authorized Dealers", "অনুমোদিত ডিলার")}
                 </p>
               </div>
 
@@ -271,7 +404,7 @@ function DealersPage() {
                   {verifiedCount}
                 </p>
                 <p className="mt-1 text-sm text-[var(--muted)]">
-                  Verified Dealers
+                  {tx("Verified Dealers", "যাচাইকৃত ডিলার")}
                 </p>
               </div>
 
@@ -280,7 +413,7 @@ function DealersPage() {
                   {availableVehicleCount}
                 </p>
                 <p className="mt-1 text-sm text-[var(--muted)]">
-                  Available Vehicles
+                  {tx("Available Vehicles", "উপলব্ধ গাড়ি")}
                 </p>
               </div>
             </div>
@@ -293,11 +426,14 @@ function DealersPage() {
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 className="text-2xl font-bold text-[var(--text)]">
-              Explore Authorized Dealers
+              {tx("Explore Authorized Dealers", "অনুমোদিত ডিলার দেখুন")}
             </h2>
 
             <p className="mt-2 text-sm text-[var(--muted)]">
-              Find trusted authorized dealers for your next car.
+              {tx(
+                "Find trusted authorized dealers for your next car.",
+                "আপনার পরবর্তী গাড়ির জন্য বিশ্বস্ত অনুমোদিত ডিলার খুঁজুন।",
+              )}
             </p>
           </div>
 
@@ -305,69 +441,173 @@ function DealersPage() {
             to="/showrooms"
             className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--accent)] hover:underline"
           >
-            Explore Showrooms
+            {tx("Explore Showrooms", "শোরুম দেখুন")}
             <ArrowUpRight size={16} />
           </Link>
         </div>
 
-        {/* Search and Filters */}
-        <div className="mb-8 grid grid-cols-1 gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 md:grid-cols-[1fr_220px]">
-          <div className="relative">
-            <Search
-              size={19}
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]"
-            />
+        {/* Search and Advanced Filters */}
+        <div className="mb-8 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="relative">
+              <Search
+                size={19}
+                className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+              />
 
-            <input
-              type="text"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search dealer, location or brand..."
-              aria-label="Search authorized dealers"
-              className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] py-3 pl-11 pr-4 text-sm text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
-            />
+              <input
+                type="text"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={tx(
+                  "Search dealer, location, specialty or brand...",
+                  "ডিলার, অবস্থান, বিশেষত্ব অথবা ব্র্যান্ড দিয়ে খুঁজুন...",
+                )}
+                aria-label={tx(
+                  "Search authorized dealers",
+                  "অনুমোদিত ডিলার খুঁজুন",
+                )}
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] py-3 pl-11 pr-4 text-sm text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)]"
+              />
+            </div>
+
+            <select
+              value={location}
+              onChange={(event) => setLocation(event.target.value)}
+              aria-label={tx(
+                "Filter dealers by location",
+                "অবস্থান অনুযায়ী ডিলার ফিল্টার করুন",
+              )}
+              className="rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            >
+              {locations.map((item) => (
+                <option key={item} value={item}>
+                  {item === "All Locations"
+                    ? tx("All Locations", "সব অবস্থান")
+                    : item}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={brand}
+              onChange={(event) => setBrand(event.target.value)}
+              aria-label={tx(
+                "Filter by vehicle brand",
+                "গাড়ির ব্র্যান্ড অনুযায়ী ফিল্টার করুন",
+              )}
+              className="rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            >
+              {brands.map((item) => (
+                <option key={item} value={item}>
+                  {item === "All Brands"
+                    ? tx("All Brands", "সব ব্র্যান্ড")
+                    : item}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={sortBy}
+              onChange={(event) => setSortBy(event.target.value as SortOption)}
+              aria-label={tx("Sort dealers", "ডিলার সাজান")}
+              className="rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            >
+              <option value="recent">
+                {tx("Recently Added", "সম্প্রতি যুক্ত")}
+              </option>
+              <option value="name-asc">
+                {tx("Name: A to Z", "নাম: অ থেকে হ")}
+              </option>
+              <option value="vehicles">
+                {tx("Most Available Vehicles", "সবচেয়ে বেশি গাড়ি")}
+              </option>
+              <option value="price-low">
+                {tx("Lowest Starting Price", "সর্বনিম্ন শুরুর মূল্য")}
+              </option>
+            </select>
           </div>
 
-          <select
-            value={location}
-            onChange={(event) => setLocation(event.target.value)}
-            aria-label="Filter dealers by location"
-            className="rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
-          >
-            {locations.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
+          <div className="mt-4 flex flex-wrap items-center gap-5 border-t border-[var(--border)] pt-4">
+            <span className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+              <SlidersHorizontal size={17} />
+              {tx("Quick Filters", "দ্রুত ফিল্টার")}
+            </span>
+
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--muted)]">
+              <input
+                type="checkbox"
+                checked={verifiedOnly}
+                onChange={(event) => setVerifiedOnly(event.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              {tx("Verified Dealers Only", "শুধু যাচাইকৃত ডিলার")}
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--muted)]">
+              <input
+                type="checkbox"
+                checked={stockOnly}
+                onChange={(event) => setStockOnly(event.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              {tx("Has Available Stock", "গাড়ি স্টকে আছে")}
+            </label>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="ml-auto inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent)] hover:underline"
+              >
+                <X size={15} />
+                {tx("Clear Filters", "ফিল্টার মুছুন")}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Results */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-[var(--muted)]">
-            Showing{" "}
+            {tx("Showing", "দেখানো হচ্ছে")}{" "}
             <span className="font-bold text-[var(--text)]">
               {filteredDealers.length}
             </span>{" "}
-            authorized dealers
+            {tx("authorized dealers", "জন অনুমোদিত ডিলার")}
           </p>
 
-          {(search || location !== "All Locations") && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="text-sm font-semibold text-[var(--accent)] hover:underline"
-            >
-              Clear Filters
-            </button>
-          )}
+          <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+            <ArrowUpDown size={15} />
+            {tx(
+              "Sorted by selected preference",
+              "নির্বাচিত পছন্দ অনুযায়ী সাজানো",
+            )}
+          </div>
         </div>
 
         {/* Dealer Cards */}
         {filteredDealers.length > 0 ? (
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
             {filteredDealers.map((dealer) => {
-              const availableCars = getAvailableCars(dealer.id);
+              const dealerCars = getDealerCars(dealer.id);
+              const availableCars = dealerCars.length;
+              const dealerBrands = getDealerBrands(dealer.id);
+              const startingPrice = getStartingPrice(dealer.id);
+
+              const whatsappNumber = dealer.showPhone
+                ? normalizeBangladeshPhone(dealer.phone)
+                : "";
+
+              const canUseWhatsApp =
+                whatsappNumber.length >= 11 && whatsappNumber.length <= 13;
+
+              const whatsappMessage = encodeURIComponent(
+                tx(
+                  `Hello ${dealer.name}, I found your dealer profile on AutoNest. I would like to know more about your available vehicles.`,
+                  `হ্যালো ${dealer.name}, AutoNest-এ আপনার ডিলার প্রোফাইল দেখেছি। আপনার উপলব্ধ গাড়িগুলো সম্পর্কে জানতে চাই।`,
+                ),
+              );
 
               return (
                 <article
@@ -378,7 +618,11 @@ function DealersPage() {
                   <div className="relative h-48 overflow-hidden bg-[var(--surface-secondary)]">
                     <img
                       src={dealer.coverImage}
-                      alt={`${dealer.name} showroom`}
+                      alt={
+                        isBn
+                          ? `${dealer.name} শোরুম`
+                          : `${dealer.name} showroom`
+                      }
                       className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                       loading="lazy"
                     />
@@ -389,7 +633,7 @@ function DealersPage() {
                       {dealer.verified && (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-bold text-white">
                           <BadgeCheck size={14} />
-                          Verified
+                          {tx("Verified", "যাচাইকৃত")}
                         </span>
                       )}
                     </div>
@@ -400,7 +644,9 @@ function DealersPage() {
                       dealer.logo.startsWith("data:") ? (
                         <img
                           src={dealer.logo}
-                          alt={`${dealer.name} logo`}
+                          alt={
+                            isBn ? `${dealer.name} লোগো` : `${dealer.name} logo`
+                          }
                           className="h-full w-full object-cover"
                           loading="lazy"
                         />
@@ -419,7 +665,7 @@ function DealersPage() {
                         </h3>
 
                         <p className="mt-1 text-xs font-medium text-[var(--accent)]">
-                          Authorized Dealer
+                          {tx("Authorized Dealer", "অনুমোদিত ডিলার")}
                         </p>
                       </div>
 
@@ -435,6 +681,7 @@ function DealersPage() {
                       {dealer.description}
                     </p>
 
+                    {/* Location and contact */}
                     <div className="mt-4 space-y-3">
                       <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
                         <MapPin
@@ -455,9 +702,74 @@ function DealersPage() {
                       )}
                     </div>
 
+                    {/* Inventory Preview */}
+                    <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--background)] p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+                          <CarFront
+                            size={18}
+                            className="text-[var(--accent)]"
+                          />
+                          {tx("Vehicle Inventory", "গাড়ির তালিকা")}
+                        </span>
+
+                        <span className="rounded-full bg-[var(--surface-secondary)] px-2.5 py-1 text-xs font-bold text-[var(--text)]">
+                          {availableCars} {tx("Available", "উপলব্ধ")}
+                        </span>
+                      </div>
+
+                      {availableCars > 0 ? (
+                        <>
+                          {startingPrice !== null && (
+                            <div className="mt-3">
+                              <p className="text-xs text-[var(--muted)]">
+                                {tx("Starting from", "শুরুর মূল্য")}
+                              </p>
+                              <p className="mt-1 text-lg font-bold text-[var(--text)]">
+                                {formatPrice(startingPrice, isBn)}
+                              </p>
+                            </div>
+                          )}
+
+                          {dealerBrands.length > 0 && (
+                            <div className="mt-3">
+                              <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)]">
+                                <Tag size={13} />
+                                {tx("Available Brands", "উপলব্ধ ব্র্যান্ড")}
+                              </p>
+
+                              <div className="flex flex-wrap gap-1.5">
+                                {dealerBrands.slice(0, 4).map((item) => (
+                                  <span
+                                    key={item}
+                                    className="rounded-md bg-[var(--surface-secondary)] px-2 py-1 text-xs text-[var(--text)]"
+                                  >
+                                    {item}
+                                  </span>
+                                ))}
+
+                                {dealerBrands.length > 4 && (
+                                  <span className="rounded-md bg-[var(--surface-secondary)] px-2 py-1 text-xs text-[var(--muted)]">
+                                    +{dealerBrands.length - 4}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <p className="mt-3 text-xs text-[var(--muted)]">
+                          {tx(
+                            "No publicly available vehicles at the moment.",
+                            "এই মুহূর্তে কোনো প্রকাশিত গাড়ি উপলব্ধ নেই।",
+                          )}
+                        </p>
+                      )}
+                    </div>
+
                     {/* Specialties */}
                     {dealer.specialties.length > 0 && (
-                      <div className="mt-5 flex flex-wrap gap-2">
+                      <div className="mt-4 flex flex-wrap gap-2">
                         {dealer.specialties.slice(0, 3).map((specialty) => (
                           <span
                             key={specialty}
@@ -475,7 +787,9 @@ function DealersPage() {
                         <CarFront size={19} className="text-[var(--accent)]" />
 
                         <span className="text-sm font-semibold text-[var(--text)]">
-                          {availableCars} Cars Available
+                          {isBn
+                            ? `${availableCars}টি গাড়ি উপলব্ধ`
+                            : `${availableCars} Cars Available`}
                         </span>
                       </div>
 
@@ -483,10 +797,35 @@ function DealersPage() {
                         to={`/dealers/${dealer.slug}`}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-bold text-[var(--accent-foreground)] transition hover:opacity-85"
                       >
-                        View Profile
+                        {tx("View Profile", "প্রোফাইল দেখুন")}
                         <ArrowUpRight size={16} />
                       </Link>
                     </div>
+
+                    {/* Quick Contact */}
+                    {dealer.showPhone && dealer.phone && (
+                      <div className="mt-3 grid grid-cols-2 gap-2">
+                        <a
+                          href={`tel:${dealer.phone.replace(/[^\d+]/g, "")}`}
+                          className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-3 py-2.5 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                        >
+                          <Phone size={16} />
+                          {tx("Call Dealer", "কল করুন")}
+                        </a>
+
+                        {canUseWhatsApp && (
+                          <a
+                            href={`https://wa.me/${whatsappNumber}?text=${whatsappMessage}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] px-3 py-2.5 text-sm font-semibold text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                          >
+                            <MessageCircle size={16} />
+                            WhatsApp
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </article>
               );
@@ -497,11 +836,17 @@ function DealersPage() {
             <Store size={44} className="mx-auto mb-4 text-[var(--muted)]" />
 
             <h3 className="text-xl font-bold text-[var(--text)]">
-              No Authorized Dealers Found
+              {tx(
+                "No Authorized Dealers Found",
+                "কোনো অনুমোদিত ডিলার পাওয়া যায়নি",
+              )}
             </h3>
 
             <p className="mt-2 text-sm text-[var(--muted)]">
-              Try changing your search or location filter.
+              {tx(
+                "Try changing your search or filter options.",
+                "অনুসন্ধান অথবা ফিল্টার পরিবর্তন করে দেখুন।",
+              )}
             </p>
 
             <button
@@ -509,7 +854,7 @@ function DealersPage() {
               onClick={clearFilters}
               className="mt-5 rounded-xl bg-[var(--accent)] px-5 py-3 text-sm font-bold text-[var(--accent-foreground)]"
             >
-              Reset Filters
+              {tx("Reset Filters", "ফিল্টার রিসেট করুন")}
             </button>
           </div>
         )}
