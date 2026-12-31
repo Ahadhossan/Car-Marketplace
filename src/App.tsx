@@ -79,6 +79,7 @@ import PartsShopsPage from "./features/shops/pages/PartsShopsPage";
 import PartsShopProfilePage from "./features/shops/pages/PartsShopProfilePage";
 import MultiCategoryShopsPage from "./features/shops/pages/MultiCategoryShopsPage";
 import MultiCategoryShopProfilePage from "./features/shops/pages/MultiCategoryShopProfilePage";
+import ServiceProviderProfilePage from "./features/services/pages/ServiceProviderProfilePage";
 
 // Public Promotions
 import PromotionsPage from "./features/promotions/pages/PromotionsPage";
@@ -463,7 +464,7 @@ function App() {
           {/* SERVICE PROVIDER PROFILE */}
           <Route
             path="/services/provider/:slug"
-            element={<PlaceholderPage title="Service Provider Profile" />}
+            element={<ServiceProviderProfilePage />}
           />
 
           {/* BOOKINGS & CUSTOMER ACTIONS */}

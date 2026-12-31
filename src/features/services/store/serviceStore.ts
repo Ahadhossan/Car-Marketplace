@@ -5,9 +5,11 @@ import type {
   Service,
   ServiceCategory,
   ServiceFilters,
+  ServiceProvider,
 } from "../types/service.types";
 
 import { vehicleInspectionServices } from "../data/vehicleInspectionServices";
+import { additionalServiceListings } from "../data/additionalServiceListings";
 import useServiceProviderStore from "./serviceProviderStore";
 
 interface ServiceStore {
@@ -42,30 +44,70 @@ interface ServiceStore {
   ) => void;
 }
 
+const allDemoServices: Service[] = [
+  ...vehicleInspectionServices,
+  ...additionalServiceListings,
+];
+
+const normalizeText = (value?: string) =>
+  value?.trim().toLowerCase().replace(/\s+/g, " ") ?? "";
+
 const normalizeService = (service: Service): Service => ({
   ...service,
+
   images: Array.isArray(service.images) ? service.images : [],
   features: Array.isArray(service.features) ? service.features : [],
+
   includedItems: Array.isArray(service.includedItems)
     ? service.includedItems
     : [],
+
   excludedItems: Array.isArray(service.excludedItems)
     ? service.excludedItems
     : [],
+
   vehicleTypes: Array.isArray(service.vehicleTypes) ? service.vehicleTypes : [],
+
   supportedBrands: Array.isArray(service.supportedBrands)
     ? service.supportedBrands
     : [],
+
   supportedModels: Array.isArray(service.supportedModels)
     ? service.supportedModels
     : [],
+
   serviceAreas: Array.isArray(service.serviceAreas) ? service.serviceAreas : [],
+
   active: service.active ?? false,
   featured: service.featured ?? false,
+
   availability: service.availability ?? "temporarily-unavailable",
   listingStatus: service.listingStatus ?? "inactive",
 });
 
+/**
+ * Match service provider using provider ID or provider slug.
+ */
+const findServiceProvider = (
+  providers: ServiceProvider[],
+  service: Service,
+): ServiceProvider | undefined => {
+  const providerId = normalizeText(service.providerId);
+  const providerSlug = normalizeText(service.providerSlug);
+
+  return providers.find((provider) => {
+    const idMatches = !!providerId && normalizeText(provider.id) === providerId;
+
+    const slugMatches =
+      !!providerSlug && normalizeText(provider.slug) === providerSlug;
+
+    return idMatches || slugMatches;
+  });
+};
+
+/**
+ * Merge persisted services with demo services.
+ */
 const mergeDemoServices = (
   savedServices: Service[],
   deletedServices: Service[],
@@ -73,52 +115,71 @@ const mergeDemoServices = (
 ): Service[] => {
   const saved = savedServices.map(normalizeService);
 
-  const excludedIds = new Set([
-    ...deletedServices.map((service) => service.id),
-    ...deletedServices.map((service) => service.slug),
-    ...permanentlyDeletedIds,
-  ]);
+  const excludedIds = new Set(
+    deletedServices.flatMap((service) => [
+      normalizeText(service.id),
+      normalizeText(service.slug),
+    ]),
+  );
 
-  const savedIds = new Set(saved.map((service) => service.id));
-  const savedSlugs = new Set(saved.map((service) => service.slug));
+  permanentlyDeletedIds.forEach((id) => {
+    excludedIds.add(normalizeText(id));
+  });
 
-  const demos = vehicleInspectionServices
-    .map(normalizeService)
-    .filter((service) => {
-      if (excludedIds.has(service.id) || excludedIds.has(service.slug)) {
-        return false;
-      }
+  const savedIds = new Set(saved.map((service) => normalizeText(service.id)));
 
-      if (savedIds.has(service.id) || savedSlugs.has(service.slug)) {
-        return false;
-      }
+  const savedSlugs = new Set(
+    saved.map((service) => normalizeText(service.slug)),
+  );
 
-      return true;
-    });
+  const demos = allDemoServices.map(normalizeService).filter((service) => {
+    const id = normalizeText(service.id);
+    const slug = normalizeText(service.slug);
+
+    if (excludedIds.has(id) || excludedIds.has(slug)) {
+      return false;
+    }
+
+    if (savedIds.has(id) || savedSlugs.has(slug)) {
+      return false;
+    }
+
+    return true;
+  });
 
   return [...saved, ...demos];
 };
 
 const matchesLocation = (value: string | undefined, filter: string) =>
-  !filter || (value ?? "").trim().toLowerCase() === filter.trim().toLowerCase();
+  !filter || normalizeText(value) === normalizeText(filter);
 
 const useServiceStore = create<ServiceStore>()(
   persist(
     (set, get) => ({
-      services: vehicleInspectionServices.map(normalizeService),
+      services: allDemoServices.map(normalizeService),
+
       deletedServices: [],
+
       permanentlyDeletedDemoServiceIds: [],
 
+      // ADD SERVICE
       addService: (service) => {
         const normalized = normalizeService(service);
 
         set((state) => {
           const duplicate = state.services.some(
             (item) =>
-              item.id === normalized.id || item.slug === normalized.slug,
+              normalizeText(item.id) === normalizeText(normalized.id) ||
+              normalizeText(item.slug) === normalizeText(normalized.slug),
           );
 
-          if (duplicate) return state;
+          const deletedDuplicate = state.deletedServices.some(
+            (item) =>
+              normalizeText(item.id) === normalizeText(normalized.id) ||
+              normalizeText(item.slug) === normalizeText(normalized.slug),
+          );
+
+          if (duplicate || deletedDuplicate) return state;
 
           return {
             services: [...state.services, normalized],
@@ -126,6 +187,7 @@ const useServiceStore = create<ServiceStore>()(
         });
       },
 
+      // UPDATE SERVICE
       updateService: (serviceId, updates) => {
         set((state) => ({
           services: state.services.map((service) =>
@@ -141,6 +203,7 @@ const useServiceStore = create<ServiceStore>()(
         }));
       },
 
+      // DELETE SERVICE
       deleteService: (serviceId) => {
         set((state) => {
           const service = state.services.find((item) => item.id === serviceId);
@@ -149,6 +212,7 @@ const useServiceStore = create<ServiceStore>()(
 
           return {
             services: state.services.filter((item) => item.id !== serviceId),
+
             deletedServices: [
               ...state.deletedServices.filter((item) => item.id !== serviceId),
               service,
@@ -157,6 +221,7 @@ const useServiceStore = create<ServiceStore>()(
         });
       },
 
+      // RESTORE SERVICE
       restoreService: (serviceId) => {
         set((state) => {
           const service = state.deletedServices.find(
@@ -166,7 +231,9 @@ const useServiceStore = create<ServiceStore>()(
           if (!service) return state;
 
           const duplicate = state.services.some(
-            (item) => item.id === service.id || item.slug === service.slug,
+            (item) =>
+              item.id === service.id ||
+              normalizeText(item.slug) === normalizeText(service.slug),
           );
 
           if (duplicate) return state;
@@ -175,35 +242,44 @@ const useServiceStore = create<ServiceStore>()(
             deletedServices: state.deletedServices.filter(
               (item) => item.id !== serviceId,
             ),
+
             services: [...state.services, normalizeService(service)],
+
             permanentlyDeletedDemoServiceIds:
               state.permanentlyDeletedDemoServiceIds.filter(
-                (id) => id !== serviceId,
+                (id) => normalizeText(id) !== normalizeText(serviceId),
               ),
           };
         });
       },
 
+      // PERMANENTLY DELETE SERVICE
       permanentlyDeleteService: (serviceId) => {
         set((state) => {
           const service = [...state.services, ...state.deletedServices].find(
             (item) => item.id === serviceId,
           );
 
-          const isDemoService = vehicleInspectionServices.some(
-            (item) => item.id === serviceId || item.slug === service?.slug,
+          const demoService = allDemoServices.find(
+            (item) =>
+              item.id === serviceId ||
+              normalizeText(item.slug) === normalizeText(service?.slug),
           );
+
+          const demoId = demoService?.id;
 
           return {
             services: state.services.filter((item) => item.id !== serviceId),
+
             deletedServices: state.deletedServices.filter(
               (item) => item.id !== serviceId,
             ),
-            permanentlyDeletedDemoServiceIds: isDemoService
+
+            permanentlyDeletedDemoServiceIds: demoId
               ? [
                   ...new Set([
                     ...state.permanentlyDeletedDemoServiceIds,
-                    serviceId,
+                    demoId,
                   ]),
                 ]
               : state.permanentlyDeletedDemoServiceIds,
@@ -211,52 +287,77 @@ const useServiceStore = create<ServiceStore>()(
         });
       },
 
+      // GET SERVICE BY ID
       getServiceById: (serviceId) =>
         get().services.find((service) => service.id === serviceId),
 
+      // GET SERVICE BY SLUG
       getServiceBySlug: (slug) =>
-        get().services.find((service) => service.slug === slug),
+        get().services.find(
+          (service) => normalizeText(service.slug) === normalizeText(slug),
+        ),
 
+      // GET PUBLIC SERVICES
       getPublicServices: () => {
         const providers = useServiceProviderStore.getState().providers;
 
         return get().services.filter((service) => {
-          const provider = providers.find(
-            (item) => item.id === service.providerId,
-          );
+          const provider = findServiceProvider(providers, service);
 
           return (
-            service.active &&
+            service.active === true &&
             service.listingStatus === "active" &&
             service.availability !== "temporarily-unavailable" &&
             provider?.status === "active" &&
-            provider.verificationStatus === "approved" &&
-            provider.verified === true
+            provider?.verificationStatus === "approved" &&
+            provider?.verified === true
           );
         });
       },
 
+      // GET SERVICES BY CATEGORY
       getServicesByCategory: (category) =>
         get()
           .getPublicServices()
           .filter((service) => service.category === category),
 
-      getServicesByProvider: (providerId) =>
-        get()
-          .getPublicServices()
-          .filter((service) => service.providerId === providerId),
+      // GET SERVICES BY PROVIDER
+      getServicesByProvider: (providerId) => {
+        const providers = useServiceProviderStore.getState().providers;
 
+        const normalizedId = normalizeText(providerId);
+
+        const provider = providers.find(
+          (item) =>
+            normalizeText(item.id) === normalizedId ||
+            normalizeText(item.slug) === normalizedId,
+        );
+
+        if (!provider) return [];
+
+        const providerSlug = normalizeText(provider.slug);
+
+        return get()
+          .getPublicServices()
+          .filter((service) => {
+            return (
+              normalizeText(service.providerId) ===
+                normalizeText(provider.id) ||
+              normalizeText(service.providerSlug) === providerSlug
+            );
+          });
+      },
+
+      // FILTER SERVICES
       getFilteredServices: (filters) => {
-        const query = filters.search.trim().toLowerCase();
+        const query = normalizeText(filters.search);
 
         const providers = useServiceProviderStore.getState().providers;
 
         let results = get()
           .getPublicServices()
           .filter((service) => {
-            const provider = providers.find(
-              (item) => item.id === service.providerId,
-            );
+            const provider = findServiceProvider(providers, service);
 
             if (!provider) return false;
 
@@ -267,14 +368,17 @@ const useServiceStore = create<ServiceStore>()(
               service.subcategory,
               service.providerName,
               provider.businessName,
+
               ...service.supportedBrands,
               ...service.supportedModels,
               ...service.features,
               ...provider.specialties,
-              provider.location.district,
-              provider.location.city,
-              provider.location.area,
-              provider.location.address,
+
+              provider.location?.district,
+              provider.location?.city,
+              provider.location?.area,
+              provider.location?.address,
+
               ...(service.serviceAreas ?? []),
             ]
               .filter(Boolean)
@@ -295,7 +399,8 @@ const useServiceStore = create<ServiceStore>()(
             const matchesBrand =
               !filters.brand ||
               service.supportedBrands.some(
-                (brand) => brand.toLowerCase() === filters.brand.toLowerCase(),
+                (brand) =>
+                  normalizeText(brand) === normalizeText(filters.brand),
               );
 
             const matchesMinPrice =
@@ -307,17 +412,17 @@ const useServiceStore = create<ServiceStore>()(
               (service.price ?? 0) <= filters.maxPrice;
 
             const matchesDistrict = matchesLocation(
-              provider.location.district,
+              provider.location?.district,
               filters.district,
             );
 
             const matchesCity = matchesLocation(
-              provider.location.city,
+              provider.location?.city,
               filters.city,
             );
 
             const matchesArea = matchesLocation(
-              provider.location.area,
+              provider.location?.area,
               filters.area,
             );
 
@@ -325,14 +430,15 @@ const useServiceStore = create<ServiceStore>()(
               filters.providerType === "all" ||
               provider.providerType === filters.providerType;
 
-            const matchesVerified = !filters.verifiedOnly || provider.verified;
+            const matchesVerified =
+              !filters.verifiedOnly || provider.verified === true;
 
             const matchesHomeService =
-              !filters.homeServiceOnly || service.homeServiceAvailable;
+              !filters.homeServiceOnly || service.homeServiceAvailable === true;
 
             const matchesEmergency =
               !filters.emergencyServiceOnly ||
-              service.emergencyServiceAvailable;
+              service.emergencyServiceAvailable === true;
 
             const matchesAvailability =
               filters.availability === "all" ||
@@ -356,6 +462,7 @@ const useServiceStore = create<ServiceStore>()(
             );
           });
 
+        // SORT SERVICES
         switch (filters.sort) {
           case "price-low":
             results = [...results].sort(
@@ -393,6 +500,7 @@ const useServiceStore = create<ServiceStore>()(
         return results;
       },
 
+      // UPDATE SERVICE STATUS
       updateServiceStatus: (serviceId, status) => {
         set((state) => ({
           services: state.services.map((service) =>
@@ -408,6 +516,7 @@ const useServiceStore = create<ServiceStore>()(
         }));
       },
 
+      // UPDATE SERVICE AVAILABILITY
       updateServiceAvailability: (serviceId, availability) => {
         set((state) => ({
           services: state.services.map((service) =>
@@ -422,10 +531,13 @@ const useServiceStore = create<ServiceStore>()(
         }));
       },
     }),
+
     {
       name: "autonest-services",
+
       storage: createJSONStorage(() => localStorage),
-      version: 2,
+
+      version: 4,
 
       partialize: (state) => ({
         services: state.services,
@@ -452,7 +564,9 @@ const useServiceStore = create<ServiceStore>()(
             deletedServices,
             permanentlyDeletedIds,
           ),
+
           deletedServices,
+
           permanentlyDeletedDemoServiceIds: permanentlyDeletedIds,
         };
       },
@@ -471,8 +585,11 @@ const useServiceStore = create<ServiceStore>()(
 
         return {
           ...currentState,
+
           deletedServices,
+
           permanentlyDeletedDemoServiceIds: permanentlyDeletedIds,
+
           services: mergeDemoServices(
             state.services ?? [],
             deletedServices,
